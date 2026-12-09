@@ -72,3 +72,16 @@ func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (d
 type CommitHistory interface {
 	Commits() ([]domain.Commit, error)
 }
+
+// PullRequest is a merged pull request: its description, merge commit and the paths it changed.
+type PullRequest struct {
+	Number   int
+	Body     string
+	MergeSHA string
+	Files    []string
+}
+
+// PullRequestSource is the port to GitHub access; it errors when access is unavailable.
+type PullRequestSource interface {
+	MergedPullRequests(repo domain.RepositoryName) ([]PullRequest, error)
+}

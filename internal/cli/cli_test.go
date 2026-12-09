@@ -420,7 +420,7 @@ func TestRequirementHistoryFromCommitMessages(t *testing.T) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "no id here")
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !strings.Contains(err, "using commit messages") {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))

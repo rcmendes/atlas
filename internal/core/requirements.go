@@ -26,6 +26,7 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 		ids   []domain.RequirementID
 		files []string
 		sha   string
+		pr    int
 	}{}
 	for repo, cs := range commits {
 		for _, c := range cs {
@@ -40,12 +41,14 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 					ids   []domain.RequirementID
 					files []string
 					sha   string
-				}{ids, c.Files, c.SHA})
+					pr    int
+				}{ids, c.Files, c.SHA, c.PR})
 			}
 		}
 	}
 	entries := func(repo domain.RepositoryName, dir string) []domain.RequirementEntry {
 		by := map[domain.RequirementID]map[string]bool{}
+		prs := map[domain.RequirementID]map[int]bool{}
 		for _, c := range cited[repo] {
 			if !touches(c.files, dir) {
 				continue
@@ -55,6 +58,12 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 					by[id] = map[string]bool{}
 				}
 				by[id][c.sha] = true
+				if c.pr != 0 {
+					if prs[id] == nil {
+						prs[id] = map[int]bool{}
+					}
+					prs[id][c.pr] = true
+				}
 			}
 		}
 		out := []domain.RequirementEntry{}
@@ -64,6 +73,13 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 				e.Commits = append(e.Commits, s)
 			}
 			sort.Strings(e.Commits)
+			if len(prs[id]) > 0 {
+				e.Source = domain.PullRequestSource
+				for n := range prs[id] {
+					e.PullRequests = append(e.PullRequests, n)
+				}
+				sort.Ints(e.PullRequests)
+			}
 			out = append(out, e)
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
