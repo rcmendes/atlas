@@ -27,3 +27,10 @@ func TestKnowledgeMustBeAListedRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRepositoriesSharingAFolderNameAreRejected(t *testing.T) {
+	_, err := load(t, "repositories:\n  - git@github.com:a/x.git\n  - git@github.com:b/x.git\n")
+	if err == nil || !strings.Contains(err.Error(), "a/x") || !strings.Contains(err.Error(), "b/x") || !strings.Contains(err.Error(), "same folder") {
+		t.Fatal(err)
+	}
+}
