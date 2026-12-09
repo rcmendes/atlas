@@ -44,7 +44,16 @@ func fingerprint(u MapUnit) string {
 		add("dependency", d)
 	}
 	for _, d := range u.ExternalSystems {
-		add("system", d)
+		add("system", d.Name)
+	}
+	for _, d := range u.PublishesConsumes {
+		add("topic", d.Name)
+	}
+	for _, d := range u.DataStores {
+		add("datastore", d.Name)
+	}
+	for _, d := range u.Wraps {
+		add("wraps", string(d.To))
 	}
 	for _, d := range u.Deployments {
 		add("deployment", d.Tool)

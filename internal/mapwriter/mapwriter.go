@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/apoema/atlas/internal/core"
@@ -51,7 +52,8 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	if units == nil {
 		units = []core.MapUnit{}
 	}
-	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units, "requirementHistory": hist}, "", "  ")
+	ext := externalSystems(units)
+	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units, "requirementHistory": hist, "externalSystems": ext}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -70,6 +72,12 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		idx.WriteString("\n")
 		for _, c := range u.Components {
 			fmt.Fprintf(&idx, "  - %s (`%s`)\n", c.DisplayName, c.Key)
+		}
+	}
+	if len(ext) > 0 {
+		idx.WriteString("\n## External systems\n\n")
+		for _, e := range ext {
+			fmt.Fprintf(&idx, "- %s: used by %s\n", e.Name, keyList(e.Units))
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "INDEX.md"), []byte(idx.String()), 0o644); err != nil {
@@ -164,10 +172,31 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		})
 		section("Deployments", len(u.Deployments), func(i int) string {
 			d := u.Deployments[i]
-			return fmt.Sprintf("%s (%s at %s in %s@%s)", d.Tool, d.Source.Extractor, d.Source.Location, d.Source.Repository, d.Source.SHA)
+			s := fmt.Sprintf("%s (%s at %s in %s@%s)", d.Tool, d.Source.Extractor, d.Source.Location, d.Source.Repository, d.Source.SHA)
+			if len(d.Topics) > 0 {
+				s += " - Topics: " + strings.Join(d.Topics, ", ")
+			}
+			if len(d.DataStores) > 0 {
+				s += " - data stores: " + strings.Join(d.DataStores, ", ")
+			}
+			return s
+		})
+		section("Publishes / Consumes", len(u.PublishesConsumes), func(i int) string {
+			return fmt.Sprintf("Topic `%s` (%s)", u.PublishesConsumes[i].Name, u.PublishesConsumes[i].Provenance)
+		})
+		section("Shares data store", len(u.SharesDataStore), func(i int) string {
+			s := u.SharesDataStore[i]
+			return fmt.Sprintf("`%s` with %s (%s)", s.Name, keyList(s.With), s.Provenance)
+		})
+		section("Wraps", len(u.Wraps), func(i int) string {
+			return fmt.Sprintf("the API of `%s` (%s)", u.Wraps[i].To, u.Wraps[i].Provenance)
+		})
+		section("Wrapped by (Client libraries)", len(u.WrappedBy), func(i int) string {
+			return "`" + string(u.WrappedBy[i]) + "`: its users are direct users of this API, via the client"
 		})
 		section("External systems", len(u.ExternalSystems), func(i int) string {
-			return u.ExternalSystems[i]
+			e := u.ExternalSystems[i]
+			return fmt.Sprintf("%s via %s (%s)", e.Name, strings.Join(e.Via, ", "), e.Provenance)
 		})
 		writeComponents(&b, u)
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
@@ -175,6 +204,36 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		}
 	}
 	return writeLayout(dir, repos, units)
+}
+
+func keyList(ks []domain.UnitKey) string {
+	parts := make([]string, len(ks))
+	for i, k := range ks {
+		parts[i] = "`" + string(k) + "`"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// externalSystems links each External system, by name, to the Units that use it.
+func externalSystems(units []core.MapUnit) []ExternalSystemUsers {
+	by := map[string][]domain.UnitKey{}
+	for _, u := range units {
+		for _, e := range u.ExternalSystems {
+			by[e.Name] = append(by[e.Name], u.Key)
+		}
+	}
+	out := []ExternalSystemUsers{}
+	for n, us := range by {
+		out = append(out, ExternalSystemUsers{Name: n, Units: us})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// ExternalSystemUsers is an External system and the Units that use it.
+type ExternalSystemUsers struct {
+	Name  string           `json:"name"`
+	Units []domain.UnitKey `json:"units"`
 }
 
 func reqList(rs []domain.RequirementEntry) string {

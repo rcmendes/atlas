@@ -1,6 +1,7 @@
 package core
 
 import (
+	"reflect"
 	"slices"
 	"sort"
 
@@ -27,7 +28,7 @@ func mergeDeploySignals(u *MapUnit, fs []domain.UnitFact) {
 			signalled[f.Kind] = true
 		}
 		for _, d := range f.Deployments {
-			if !slices.Contains(u.Deployments, d) {
+			if !slices.ContainsFunc(u.Deployments, func(x domain.Deployment) bool { return reflect.DeepEqual(x, d) }) {
 				u.Deployments = append(u.Deployments, d)
 			}
 		}
