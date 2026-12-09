@@ -13,6 +13,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/adapters/descriptor"
+	"github.com/apoema/atlas/internal/adapters/docker"
 	"github.com/apoema/atlas/internal/adapters/ghpr"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
 	"github.com/apoema/atlas/internal/adapters/gomod"
@@ -20,6 +21,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/npm"
 	"github.com/apoema/atlas/internal/adapters/openapi"
 	"github.com/apoema/atlas/internal/adapters/pub"
+	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -29,7 +31,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor.
 var extractors = func() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
+	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, tauri.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
