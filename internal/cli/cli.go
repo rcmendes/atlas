@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/adapters/conventions"
 	"github.com/apoema/atlas/internal/adapters/descriptor"
+	"github.com/apoema/atlas/internal/adapters/docker"
 	"github.com/apoema/atlas/internal/adapters/ghpr"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
 	"github.com/apoema/atlas/internal/adapters/gomod"
@@ -21,6 +22,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/npm"
 	"github.com/apoema/atlas/internal/adapters/openapi"
 	"github.com/apoema/atlas/internal/adapters/pub"
+	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -30,7 +32,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor.
 var extractors = func() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
+	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, tauri.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
@@ -92,7 +94,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge})
+		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge, Docs: rootDocs(view)})
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
 			if prs, err := pullRequests(name); err == nil {
@@ -122,6 +124,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	core.ApplyAliases(mapwriter.ReadPrevious(wsDir), units)
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
@@ -140,4 +143,14 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		return fmt.Errorf("repositories not found under %s: %s", root, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+func rootDocs(v ports.RepositoryView) []string {
+	var docs []string
+	for _, f := range []string{"AGENTS.md", "README.md"} {
+		if _, ok := v.Read(f); ok {
+			docs = append(docs, f)
+		}
+	}
+	return docs
 }

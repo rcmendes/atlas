@@ -19,6 +19,8 @@ type MapUnit struct {
 	// Owner comes from the Descriptor, then CODEOWNERS, else stays blank.
 	Owner   string   `json:"owner,omitempty"`
 	Domains []string `json:"domains,omitempty"`
+	// Aliases are the keys this Unit had before it moved.
+	Aliases []domain.UnitKey `json:"aliases,omitempty"`
 	// Conflicts are disagreements between Extractors that no Descriptor settles.
 	Conflicts []Conflict        `json:"conflicts"`
 	Facts     []domain.UnitFact `json:"facts"`
@@ -35,6 +37,12 @@ type MapUnit struct {
 	Calls []Call `json:"calls"`
 	// PinnedContracts are used Interfaces fixed by a Pin (Extracted, from Convention rules).
 	PinnedContracts []PinnedContract `json:"pinnedContracts"`
+
+	Deployments []domain.Deployment `json:"deployments"`
+	// Bundles are Bundles Relationships to Units whose build output this Unit packages.
+	Bundles []Bundle `json:"bundles"`
+	// AffectedBy lists the Units whose change affects this one (impact analysis).
+	AffectedBy []domain.UnitKey `json:"affectedBy"`
 }
 
 // PinnedContract links to the provider's HTTP Interface (To, Interface) when the provider is in the Workspace.
@@ -175,6 +183,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				u.Conflicts = append(u.Conflicts, *conflict)
 			}
 		}
+		mergeDeploySignals(&u, fs)
 		provide(u.DisplayName, key)
 		comps := map[domain.ComponentKey]*domain.Component{}
 		gone := map[domain.ComponentKey]bool{}
