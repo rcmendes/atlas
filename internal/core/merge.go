@@ -255,6 +255,11 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for _, u := range units {
 		for _, f := range u.Facts {
 			for _, in := range f.Provides {
+				// A published package name resolves Internal dependencies to its provider, like a Display name does.
+				if in.Kind == domain.Package {
+					provide(in.Name, u.Key)
+					continue
+				}
 				if in.Kind != domain.HTTP {
 					continue
 				}

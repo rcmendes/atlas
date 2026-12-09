@@ -25,7 +25,8 @@ func TestSingleCrateYieldsOneExtractedUnit(t *testing.T) {
 	}
 	want := []domain.UnitFact{{
 		UnitKey: "acme/orders", Path: "", DisplayName: "orders-api", Kind: domain.Library, Provenance: domain.Extracted,
-		Source: domain.Source{Repository: "acme/orders", SHA: "abc123", Extractor: "cargo", Location: "Cargo.toml"},
+		Source:   domain.Source{Repository: "acme/orders", SHA: "abc123", Extractor: "cargo", Location: "Cargo.toml"},
+		Provides: []domain.Interface{{Kind: domain.Package, Name: "orders-api", Provenance: domain.Extracted, Source: domain.Source{Repository: "acme/orders", SHA: "abc123", Extractor: "cargo", Location: "Cargo.toml"}}},
 	}}
 	if x.Stage() != ports.Structure || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v stage %v", got, x.Stage())
@@ -95,6 +96,17 @@ func TestWorkspaceMembersBecomeComponentsOfOneUnit(t *testing.T) {
 	}
 	if serde.Pin != "1.0" || serde.Component != "acme/orders/crates/billing" || path.Kind != domain.PathDependency || path.Name != "billing" {
 		t.Fatalf("%+v", unit.Dependencies)
+	}
+	// The virtual workspace root publishes no crate itself; its member crates are the Unit's provided packages.
+	var provided []string
+	for _, in := range unit.Provides {
+		provided = append(provided, in.Name)
+	}
+	if !reflect.DeepEqual(provided, []string{"api", "billing"}) || unit.Provides[0].Kind != domain.Package {
+		t.Fatalf("%+v", unit.Provides)
+	}
+	if len(skip.Provides) != 1 || skip.Provides[0].Name != "skip" {
+		t.Fatalf("%+v", skip.Provides)
 	}
 }
 

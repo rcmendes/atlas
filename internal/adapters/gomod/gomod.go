@@ -14,7 +14,8 @@ import (
 )
 
 // Extractor reads go.mod files: each module is a Unit named by its module path, so other Units'
-// requires and replaces resolve to it by name. A `package main` makes it a Tool, or a Service when it imports net/http.
+// requires and replaces resolve to it by name; the module path is also its provided package Interface.
+// A `package main` makes it a Tool, or a Service when it imports net/http.
 // shortcut: main detection is a regexp over .go sources and the Service signal is net/http only; add Dockerfile/OpenAPI signals via those Extractors.
 type Extractor struct{}
 
@@ -56,7 +57,8 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		}
 		file := path.Join(dir, "go.mod")
 		s := ports.Source(v, "gomod", file)
-		u := domain.UnitFact{UnitKey: key, Path: dir, DisplayName: f.Module.Mod.Path, Provenance: domain.Extracted, Source: s}
+		u := domain.UnitFact{UnitKey: key, Path: dir, DisplayName: f.Module.Mod.Path, Provenance: domain.Extracted, Source: s,
+			Provides: []domain.Interface{{Kind: domain.Package, Name: f.Module.Mod.Path, Provenance: domain.Extracted, Source: s}}}
 		for _, r := range f.Require {
 			u.Dependencies = append(u.Dependencies, dependency(r.Mod, f.Replace, s))
 		}

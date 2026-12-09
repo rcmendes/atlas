@@ -13,7 +13,7 @@ import (
 )
 
 // Extractor reads package.json files (Node and Bun share the format): a package or workspace root is a Unit,
-// workspace members are its Components.
+// workspace members are its Components. Every package name is reported as a provided package Interface.
 // shortcut: workspace patterns support only single-segment `*` and `!` excludes (no `**`); when that bites, use a glob library.
 type Extractor struct{}
 
@@ -163,6 +163,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 				Key: ck, Path: rel, DisplayName: p.m.Name, Provenance: domain.Extracted, Source: ports.Source(v, "npm", p.file),
 			})
 		}
+		provide(u, p.m.Name, ports.Source(v, "npm", p.file))
 		for _, deps := range p.deps {
 			names := make([]string, 0, len(deps))
 			for n := range deps {
@@ -181,6 +182,19 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		facts = append(facts, *units[dir])
 	}
 	return facts, nil
+}
+
+// provide records a package.json name as a published-package Interface the Unit provides; empty and repeated names are skipped.
+func provide(u *domain.UnitFact, name string, src domain.Source) {
+	if name == "" {
+		return
+	}
+	for _, in := range u.Provides {
+		if in.Name == name {
+			return
+		}
+	}
+	u.Provides = append(u.Provides, domain.Interface{Kind: domain.Package, Name: name, Provenance: domain.Extracted, Source: src})
 }
 
 var (

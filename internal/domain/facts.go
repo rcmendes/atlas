@@ -137,7 +137,11 @@ type Bundle struct {
 
 type InterfaceKind string
 
-const HTTP InterfaceKind = "HTTP"
+const (
+	HTTP InterfaceKind = "HTTP"
+	// Package is a published package name (crate, module, npm or pub package) a Unit provides.
+	Package InterfaceKind = "package"
+)
 
 // Interface is something a Unit provides for others to use. BaseHosts are the host names of the servers its contract declares.
 type Interface struct {
