@@ -1,0 +1,38 @@
+package templates_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func TestWorkflowTemplate(t *testing.T) {
+	raw, err := os.ReadFile("atlas-map.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		On          map[string]any `yaml:"on"`
+		Permissions map[string]string
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := wf.On["schedule"]; !ok {
+		t.Error("no nightly schedule")
+	}
+	if _, ok := wf.On["workflow_dispatch"]; !ok {
+		t.Error("no manual dispatch")
+	}
+	if wf.Permissions["contents"] != "write" {
+		t.Error("cannot commit the Map")
+	}
+	s := string(raw)
+	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, "enrich run", "git push", "scan --root"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("template missing %q", want)
+		}
+	}
+}
