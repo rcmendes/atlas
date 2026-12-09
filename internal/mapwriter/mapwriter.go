@@ -61,7 +61,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	var idx strings.Builder
 	idx.WriteString("# Map index\n\n")
 	for _, u := range units {
-		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - %s", u.DisplayName, UnitFile(u.Key), u.Kind, u.Repository)
+		// One line per Unit: name, kind, Domain, Repository, Capabilities; Components stay inline below it.
+		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - Domain: %s - Repository: %s - Capabilities: %s",
+			u.DisplayName, UnitFile(u.Key), u.Kind, joinOrDash(u.Domains), u.Repository, capabilities(u))
 		if u.Profile != nil && u.Profile.Stale {
 			idx.WriteString(" - **stale unit profile**")
 		}
@@ -75,6 +77,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	}
 	for _, u := range units {
 		var b strings.Builder
+		writeFrontmatter(&b, u)
 		fmt.Fprintf(&b, "# %s\n\n- Key: `%s`\n- Kind: %s\n- Repository: %s\n", u.DisplayName, u.Key, u.Kind, u.Repository)
 		if u.Owner != "" {
 			fmt.Fprintf(&b, "- Owner: %s\n", u.Owner)
@@ -112,13 +115,24 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 				b.WriteString("- " + line(i) + "\n")
 			}
 		}
-		section("Components", len(u.Components), func(i int) string {
-			c := u.Components[i]
-			return fmt.Sprintf("`%s` (%s)%s%s", c.Key, c.DisplayName, aliasList(c.Aliases), reqList(c.Requirements))
+		section("Interfaces provided", len(u.Interfaces), func(i int) string {
+			in := u.Interfaces[i]
+			return fmt.Sprintf("%s %s (%s)", in.Kind, in.Name, in.Source.Location)
 		})
-		section("Interfaces", len(u.Interfaces), func(i int) string {
-			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
-		})
+		// Interfaces used: the HTTP Interfaces and pinned contracts this Unit calls, with how each use was recognised.
+		if n := len(u.Calls) + len(u.PinnedContracts); n > 0 {
+			b.WriteString("\n## Interfaces used\n\n")
+			for _, c := range u.Calls {
+				fmt.Fprintf(&b, "- `%s` via `%s` (%s)\n", c.To, c.Via, c.Provenance)
+			}
+			for _, pc := range u.PinnedContracts {
+				s := fmt.Sprintf("`%s` `%s` pin `%s`", pc.Provider, pc.Asset, pc.Pin)
+				if pc.To != "" {
+					s += fmt.Sprintf(" -> `%s` `%s`", pc.To, pc.Interface)
+				}
+				b.WriteString("- " + s + "\n")
+			}
+		}
 		section("Entry points", len(u.EntryPoints), func(i int) string {
 			e := u.EntryPoints[i]
 			s := fmt.Sprintf("%s `%s`", e.Kind, e.Name)
@@ -127,21 +141,14 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			}
 			return s + fmt.Sprintf(" (%s)", e.Source.Location)
 		})
-		section("Calls", len(u.Calls), func(i int) string {
-			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
-		})
-		section("Pinned contracts", len(u.PinnedContracts), func(i int) string {
-			pc := u.PinnedContracts[i]
-			s := fmt.Sprintf("`%s` %s pin `%s`", pc.Provider, pc.Asset, pc.Pin)
-			if pc.To != "" {
-				s += fmt.Sprintf(" -> `%s` %s", pc.To, pc.Interface)
+		if len(u.Requirements) > 0 {
+			b.WriteString("\n## Requirement history\n\n")
+			if hist != nil && hist.Partial {
+				b.WriteString("_Partial history: only commit messages were read._\n\n")
 			}
-			return s
-		})
-		if hist != nil {
-			section("Requirement history", len(u.Requirements), func(i int) string {
-				return reqList(u.Requirements[i : i+1])[2:]
-			})
+			for i := range u.Requirements {
+				b.WriteString("- " + reqList(u.Requirements[i : i+1])[2:] + "\n")
+			}
 		}
 		section("Depends on", len(u.DependsOn), func(i int) string {
 			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
@@ -162,22 +169,12 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("External systems", len(u.ExternalSystems), func(i int) string {
 			return u.ExternalSystems[i]
 		})
+		writeComponents(&b, u)
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
 	}
 	return writeLayout(dir, repos, units)
-}
-
-func aliasList(as []domain.ComponentKey) string {
-	var parts []string
-	for _, a := range as {
-		parts = append(parts, "`"+string(a)+"`")
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " (alias " + strings.Join(parts, ", ") + ")"
 }
 
 func reqList(rs []domain.RequirementEntry) string {
@@ -193,6 +190,86 @@ func reqList(rs []domain.RequirementEntry) string {
 		return ""
 	}
 	return ": " + strings.Join(parts, "; ")
+}
+
+// yamlQ renders s as a double-quoted YAML scalar.
+func yamlQ(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// writeFrontmatter opens a unit page with the YAML frontmatter of its identity fields.
+func writeFrontmatter(b *strings.Builder, u core.MapUnit) {
+	b.WriteString("---\n")
+	fmt.Fprintf(b, "key: %s\nname: %s\nkind: %s\nrepository: %s\npath: %s\n",
+		yamlQ(string(u.Key)), yamlQ(u.DisplayName), yamlQ(string(u.Kind)), yamlQ(string(u.Repository)), yamlQ(u.Path))
+	if u.Owner != "" {
+		fmt.Fprintf(b, "owner: %s\n", yamlQ(u.Owner))
+	}
+	if len(u.Domains) > 0 {
+		qs := make([]string, len(u.Domains))
+		for i, d := range u.Domains {
+			qs[i] = yamlQ(d)
+		}
+		fmt.Fprintf(b, "domains: [%s]\n", strings.Join(qs, ", "))
+	}
+	b.WriteString("---\n\n")
+}
+
+func joinOrDash(ss []string) string {
+	if len(ss) == 0 {
+		return "-"
+	}
+	return strings.Join(ss, ", ")
+}
+
+// capabilities is the Capabilities column of the index: the Unit profile's, or "-" while the profile is missing.
+func capabilities(u core.MapUnit) string {
+	if u.Profile == nil {
+		return "-"
+	}
+	return joinOrDash(u.Profile.Capabilities)
+}
+
+// writeComponents renders one section per Component with the facts that belong to it: Domain, Entry points and
+// Requirement history. Interfaces are not scoped to Components in the model, so a Component section lists them
+// only when the data exists (today: never).
+func writeComponents(b *strings.Builder, u core.MapUnit) {
+	if len(u.Components) == 0 {
+		return
+	}
+	b.WriteString("\n## Components\n\n")
+	for _, c := range u.Components {
+		fmt.Fprintf(b, "### %s (`%s`)\n\n", c.DisplayName, c.Key)
+		if len(c.Domains) > 0 {
+			fmt.Fprintf(b, "- Domain: %s\n", strings.Join(c.Domains, ", "))
+		}
+		if len(c.Aliases) > 0 {
+			parts := make([]string, len(c.Aliases))
+			for i, a := range c.Aliases {
+				parts[i] = "`" + string(a) + "`"
+			}
+			fmt.Fprintf(b, "- alias %s\n", strings.Join(parts, ", "))
+		}
+		var eps []domain.EntryPoint
+		for _, e := range u.EntryPoints {
+			if e.Component == c.Key {
+				eps = append(eps, e)
+			}
+		}
+		if len(eps) > 0 {
+			b.WriteString("- Entry points:\n")
+			for _, e := range eps {
+				fmt.Fprintf(b, "  - %s `%s` (%s)\n", e.Kind, e.Name, e.Source.Location)
+			}
+		}
+		if len(c.Requirements) > 0 {
+			b.WriteString("- Requirement history:\n")
+			for i := range c.Requirements {
+				b.WriteString("  - " + reqList(c.Requirements[i : i+1])[2:] + "\n")
+			}
+		}
+		b.WriteString("\n")
+	}
 }
 
 func writeProfile(b *strings.Builder, u core.MapUnit) {

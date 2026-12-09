@@ -40,8 +40,24 @@ func TestRepositoryAndDomainPagesAndInlineComponents(t *testing.T) {
 	if d := readFile(t, ws, "domains", "Payments.md"); !strings.Contains(d, "core") || !strings.Contains(d, "acme/orders/src") {
 		t.Error(d)
 	}
-	if idx := readFile(t, ws, "INDEX.md"); !strings.Contains(idx, "  - core (`acme/orders/src`)") {
+	idx := readFile(t, ws, "INDEX.md")
+	if !strings.Contains(idx, "  - core (`acme/orders/src`)") {
 		t.Error(idx)
+	}
+	// INDEX columns: name, kind, Domain, Repository, Capabilities ("-" while no Unit profile exists).
+	if !strings.Contains(idx, "- Domain: Billing - Repository: acme/orders - Capabilities: -") {
+		t.Error(idx)
+	}
+	// The unit page opens with frontmatter and gives each Component its own section.
+	page := readFile(t, ws, "units", "acme__orders.md")
+	for _, want := range []string{
+		"---\nkey: \"acme/orders\"\nname: \"orders-api\"\nkind: \"Library\"\nrepository: \"acme/orders\"",
+		"owner: \"team-a\"", "domains: [\"Billing\"]",
+		"## Components\n\n### core (`acme/orders/src`)", "- Domain: Payments",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("unit page lacks %q:\n%s", want, page)
+		}
 	}
 }
 
