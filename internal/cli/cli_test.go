@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/apoema/atlas/internal/cli"
+	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/ports"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -170,5 +172,111 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 		len(o.ExternalLibraries) != 1 || o.ExternalLibraries[0].Name != "serde" ||
 		len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "acme-ghost" {
 		t.Fatalf("%+v", o)
+	}
+}
+
+type fakeExtractor struct{}
+
+func (fakeExtractor) Name() string       { return "fake" }
+func (fakeExtractor) Stage() ports.Stage { return ports.Structure }
+func (fakeExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	return []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "orders-api", Kind: domain.Service, Provenance: domain.Extracted,
+		Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "fake", Location: "fake.txt"}}}, nil
+}
+
+func commit(t *testing.T, repo string) {
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "more")
+}
+
+func readMap(t *testing.T, ws string) (m struct {
+	Repositories []struct {
+		Name      string
+		Knowledge bool
+	}
+	Units []struct {
+		Key, DisplayName, Kind, Owner string
+		Domains                       []string
+		Conflicts                     []struct{ Field, Chosen string }
+		Components                    []struct{ Key, DisplayName string }
+	}
+}, page string) {
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err, string(raw))
+	}
+	p, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	return m, string(p)
+}
+
+func TestDescriptorCorrectsUnitsAndDeclaresKnowledgeRepository(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\nunits:\n  - path: \"\"\n    name: Orders\n    kind: Service\n    domains: [Sales]\n"+
+		"    components:\n      - {path: src, name: Core}\n  - path: tools/gen\n    name: Generator\n    kind: Tool\n")
+	write(t, filepath.Join(repo, "CODEOWNERS"), "* @team-sales\n")
+	commit(t, repo)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	m, page := readMap(t, ws)
+	if !m.Repositories[0].Knowledge || len(m.Units) != 2 {
+		t.Fatalf("%+v", m)
+	}
+	gen, orders := m.Units[1], m.Units[0]
+	if orders.Key != "acme/orders" {
+		gen, orders = orders, gen
+	}
+	if orders.DisplayName != "Orders" || orders.Kind != "Service" || orders.Owner != "team-sales" || orders.Domains[0] != "Sales" ||
+		len(orders.Components) != 1 || orders.Components[0].DisplayName != "Core" || gen.Key != "acme/orders/tools/gen" || gen.Kind != "Tool" {
+		t.Fatalf("%+v", m.Units)
+	}
+	if !strings.Contains(page, "Owner: team-sales") {
+		t.Fatal(page)
+	}
+	// The Descriptor can also remove the Unit Cargo found.
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - {path: \"\", remove: true}\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if m, _ := readMap(t, ws); len(m.Units) != 0 || m.Repositories[0].Knowledge {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestOwnerIsBlankWithoutDescriptorOrCodeowners(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	if m, _ := readMap(t, ws); m.Units[0].Owner != "" {
+		t.Fatalf("%+v", m.Units)
+	}
+}
+
+func TestConflictingExtractorsAreFlaggedInMapAndUnitPageUntilADescriptorSettlesThem(t *testing.T) {
+	defer cli.WithExtractors(fakeExtractor{})()
+	root, ws, _ := fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	m, page := readMap(t, ws)
+	if c := m.Units[0].Conflicts; len(c) != 1 || c[0].Field != "kind" || !strings.Contains(page, "## Conflicts") || !strings.Contains(page, "`fake`"+" per") && !strings.Contains(page, "per fake") {
+		t.Fatalf("%+v\n%s", m.Units[0], page)
+	}
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - {path: \"\", kind: App}\n")
+	commit(t, repo)
+	atlas(root, ws)
+	m, page = readMap(t, ws)
+	if m.Units[0].Kind != "App" || len(m.Units[0].Conflicts) != 0 || strings.Contains(page, "## Conflicts") {
+		t.Fatalf("%+v\n%s", m.Units[0], page)
+	}
+}
+
+func TestInvalidDescriptorFailsTheScanNamingTheFile(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - kind: Nope\n")
+	commit(t, repo)
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, ".atlas.yaml") {
+		t.Fatal(code, err)
 	}
 }
