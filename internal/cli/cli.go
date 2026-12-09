@@ -103,21 +103,11 @@ func listRepos(ws string, stdout io.Writer) error {
 	return nil
 }
 
+// pendingUnit is a Map Unit plus why its Unit profile is pending; the embedded MapUnit carries the context
+// (Components, Interfaces, relationships, Conflicts, Requirements, the stored profile) without a drifting copy.
 type pendingUnit struct {
-	Key               domain.UnitKey         `json:"key"`
-	DisplayName       string                 `json:"displayName"`
-	Kind              domain.UnitKind        `json:"kind"`
-	Repository        domain.RepositoryName  `json:"repository"`
-	Path              string                 `json:"path"`
-	Reason            string                 `json:"reason"`
-	Owner             string                 `json:"owner,omitempty"`
-	Domains           []string               `json:"domains"`
-	Components        []domain.Component     `json:"components"`
-	Interfaces        []domain.Interface     `json:"interfaces"`
-	DependsOn         []core.DependsOn       `json:"dependsOn"`
-	ExternalLibraries []core.ExternalLibrary `json:"externalLibraries"`
-	Calls             []core.Call            `json:"calls"`
-	PreviousProfile   *domain.UnitProfile    `json:"previousProfile,omitempty"`
+	core.MapUnit
+	Reason string `json:"reason"`
 }
 
 // enrichPending lists Units whose Unit profile is missing or stale, with the context an agent needs.
@@ -144,16 +134,7 @@ func pendingUnits(m mapwriter.Map) []pendingUnit {
 		if reason == "" {
 			continue
 		}
-		pu := pendingUnit{Key: u.Key, DisplayName: u.DisplayName, Kind: u.Kind, Repository: u.Repository, Path: u.Path, Reason: reason,
-			Owner: u.Owner, Domains: u.Domains, Components: u.Components, Interfaces: u.Interfaces, DependsOn: u.DependsOn,
-			ExternalLibraries: u.ExternalLibraries, Calls: u.Calls}
-		if pu.Domains == nil {
-			pu.Domains = []string{}
-		}
-		if u.Profile != nil {
-			pu.PreviousProfile = &u.Profile.UnitProfile
-		}
-		units = append(units, pu)
+		units = append(units, pendingUnit{MapUnit: u, Reason: reason})
 	}
 	return units
 }
