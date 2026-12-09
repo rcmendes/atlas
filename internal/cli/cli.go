@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,9 +12,8 @@ import (
 	"strings"
 
 	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/mapwriter"
+	"github.com/apoema/atlas/internal/enrich"
 	"github.com/apoema/atlas/internal/scan"
 )
 
@@ -34,8 +31,8 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       "+strings.TrimPrefix(benchmarkUsage, "usage: "))
-	errNoMap = errors.New("no Map found: run atlas scan first")
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errNoMap = enrich.ErrNoMap
 )
 
 func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
@@ -82,11 +79,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		wsAbs, _ := filepath.Abs(*ws)
 		switch args[1] {
 		case "pending":
-			return enrichPending(wsAbs, stdout, log)
+			return enrich.Pending(wsAbs, stdout, log)
 		case "run":
-			return enrichRun(context.Background(), wsAbs, stdout, log)
+			return enrich.Run(context.Background(), wsAbs, newProvider, stdout, log)
 		}
-		return enrichApply(wsAbs, domain.UnitKey(unit), stdin, log)
+		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}
 	return errUsage
 }
@@ -99,134 +96,6 @@ func listRepos(ws string, stdout io.Writer) error {
 	}
 	for _, u := range cfg.RemoteURLs {
 		fmt.Fprintln(stdout, u)
-	}
-	return nil
-}
-
-// pendingUnit is a Map Unit plus why its Unit profile is pending; the embedded MapUnit carries the context
-// (Components, Interfaces, relationships, Conflicts, Requirements, the stored profile) without a drifting copy.
-type pendingUnit struct {
-	core.MapUnit
-	Reason string `json:"reason"`
-}
-
-// enrichPending lists Units whose Unit profile is missing or stale, with the context an agent needs.
-func enrichPending(ws string, stdout io.Writer, log *slog.Logger) error {
-	m, ok := mapwriter.Read(ws)
-	if !ok {
-		return errNoMap
-	}
-	out := struct {
-		Units    []pendingUnit         `json:"units"`
-		Glossary []domain.GlossaryTerm `json:"glossary"`
-	}{Units: pendingUnits(m), Glossary: m.Glossary()}
-	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-// pendingUnits lists the Units whose Unit profile is missing or stale.
-func pendingUnits(m mapwriter.Map) []pendingUnit {
-	units := []pendingUnit{}
-	for _, u := range m.Units {
-		reason := core.ProfileProblem(u)
-		if reason == "" {
-			continue
-		}
-		units = append(units, pendingUnit{MapUnit: u, Reason: reason})
-	}
-	return units
-}
-
-// enrichApply validates a Unit profile read as JSON and stores it on the Unit.
-func enrichApply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
-	m, ok := mapwriter.Read(ws)
-	if !ok {
-		return errNoMap
-	}
-	i := -1
-	for j, u := range m.Units {
-		if u.Key == key {
-			i = j
-		}
-	}
-	if i < 0 {
-		return fmt.Errorf("unknown unit %q: not in the Map", key)
-	}
-	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
-		return err
-	}
-	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
-		return err
-	}
-	log.Info("unit profile applied", "unit", key, "workspace", ws)
-	return nil
-}
-
-// applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
-func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
-	var p domain.UnitProfile
-	dec := json.NewDecoder(in)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return fmt.Errorf("invalid unit profile JSON: %w", err)
-	}
-	if err := core.ApplyProfile(u, p); err != nil {
-		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
-	}
-	return nil
-}
-
-// enrichRun writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logger) error {
-	cfg, err := config.Load(ws)
-	if err != nil {
-		return err
-	}
-	provider, err := newProvider(cfg.Enrichment)
-	if err != nil {
-		return err
-	}
-	m, ok := mapwriter.Read(ws)
-	if !ok {
-		return errNoMap
-	}
-	glossary := m.Glossary()
-	pending := pendingUnits(m)
-	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
-	var failed []string
-	wrote := 0
-	for _, pu := range pending {
-		in, _ := json.Marshal(struct {
-			pendingUnit
-			Glossary []domain.GlossaryTerm `json:"glossary"`
-		}{pu, glossary})
-		raw, err := provider.Profile(ctx, in)
-		if err == nil {
-			for i := range m.Units {
-				if m.Units[i].Key == pu.Key {
-					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw))
-				}
-			}
-		}
-		if err != nil {
-			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
-			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
-			continue
-		}
-		wrote++
-		fmt.Fprintln(stdout, "enriched", pu.Key)
-		log.Info("unit enriched", "unit", pu.Key)
-	}
-	if wrote > 0 {
-		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
-			return err
-		}
-	}
-	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
-	if len(failed) > 0 {
-		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 	}
 	return nil
 }
