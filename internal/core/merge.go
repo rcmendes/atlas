@@ -19,6 +19,8 @@ type MapUnit struct {
 	// Owner comes from the Descriptor, then CODEOWNERS, else stays blank.
 	Owner   string   `json:"owner,omitempty"`
 	Domains []string `json:"domains,omitempty"`
+	// Aliases are the keys this Unit had before it moved.
+	Aliases []domain.UnitKey `json:"aliases,omitempty"`
 	// Conflicts are disagreements between Extractors that no Descriptor settles.
 	Conflicts []Conflict        `json:"conflicts"`
 	Facts     []domain.UnitFact `json:"facts"`

@@ -16,6 +16,8 @@ type Repository struct {
 	DefaultBranch string                `json:"defaultBranch"`
 	SHA           string                `json:"sha"`
 	Knowledge     bool                  `json:"knowledge,omitempty"`
+	// Docs are the Repository's own AGENTS.md and README files at its root, linked from its page.
+	Docs []string `json:"docs,omitempty"`
 }
 
 // History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
@@ -49,6 +51,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	idx.WriteString("# Map index\n\n")
 	for _, u := range units {
 		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - %s\n", u.DisplayName, UnitFile(u.Key), u.Kind, u.Repository)
+		for _, c := range u.Components {
+			fmt.Fprintf(&idx, "  - %s (`%s`)\n", c.DisplayName, c.Key)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "INDEX.md"), []byte(idx.String()), 0o644); err != nil {
 		return err
@@ -61,6 +66,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		}
 		if len(u.Domains) > 0 {
 			fmt.Fprintf(&b, "- Domains: %s\n", strings.Join(u.Domains, ", "))
+		}
+		for _, a := range u.Aliases {
+			fmt.Fprintf(&b, "- Alias: `%s`\n", a)
 		}
 		if len(u.Conflicts) > 0 {
 			b.WriteString("\n## Conflicts\n\n")
@@ -90,7 +98,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		}
 		section("Components", len(u.Components), func(i int) string {
 			c := u.Components[i]
-			return fmt.Sprintf("`%s` (%s)%s", c.Key, c.DisplayName, reqList(c.Requirements))
+			return fmt.Sprintf("`%s` (%s)%s%s", c.Key, c.DisplayName, aliasList(c.Aliases), reqList(c.Requirements))
 		})
 		section("Interfaces", len(u.Interfaces), func(i int) string {
 			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
@@ -116,7 +124,18 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return err
 		}
 	}
-	return nil
+	return writeLayout(dir, repos, units)
+}
+
+func aliasList(as []domain.ComponentKey) string {
+	var parts []string
+	for _, a := range as {
+		parts = append(parts, "`"+string(a)+"`")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (alias " + strings.Join(parts, ", ") + ")"
 }
 
 func reqList(rs []domain.RequirementEntry) string {
