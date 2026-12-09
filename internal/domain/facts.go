@@ -118,6 +118,8 @@ type UnitFact struct {
 	Uses         []InterfaceUse `json:"uses,omitempty"`
 	Deployments  []Deployment   `json:"deployments,omitempty"`
 	Bundles      []Bundle       `json:"bundles,omitempty"`
+	// Profile is a Unit profile stated in a Descriptor; it is never overwritten.
+	Profile *UnitProfile `json:"profile,omitempty"`
 }
 
 // Deployment is shallow (ADR-0004): only the tool and the Unit it deploys.

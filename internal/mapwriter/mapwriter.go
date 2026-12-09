@@ -18,6 +18,8 @@ type Repository struct {
 	Knowledge     bool                  `json:"knowledge,omitempty"`
 	// Docs are the Repository's own AGENTS.md and README files at its root, linked from its page.
 	Docs []string `json:"docs,omitempty"`
+	// Glossary holds the terms of a Knowledge repository, so Enrichment can use the Workspace's vocabulary.
+	Glossary []domain.GlossaryTerm `json:"glossary,omitempty"`
 }
 
 // History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
@@ -50,7 +52,11 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	var idx strings.Builder
 	idx.WriteString("# Map index\n\n")
 	for _, u := range units {
-		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - %s\n", u.DisplayName, UnitFile(u.Key), u.Kind, u.Repository)
+		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - %s", u.DisplayName, UnitFile(u.Key), u.Kind, u.Repository)
+		if u.Profile != nil && u.Profile.Stale {
+			idx.WriteString(" - **stale unit profile**")
+		}
+		idx.WriteString("\n")
 		for _, c := range u.Components {
 			fmt.Fprintf(&idx, "  - %s (`%s`)\n", c.DisplayName, c.Key)
 		}
@@ -79,6 +85,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 				}
 			}
 		}
+		writeProfile(&b, u)
 		b.WriteString("\n## Facts\n\n")
 		for _, f := range u.Facts {
 			what := "unit `" + f.DisplayName + "`"
@@ -159,4 +166,29 @@ func reqList(rs []domain.RequirementEntry) string {
 		return ""
 	}
 	return ": " + strings.Join(parts, "; ")
+}
+
+func writeProfile(b *strings.Builder, u core.MapUnit) {
+	p := u.Profile
+	if p == nil {
+		return
+	}
+	b.WriteString("\n## Unit profile\n\n")
+	if p.Stale {
+		b.WriteString("**Stale unit profile**: the Unit's Extracted facts changed since it was written; rewrite it with `atlas enrich`.\n\n")
+	}
+	fmt.Fprintf(b, "%s\n\n- Written by: %s\n- Owning team: %s\n- Stack: %s\n", p.Purpose, p.Provenance, p.OwningTeam, strings.Join(p.Stack, ", "))
+	for _, l := range []struct {
+		title string
+		items []string
+	}{{"Capabilities", p.Capabilities}, {"Concepts", p.Concepts}} {
+		if len(l.items) > 0 {
+			fmt.Fprintf(b, "\n### %s\n\n- %s\n", l.title, strings.Join(l.items, "\n- "))
+		}
+	}
+	for _, c := range u.Components {
+		if s, ok := p.Components[c.Key]; ok {
+			fmt.Fprintf(b, "\n### Component %s\n\n%s\n", c.DisplayName, s)
+		}
+	}
 }
