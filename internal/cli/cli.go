@@ -60,6 +60,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	var facts []domain.UnitFact
 	var repos []mapwriter.Repository
 	var missing []string
+	commits := map[domain.RepositoryName][]domain.Commit{}
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
@@ -72,6 +73,13 @@ func scan(root, wsDir string, stderr io.Writer) error {
 			continue
 		}
 		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA()})
+		if cfg.RequirementPattern != nil {
+			cs, err := view.Commits()
+			if err != nil {
+				return err
+			}
+			commits[name] = cs
+		}
 		for _, x := range extractors() {
 			fx, err := x.Extract(view, facts)
 			if err != nil {
@@ -81,7 +89,14 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		}
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
-	if err := mapwriter.Write(wsDir, repos, core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})); err != nil {
+	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	var hist *mapwriter.History
+	if cfg.RequirementPattern != nil {
+		core.AttachRequirements(units, commits, cfg.RequirementPattern)
+		// shortcut: commit messages only; pull request descriptions arrive with the gh reader, which makes this false.
+		hist = &mapwriter.History{Source: domain.CommitSource, Partial: true}
+	}
+	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
 	}
 	if len(missing) > 0 {

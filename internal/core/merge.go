@@ -20,6 +20,8 @@ type MapUnit struct {
 	DependsOn         []DependsOn       `json:"dependsOn"`
 	ExternalLibraries []ExternalLibrary `json:"externalLibraries"`
 	UnresolvedUses    []UnresolvedUse   `json:"unresolvedUses"`
+
+	Requirements []domain.RequirementEntry `json:"requirements"`
 }
 
 type DependsOn struct {
@@ -85,7 +87,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		})
 		b := fs[0]
 		u := MapUnit{Key: key, DisplayName: b.DisplayName, Kind: b.Kind, Repository: b.Source.Repository, Path: b.Path, Facts: fs,
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}}
 		provide(b.DisplayName, key)
 		seen := map[domain.ComponentKey]bool{}
 		for _, f := range fs {

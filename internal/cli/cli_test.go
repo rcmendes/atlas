@@ -172,3 +172,88 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 }
+
+func TestRequirementHistoryFromCommitMessages(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n")
+	write(t, filepath.Join(repo, "crates/billing/Cargo.toml"), "[package]\nname = \"billing\"\n")
+	write(t, filepath.Join(repo, "crates/ledger/Cargo.toml"), "[package]\nname = \"ledger\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "REQ-1 workspace")
+	write(t, filepath.Join(repo, "crates/billing/src.rs"), "x")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "Add invoices", "-m", "Implements REQ-7 and REQ-8.")
+	write(t, filepath.Join(repo, "crates/ledger/src.rs"), "x")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "no id here")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		RequirementHistory struct {
+			Source  string
+			Partial bool
+		}
+		Units []struct {
+			Requirements []struct {
+				ID, Source string
+				Commits    []string
+			}
+			Components []struct {
+				Key          string
+				Requirements []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	if m.RequirementHistory.Source != "commit" || !m.RequirementHistory.Partial {
+		t.Fatalf("%+v", m.RequirementHistory)
+	}
+	u := m.Units[0]
+	ids := ""
+	for _, r := range u.Requirements {
+		if r.Source != "commit" || len(r.Commits) != 1 {
+			t.Fatalf("%+v", r)
+		}
+		ids += r.ID + " "
+	}
+	if ids != "REQ-1 REQ-7 REQ-8 " {
+		t.Fatal(ids)
+	}
+	for _, c := range u.Components {
+		got := ""
+		for _, r := range c.Requirements {
+			got += r.ID + " "
+		}
+		want := map[string]string{"acme/orders/crates/billing": "REQ-7 REQ-8 ", "acme/orders/crates/ledger": ""}[c.Key]
+		if got != want {
+			t.Fatalf("%s: %q want %q", c.Key, got, want)
+		}
+	}
+	page, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if !strings.Contains(string(page), "Requirement history") {
+		t.Fatal(string(page))
+	}
+}
+
+func TestNoPatternMeansNoRequirementHistory(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !strings.Contains(string(raw), `"requirementHistory": null`) {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestInvalidRequirementPatternIsReported(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: '['\n")
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "requirements.pattern") {
+		t.Fatal(code, err)
+	}
+}

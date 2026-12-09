@@ -53,3 +53,8 @@ func (t FileTree) Read(p string) ([]byte, bool) {
 	s, ok := t.Tree[p]
 	return []byte(s), ok
 }
+
+// CommitHistory is implemented by views that can list default-branch commits (newest first).
+type CommitHistory interface {
+	Commits() ([]domain.Commit, error)
+}

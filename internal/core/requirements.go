@@ -1,0 +1,79 @@
+package core
+
+import (
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/apoema/atlas/internal/domain"
+)
+
+// touches reports whether any file lies at or under dir ("" means the whole Repository).
+func touches(files []string, dir string) bool {
+	for _, f := range files {
+		if dir == "" || f == dir || strings.HasPrefix(f, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// AttachRequirements reads Requirement IDs (matching re) from each Repository's commit messages and attaches them,
+// as commit-sourced entries, to the Units and Components whose paths the citing commits touched.
+func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]domain.Commit, re *regexp.Regexp) {
+	cited := map[domain.RepositoryName][]struct {
+		ids   []domain.RequirementID
+		files []string
+		sha   string
+	}{}
+	for repo, cs := range commits {
+		for _, c := range cs {
+			var ids []domain.RequirementID
+			for _, m := range re.FindAllString(c.Message, -1) {
+				if id, err := domain.RequirementIDFrom(m); err == nil {
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) > 0 {
+				cited[repo] = append(cited[repo], struct {
+					ids   []domain.RequirementID
+					files []string
+					sha   string
+				}{ids, c.Files, c.SHA})
+			}
+		}
+	}
+	entries := func(repo domain.RepositoryName, dir string) []domain.RequirementEntry {
+		by := map[domain.RequirementID]map[string]bool{}
+		for _, c := range cited[repo] {
+			if !touches(c.files, dir) {
+				continue
+			}
+			for _, id := range c.ids {
+				if by[id] == nil {
+					by[id] = map[string]bool{}
+				}
+				by[id][c.sha] = true
+			}
+		}
+		out := []domain.RequirementEntry{}
+		for id, shas := range by {
+			e := domain.RequirementEntry{ID: id, Source: domain.CommitSource}
+			for s := range shas {
+				e.Commits = append(e.Commits, s)
+			}
+			sort.Strings(e.Commits)
+			out = append(out, e)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+		return out
+	}
+	for i := range units {
+		u := &units[i]
+		u.Requirements = entries(u.Repository, u.Path)
+		for j := range u.Components {
+			u.Components[j].Requirements = entries(u.Repository, path.Join(u.Path, u.Components[j].Path))
+		}
+	}
+}
