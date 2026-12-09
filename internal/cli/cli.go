@@ -273,19 +273,19 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	}
 	var facts []domain.UnitFact
 	var repos []mapwriter.Repository
-	var missing []string
+	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
 	viaPR, viaCommit := 0, 0
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
-			missing = append(missing, string(name))
+			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
 			continue
 		}
 		view, err := gitrepo.Open(dir, name)
 		if err != nil {
-			missing = append(missing, string(name))
+			problems = append(problems, err.Error())
 			continue
 		}
 		desc, err := descriptor.Read(view)
@@ -327,11 +327,11 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		}
 	}
 	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
-	if len(missing) > 0 {
-		for _, m := range missing {
-			fmt.Fprintf(stderr, "%s: no clone found under %s\n", m, root)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Fprintln(stderr, p)
 		}
-		return fmt.Errorf("%d repositories not found; Map left unchanged", len(missing))
+		return fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
