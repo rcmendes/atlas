@@ -147,6 +147,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
 			return u.InfraUses[i]
 		})
+		section("External systems", len(u.ExternalSystems), func(i int) string {
+			return u.ExternalSystems[i]
+		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err
 		}

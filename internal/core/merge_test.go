@@ -165,11 +165,14 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 		{To: "acme/billing", Via: "BILLING_SERVICE_URL", Provenance: domain.Inferred},
 		{To: "acme/billing", Via: "pay.acme.io", Provenance: domain.Extracted},
 	}
-	// Only uses that look Internal stay Unresolved: ACME_SHIPPING_URL by prefix, warehouse.svc by host pattern;
-	// STRIPE_API_URL and api.stripe.com are External and dropped.
+	// Only uses that look Internal stay Unresolved: ACME_SHIPPING_URL by prefix, warehouse.svc by host pattern.
+	// STRIPE_API_URL and api.stripe.com match nothing and are External systems, recorded by name.
 	unresolved := []core.UnresolvedUse{{Name: "ACME_SHIPPING_URL"}, {Name: "warehouse.svc"}}
 	if !reflect.DeepEqual(o.Calls, want) || !reflect.DeepEqual(o.UnresolvedUses, unresolved) || len(got[0].Interfaces) != 1 {
 		t.Fatalf("%+v", o)
+	}
+	if !reflect.DeepEqual(o.ExternalSystems, []string{"STRIPE_API_URL", "api.stripe.com"}) {
+		t.Fatalf("%+v", o.ExternalSystems)
 	}
 	// Infra and data-store env vars are kept apart from service-to-service uses.
 	if !reflect.DeepEqual(o.InfraUses, []string{"DATABASE_URL", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}) {
