@@ -180,6 +180,23 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 	}
 }
 
+func TestPackageInterfaceResolvesDependencyByPublishedName(t *testing.T) {
+	src := func(r domain.RepositoryName) domain.Source { return domain.Source{Repository: r} }
+	provider := domain.UnitFact{UnitKey: "acme/lib", DisplayName: "Internal lib", Provenance: domain.Extracted, Source: src("acme/lib"),
+		Provides: []domain.Interface{{Kind: domain.Package, Name: "billing-client", Provenance: domain.Extracted, Source: src("acme/lib")}}}
+	consumer := domain.UnitFact{UnitKey: "acme/orders", DisplayName: "orders", Provenance: domain.Extracted, Source: src("acme/orders"),
+		Dependencies: []domain.Dependency{
+			{Name: "billing-client", Kind: domain.GitDependency, GitURL: "git@github.com:acme/billing-client.git", Pin: "v1.2.0"},
+			{Name: "serde", Kind: domain.RegistryDependency, Pin: "1.0"},
+		}}
+	got := core.MergeFacts([]domain.UnitFact{provider, consumer}, core.Classifier{Orgs: []string{"acme"}})
+	o := got[1]
+	if !reflect.DeepEqual(o.DependsOn, []core.DependsOn{{To: "acme/lib", Pin: "v1.2.0"}}) ||
+		!reflect.DeepEqual(o.ExternalLibraries, []core.ExternalLibrary{{Name: "serde", Pin: "1.0"}}) {
+		t.Fatalf("%+v", o)
+	}
+}
+
 func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
 	c := core.Classifier{Prefixes: []string{"acme-"}, Orgs: []string{"acme"}}
 	for _, tc := range []struct {

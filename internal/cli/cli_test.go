@@ -621,8 +621,17 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 	b, o := m.Units[0], m.Units[1]
-	if len(b.Interfaces) != 1 || b.Interfaces[0].Kind != "HTTP" || b.Interfaces[0].Name != "Billing API" {
+	// The crate provides its published package plus the OpenAPI HTTP Interface.
+	if len(b.Interfaces) != 2 {
 		t.Fatalf("%+v", b)
+	}
+	var httpSeen, pkgSeen bool
+	for _, in := range b.Interfaces {
+		httpSeen = httpSeen || (in.Kind == "HTTP" && in.Name == "Billing API")
+		pkgSeen = pkgSeen || (in.Kind == "package" && in.Name == "billing")
+	}
+	if !httpSeen || !pkgSeen {
+		t.Fatalf("%+v", b.Interfaces)
 	}
 	if len(o.Calls) != 1 || o.Calls[0].To != "acme/billing" || o.Calls[0].Provenance != "Inferred" ||
 		len(o.Unresolved) != 1 || o.Unresolved[0].Name != "ACME_SHIPPING_URL" || strings.Contains(string(raw), "hunter2") {
