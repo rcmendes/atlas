@@ -1,0 +1,114 @@
+<div align="center">
+
+# 🗺️ Atlas
+
+### The Map your coding agents actually read.
+
+**One binary. One Workspace of git Repositories. A Map of Units, Interfaces and Relationships.**
+
+[![Go](https://img.shields.io/badge/go-1.27-00ADD8?logo=go)](https://go.dev)
+[![Status](https://img.shields.io/badge/status-v1-8a2be2)](./docs/design.md)
+
+</div>
+
+Atlas scans a Workspace of git Repositories and writes a **Map**: plain Markdown and JSON files committed to a Map repository. The Map lists every Unit (Service, Library, Tool, App) with its Components, Interfaces provided and used, Relationships, Entry points, Deployments, Domains and Requirement history — every fact tagged *Extracted* or *Inferred* and stamped with the Repository and commit SHA it came from.
+
+An `atlas` skill, installed into each harness you use (Claude Code, Codex, Devin), gives your agent three Playbooks — **Discovery**, **Impact analysis** and **Scope definition** — that read a local clone of the Map. Instead of rediscovering which Repositories a feature touches, which Units talk to each other, and what a change can break, the agent starts from a map that is already built.
+
+**1 binary · 0 daemons · plain Markdown + JSON · works with the agent you already use**
+
+The agreed design is in [docs/design.md](./docs/design.md); vocabulary in [GLOSSARY.md](./GLOSSARY.md); decisions in [docs/adr/](./docs/adr/).
+
+## Why Atlas
+
+Symbol-level tools (codegraph, graphify, GitNexus) tell an agent *what is in a file*. Atlas tells it *how the system fits together*: which Units exist, which Components inside a modular monolith own which behaviour, which Interfaces cross Repository boundaries, which pins couple consumers to providers at specific versions, and which Requirements shaped each Unit over time.
+
+| The usual problem | Atlas's answer |
+| --- | --- |
+| Every new feature re-explores the whole Workspace | A committed Map answers "which Repositories does this touch?" before the agent writes code |
+| Impact analysis misses indirect users and pinned contracts | Relationships, Pins and Requirement history are derived facts, not guesses |
+| Unit profiles drift or get rewritten every scan | Profiles persist in the Map repository, carry forward, and go stale only when their Extracted facts change |
+| Enrichment needs an API key or burns agent quota unpredictably | Two modes, one schema: headless API mode or Agent mode through your own subscription |
+| The Map is a black box nobody can review | It is Markdown and JSON in Git — diffable, reviewable, auditable |
+| Scanning is slow or non-deterministic | Deterministic output order: unchanged facts produce no diff |
+
+## What gets mapped
+
+v1 covers personal-stack ecosystems, each behind one Extractor port ([ADR-0004](./docs/adr/0004-extractor-port.md)):
+
+- **Cargo** — workspaces, path and git dependencies (Components = workspace members)
+- **Go modules**, **npm** (Node and Bun, including workspaces), **Flutter/pub**, **Tauri**
+- **Dockerfiles** — Service signal and shallow Deployments
+- **OpenAPI** — provided and used HTTP Interfaces
+- **Convention rules** — house conventions (e.g. pinned contracts) declared in `workspace.yaml`
+- **Descriptors** — `.atlas.yaml` (and Backstage `catalog-info.yaml`) state or correct Units, Components, Domains and owners; they always win over heuristics
+
+Every scan also derives: Interface matching (contracts first, then config heuristics, else an honest *Unresolved use*), Internal-vs-External classification, Client-library see-through (`via <client> <version>`), Bundles, Publishes/Consumes Topics, shared data stores, aliases for moved keys, and Requirement history from pull requests and commit messages.
+
+## Commands
+
+```text
+atlas scan --root <dir> [--workspace <dir>]       # scan a folder of clones, write the Map
+atlas repos [--workspace <dir>]                   # list the Workspace's Repository remote URLs (for CI)
+atlas enrich pending [--workspace <dir>]          # JSON list of Units needing a Unit profile (Agent mode)
+atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
+atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
+atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
+atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
+```
+
+Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr.
+
+## Quickstart
+
+Define a Workspace in `workspace.yaml` — Repositories by remote URL, internal name prefixes and git orgs, a Requirement ID pattern, Enrichment provider, Convention rules:
+
+```yaml
+repositories:
+  - git@github.com:acme/platform.git
+  - https://github.com/acme/billing.git
+internal:
+  prefixes: [acme-]
+  orgs: [acme]
+requirements:
+  pattern: 'REQ-\d+'
+enrichment:
+  provider: anthropic
+```
+
+Scan a folder of clones and read the result:
+
+```bash
+go run ./cmd/atlas scan --root ~/code --workspace ~/code/my-workspace
+```
+
+The Map lands in `~/code/my-workspace/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`.
+
+Install the agent skill into every harness found on the machine (or pick with `--harness`):
+
+```bash
+atlas install --map https://github.com/you/maps.git --workspace my-workspace
+```
+
+The skill pulls the Map into `~/.atlas/<workspace>/` before each Job. Nothing is added to your product Repositories.
+
+## Benchmark
+
+`atlas benchmark` builds cases from past Requirements and the Repositories and Components they actually touched, then scores what Discovery finds — and what it wrongly adds. The scored Requirement is hidden from Requirement history during scoring, sibling Requirements can be hidden by ID or prefix, and `sample` prints case IDs only so the case list never enters the agent's view.
+
+## CI
+
+`templates/atlas-map.yml` is a GitHub Actions template that clones the Workspace's Repositories (via `atlas repos`), scans default branches nightly and on manual dispatch, runs API-mode Enrichment when a key is configured, and commits the Map directly — pin `ATLAS_VERSION` to a released tag.
+
+## Develop
+
+```bash
+go build ./...
+go test ./...
+```
+
+Two test seams cover the codebase: Extractor fixtures (small file trees, no git) and the `atlas` CLI on fixture Workspaces (real git repositories, real commits). See the Testing Decisions in [docs/design.md](./docs/design.md).
+
+## Status
+
+v1. The agreed scope, open questions and out-of-scope list are in [docs/design.md](./docs/design.md); ecosystem coverage grows through the Extractor port — v2 candidates are Maven, Gradle, proto/gRPC, Kubernetes, Terraform and Python.
