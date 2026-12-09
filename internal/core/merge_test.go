@@ -204,7 +204,7 @@ func TestEntryPointsMergeDedupesAndSorts(t *testing.T) {
 	desc.EntryPoints = []domain.EntryPoint{ep("", domain.RouteEntry, "GET /orders", "descriptor", ".atlas.yaml")}
 	ext := fact("acme/r", domain.Extracted, "openapi", "svc", domain.Service)
 	ext.EntryPoints = []domain.EntryPoint{
-		ep("", domain.RouteEntry, "GET /orders", "openapi", "openapi.yaml"),   // same entry point, lower precedence: dropped
+		ep("", domain.RouteEntry, "GET /orders", "openapi", "openapi.yaml"), // same entry point, lower precedence: dropped
 		ep("", domain.CommandEntry, "orders sync", "cargo", "Cargo.toml"),
 		ep("acme/r/crates/orders", domain.HandlerEntry, "OrderHandler", "cargo", "crates/orders/src/lib.rs"),
 	}
