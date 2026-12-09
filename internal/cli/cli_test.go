@@ -637,6 +637,12 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 		len(o.Unresolved) != 1 || o.Unresolved[0].Name != "ACME_SHIPPING_URL" || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("%+v", o)
 	}
+	// The consumer's page lists the Interface it uses.
+	page, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if err != nil || !strings.Contains(string(page), "## Interfaces used") ||
+		!strings.Contains(string(page), "`acme/billing` via `BILLING_SERVICE_URL` (Inferred)") {
+		t.Fatalf("%s %v", page, err)
+	}
 }
 
 func TestPinnedContractConventionLinksToProviderOpenAPI(t *testing.T) {
