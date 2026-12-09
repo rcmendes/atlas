@@ -81,10 +81,3 @@ func TestPageMarksPullRequestsWithTruncatedFileLists(t *testing.T) {
 		t.Fatal(err, p)
 	}
 }
-
-func TestPageMarksPullRequestsWithTruncatedFileLists(t *testing.T) {
-	p, err := parsePage([]byte(`{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"title":"t","body":"","mergeCommit":null,"files":{"nodes":[],"pageInfo":{"hasNextPage":true}}}],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}`))
-	if err != nil || !p.prs[0].FilesTruncated {
-		t.Fatal(err, p)
-	}
-}

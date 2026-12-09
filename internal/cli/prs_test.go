@@ -119,17 +119,3 @@ func TestTruncatedPullRequestFilesMarkHistoryPartial(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
-
-func TestTruncatedPullRequestFilesMarkHistoryPartial(t *testing.T) {
-	root, ws := prFixture(t)
-	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{
-		"acme/orders": {{Number: 12, Title: "REQ-5", MergeSHA: "m1", Files: []string{"src/x.rs"}, FilesTruncated: true}},
-	})()
-	if code, err := atlas(root, ws); code != 0 {
-		t.Fatal(code, err)
-	}
-	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
-	if !strings.Contains(string(raw), `"partial": true`) {
-		t.Fatal(string(raw))
-	}
-}
