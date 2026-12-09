@@ -26,10 +26,13 @@ func TestUnitProfileFromValidates(t *testing.T) {
 	if p, err := domain.UnitProfileFrom(ok); err != nil || p.Concepts == nil || p.Components == nil {
 		t.Fatal(p, err)
 	}
+	// An unknown owning team stays blank, never guessed (docs/design.md section 4).
+	if _, err := domain.UnitProfileFrom(domain.UnitProfile{Purpose: "p", Capabilities: []string{"c"}, Stack: []string{"Go"}}); err != nil {
+		t.Fatalf("blank owningTeam: %v", err)
+	}
 	for name, mutate := range map[string]func(*domain.UnitProfile){
 		"purpose":    func(p *domain.UnitProfile) { p.Purpose = " " },
 		"capability": func(p *domain.UnitProfile) { p.Capabilities = []string{""} },
-		"team":       func(p *domain.UnitProfile) { p.OwningTeam = "" },
 		"stack":      func(p *domain.UnitProfile) { p.Stack = nil },
 		"section":    func(p *domain.UnitProfile) { p.Components = map[domain.ComponentKey]string{"a/b/c": ""} },
 	} {
