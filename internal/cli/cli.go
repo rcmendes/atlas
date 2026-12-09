@@ -12,6 +12,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/adapters/codeowners"
+	"github.com/apoema/atlas/internal/adapters/conventions"
 	"github.com/apoema/atlas/internal/adapters/descriptor"
 	"github.com/apoema/atlas/internal/adapters/docker"
 	"github.com/apoema/atlas/internal/adapters/ghpr"
@@ -111,7 +112,9 @@ func scan(root, wsDir string, stderr io.Writer) error {
 				viaCommit++
 			}
 		}
-		for _, x := range extractors() {
+		xs := append(extractors(), conventions.Extractor{Rules: cfg.Conventions})
+		sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
+		for _, x := range xs {
 			fx, err := x.Extract(view, facts)
 			if err != nil {
 				return fmt.Errorf("%s: %s: %w", name, x.Name(), err)

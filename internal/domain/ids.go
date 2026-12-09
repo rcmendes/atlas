@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -110,4 +111,28 @@ func RequirementIDFrom(s string) (RequirementID, error) {
 		return "", fmt.Errorf("invalid requirement ID %q", s)
 	}
 	return RequirementID(s), nil
+}
+
+// ConventionRule maps the fields of files matching File (a glob on the file name) to a pinned contract use.
+type ConventionRule struct {
+	Name string
+	File string
+	// Provider, Tag and Asset name the document keys holding the provider Repository, release tag and contract asset.
+	Provider, Tag, Asset string
+}
+
+// ConventionRuleOf validates a rule.
+func ConventionRuleOf(name, file, provider, tag, asset string) (ConventionRule, error) {
+	if name == "" {
+		return ConventionRule{}, fmt.Errorf("name is required")
+	}
+	if _, err := path.Match(file, ""); err != nil || file == "" {
+		return ConventionRule{}, fmt.Errorf("file: invalid pattern %q", file)
+	}
+	for k, v := range map[string]string{"provider": provider, "tag": tag, "asset": asset} {
+		if v == "" {
+			return ConventionRule{}, fmt.Errorf("fields.%s: name the file key that holds it", k)
+		}
+	}
+	return ConventionRule{name, file, provider, tag, asset}, nil
 }

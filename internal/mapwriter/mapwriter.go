@@ -106,6 +106,14 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Calls", len(u.Calls), func(i int) string {
 			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
 		})
+		section("Pinned contracts", len(u.PinnedContracts), func(i int) string {
+			pc := u.PinnedContracts[i]
+			s := fmt.Sprintf("`%s` %s pin `%s`", pc.Provider, pc.Asset, pc.Pin)
+			if pc.To != "" {
+				s += fmt.Sprintf(" -> `%s` %s", pc.To, pc.Interface)
+			}
+			return s
+		})
 		if hist != nil {
 			section("Requirement history", len(u.Requirements), func(i int) string {
 				return reqList(u.Requirements[i : i+1])[2:]
