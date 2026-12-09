@@ -151,6 +151,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			d := u.Deployments[i]
 			return fmt.Sprintf("%s (%s at %s in %s@%s)", d.Tool, d.Source.Extractor, d.Source.Location, d.Source.Repository, d.Source.SHA)
 		})
+		section("External systems", len(u.ExternalSystems), func(i int) string {
+			return u.ExternalSystems[i]
+		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
