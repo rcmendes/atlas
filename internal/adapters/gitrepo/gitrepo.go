@@ -76,9 +76,9 @@ func (r *Repository) Read(p string) ([]byte, bool) {
 	return out, err == nil
 }
 
-// Commits lists the default branch's commits with the paths each changed (merge commits list none).
+// Commits lists the default branch's commits with the paths each changed (a merge commit lists what it brought in over its first parent).
 func (r *Repository) Commits() ([]domain.Commit, error) {
-	out, err := exec.Command("git", "-C", r.dir, "log", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.sha).Output()
+	out, err := exec.Command("git", "-C", r.dir, "log", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.sha).Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s: git log: %w", r.dir, err)
 	}

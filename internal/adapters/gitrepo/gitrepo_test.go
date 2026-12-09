@@ -70,3 +70,37 @@ func TestOpenNeverListsEnvFiles(t *testing.T) {
 		t.Fatal(err, r.Files())
 	}
 }
+
+func TestCommitsAttributeFilesOfMergeCommits(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	commit(t, dir, "a.txt", "init")
+	run(t, dir, "checkout", "-q", "-b", "f")
+	commit(t, dir, "b.txt", "feat")
+	run(t, dir, "checkout", "-q", "main")
+	commit(t, dir, "c.txt", "other")
+	run(t, dir, "merge", "-q", "--no-ff", "-m", "Merge REQ-9", "f")
+	r, err := Open(dir, "acme/orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := r.Commits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, feat := false, false
+	for _, c := range cs {
+		if strings.HasPrefix(c.Message, "Merge REQ-9") {
+			if len(c.Files) != 1 || c.Files[0] != "b.txt" {
+				t.Fatal(c.Files)
+			}
+			found = true
+		}
+		if c.Message == "feat" || strings.HasPrefix(c.Message, "feat\n") {
+			feat = true // branch commits stay listed too
+		}
+	}
+	if !found || !feat {
+		t.Fatal("merge or branch commit not listed", found, feat)
+	}
+}
