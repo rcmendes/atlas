@@ -95,11 +95,6 @@ func fnvID(id domain.RequirementID) uint32 {
 	return h.Sum32()
 }
 
-// HideRequirement returns the Units with every history entry for id removed, leaving the input untouched.
-func HideRequirement(units []MapUnit, id domain.RequirementID) []MapUnit {
-	return HideRequirements(units, func(other domain.RequirementID) bool { return other == id })
-}
-
 // HideRequirements returns the Units with every history entry hidden reports removed, leaving the input untouched.
 func HideRequirements(units []MapUnit, hidden func(domain.RequirementID) bool) []MapUnit {
 	drop := func(es []domain.RequirementEntry) []domain.RequirementEntry {
