@@ -118,6 +118,7 @@ type UnitFact struct {
 	Uses         []InterfaceUse `json:"uses,omitempty"`
 	Deployments  []Deployment   `json:"deployments,omitempty"`
 	Bundles      []Bundle       `json:"bundles,omitempty"`
+	EntryPoints  []EntryPoint   `json:"entryPoints,omitempty"`
 	// Profile is a Unit profile stated in a Descriptor; it is never overwritten.
 	Profile *UnitProfile `json:"profile,omitempty"`
 }
@@ -158,6 +159,30 @@ const (
 	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
 	ContractUse UseKind = "pinned-contract"
 )
+
+type EntryPointKind string
+
+const (
+	// RouteEntry is an HTTP route a Unit or Component serves.
+	RouteEntry EntryPointKind = "route"
+	// HandlerEntry is a handler, consumer or listener that receives work from outside.
+	HandlerEntry EntryPointKind = "handler"
+	// ConsumerEntry is a queue or topic consumer.
+	ConsumerEntry EntryPointKind = "consumer"
+	// ExportedAPIEntry is an exported API a Library or Tool offers.
+	ExportedAPIEntry EntryPointKind = "exported-api"
+	// CommandEntry is a CLI command or subcommand.
+	CommandEntry EntryPointKind = "command"
+)
+
+// EntryPoint is a place where control or data enters a Unit or Component from outside
+// (GLOSSARY.md). Component is empty when the Unit itself holds it.
+type EntryPoint struct {
+	Component ComponentKey   `json:"component,omitempty"`
+	Kind      EntryPointKind `json:"kind"`
+	Name      string         `json:"name"`
+	Source    Source         `json:"source"`
+}
 
 // InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host; InfraVarUse records
 // an env var that points at infrastructure or a data store instead.

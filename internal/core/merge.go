@@ -44,6 +44,8 @@ type MapUnit struct {
 	Deployments []domain.Deployment `json:"deployments"`
 	// Bundles are Bundles Relationships to Units whose build output this Unit packages.
 	Bundles []Bundle `json:"bundles"`
+	// EntryPoints are the places where control or data enters the Unit or one of its Components.
+	EntryPoints []domain.EntryPoint `json:"entryPoints"`
 	// AffectedBy lists the Units whose change affects this one (impact analysis).
 	AffectedBy []domain.UnitKey `json:"affectedBy"`
 
@@ -194,7 +196,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -275,8 +277,21 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
 		infra := map[string]bool{}
+		type epID struct {
+			component domain.ComponentKey
+			kind      domain.EntryPointKind
+			name      string
+		}
+		eps := map[epID]domain.EntryPoint{}
 		for _, f := range u.Facts {
 			u.Interfaces = append(u.Interfaces, f.Provides...)
+			for _, e := range f.EntryPoints {
+				// Facts are sorted by precedence, so the first claim of an entry point wins.
+				id := epID{e.Component, e.Kind, e.Name}
+				if _, ok := eps[id]; !ok {
+					eps[id] = e
+				}
+			}
 			for _, use := range f.Uses {
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
@@ -325,6 +340,13 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for c := range calls {
 			u.Calls = append(u.Calls, c)
 		}
+		for _, e := range eps {
+			u.EntryPoints = append(u.EntryPoints, e)
+		}
+		sort.Slice(u.EntryPoints, func(i, j int) bool {
+			a, b := u.EntryPoints[i], u.EntryPoints[j]
+			return string(a.Component)+"/"+string(a.Kind)+"/"+a.Name < string(b.Component)+"/"+string(b.Kind)+"/"+b.Name
+		})
 		sort.Slice(u.Calls, func(i, j int) bool {
 			return u.Calls[i].To+"/"+domain.UnitKey(u.Calls[i].Via) < u.Calls[j].To+"/"+domain.UnitKey(u.Calls[j].Via)
 		})

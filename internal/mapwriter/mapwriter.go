@@ -119,6 +119,14 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Interfaces", len(u.Interfaces), func(i int) string {
 			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
 		})
+		section("Entry points", len(u.EntryPoints), func(i int) string {
+			e := u.EntryPoints[i]
+			s := fmt.Sprintf("%s `%s`", e.Kind, e.Name)
+			if e.Component != "" {
+				s = fmt.Sprintf("`%s` %s", e.Component, s)
+			}
+			return s + fmt.Sprintf(" (%s)", e.Source.Location)
+		})
 		section("Calls", len(u.Calls), func(i int) string {
 			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
 		})

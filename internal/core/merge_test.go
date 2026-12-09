@@ -194,3 +194,27 @@ func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
 		}
 	}
 }
+
+func TestEntryPointsMergeDedupesAndSorts(t *testing.T) {
+	ep := func(component domain.ComponentKey, kind domain.EntryPointKind, name, extractor, loc string) domain.EntryPoint {
+		return domain.EntryPoint{Component: component, Kind: kind, Name: name,
+			Source: domain.Source{Repository: "acme/r", Extractor: extractor, Location: loc}}
+	}
+	desc := fact("acme/r", domain.Descriptor, "descriptor", "svc", domain.Service)
+	desc.EntryPoints = []domain.EntryPoint{ep("", domain.RouteEntry, "GET /orders", "descriptor", ".atlas.yaml")}
+	ext := fact("acme/r", domain.Extracted, "openapi", "svc", domain.Service)
+	ext.EntryPoints = []domain.EntryPoint{
+		ep("", domain.RouteEntry, "GET /orders", "openapi", "openapi.yaml"),   // same entry point, lower precedence: dropped
+		ep("", domain.CommandEntry, "orders sync", "cargo", "Cargo.toml"),
+		ep("acme/r/crates/orders", domain.HandlerEntry, "OrderHandler", "cargo", "crates/orders/src/lib.rs"),
+	}
+	u := only(t, core.MergeFacts([]domain.UnitFact{ext, desc}, core.Classifier{}))
+	want := []domain.EntryPoint{
+		ep("", domain.CommandEntry, "orders sync", "cargo", "Cargo.toml"),
+		ep("", domain.RouteEntry, "GET /orders", "descriptor", ".atlas.yaml"),
+		ep("acme/r/crates/orders", domain.HandlerEntry, "OrderHandler", "cargo", "crates/orders/src/lib.rs"),
+	}
+	if !reflect.DeepEqual(u.EntryPoints, want) {
+		t.Fatalf("%+v", u.EntryPoints)
+	}
+}
