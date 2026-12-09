@@ -1,0 +1,29 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/apoema/atlas/internal/config"
+)
+
+func load(t *testing.T, yaml string) (config.Workspace, error) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return config.Load(dir)
+}
+
+func TestKnowledgeMustBeAListedRepository(t *testing.T) {
+	w, err := load(t, "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	if err != nil || len(w.Knowledge) != 1 || w.Knowledge[0] != "acme/hub" {
+		t.Fatal(w.Knowledge, err)
+	}
+	_, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	if err == nil || !strings.Contains(err.Error(), "knowledge[0]") || !strings.Contains(err.Error(), "not listed under repositories") {
+		t.Fatal(err)
+	}
+}

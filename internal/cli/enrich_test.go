@@ -167,3 +167,33 @@ func TestEnrichNeedsAMap(t *testing.T) {
 		t.Fatal(code, errs)
 	}
 }
+
+func TestWorkspaceYamlFlagsKnowledgeRepository(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "GLOSSARY.md"), "**Order**:\nA customer purchase.\n")
+	commit(t, repo)
+	// Without the flag the glossary is ignored.
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Glossary) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	// A Descriptor flag and the workspace.yaml entry agree harmlessly.
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nknowledge:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\n")
+	commit(t, repo)
+	for _, both := range []bool{true, false} {
+		if !both {
+			os.Remove(filepath.Join(repo, ".atlas.yaml"))
+			commit(t, repo)
+		}
+		atlas(root, ws)
+		if p := pendingOf(t, ws); len(p.Glossary) != 1 || p.Glossary[0].Term != "Order" {
+			t.Fatalf("both=%v %+v", both, p)
+		}
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !strings.Contains(string(raw), `"knowledge": true`) && !strings.Contains(string(raw), `"knowledge":true`) {
+		t.Fatal(string(raw))
+	}
+}

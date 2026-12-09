@@ -54,7 +54,7 @@ Ecosystem order:
 
 ## 7. Enrichment and Unit profiles
 
-- A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present.
+- A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present. A Repository is a Knowledge repository when its Descriptor says `knowledge: true` or `workspace.yaml` lists its remote under `knowledge:` (each must also be under `repositories`), so product Repositories need no Atlas file.
 - Two modes, one format (ADR-0003): API mode (headless, API key, provider set in `workspace.yaml`) and Agent mode (`/atlas-enrich` in the user's harness, via `atlas enrich pending` and `atlas enrich apply`). Atlas validates every Unit profile against one schema.
 - Unit profiles persist across scans; a scan carries them forward and marks them stale. Only stale and missing ones are rewritten. A Descriptor always wins.
 - **Staleness**: a Unit profile goes stale when files under its Unit's path change and its Extracted facts change (a new Component, Interface, Entry point or dependency). Edits that leave Extracted facts alone don't count.

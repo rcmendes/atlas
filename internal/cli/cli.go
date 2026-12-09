@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -292,8 +293,9 @@ func scan(root, wsDir string, stderr io.Writer) error {
 			return err
 		}
 		views[name] = view
-		repo := mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge, Docs: rootDocs(view)}
-		if desc.Knowledge {
+		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
+		repo := mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: knowledge, Docs: rootDocs(view)}
+		if knowledge {
 			repo.Glossary = glossary.Read(view)
 		}
 		repos = append(repos, repo)

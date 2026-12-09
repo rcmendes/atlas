@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -15,6 +16,8 @@ import (
 
 type Workspace struct {
 	Repositories []domain.RepositoryName
+	// Knowledge lists Repositories flagged as Knowledge repositories here, so no Descriptor is needed in them.
+	Knowledge []domain.RepositoryName
 	// Internal says what makes a dependency Internal: a name prefix or a git organisation.
 	InternalPrefixes, InternalOrgs []string
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
@@ -40,6 +43,7 @@ func Load(dir string) (Workspace, error) {
 	}
 	var doc struct {
 		Repositories []string `yaml:"repositories"`
+		Knowledge    []string `yaml:"knowledge"`
 		Internal     struct {
 			Prefixes []string `yaml:"prefixes"`
 			GitOrgs  []string `yaml:"git_orgs"`
@@ -101,6 +105,16 @@ func Load(dir string) (Workspace, error) {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
 		}
 		w.Repositories = append(w.Repositories, n)
+	}
+	for i, u := range doc.Knowledge {
+		n, err := domain.RepositoryNameOfRemote(u)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+		}
+		if !slices.Contains(w.Repositories, n) {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s is not listed under repositories", i, u)
+		}
+		w.Knowledge = append(w.Knowledge, n)
 	}
 	return w, nil
 }
