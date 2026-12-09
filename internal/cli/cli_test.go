@@ -143,7 +143,7 @@ func TestScanEmitsStructuredLogEvents(t *testing.T) {
 	}
 }
 
-func TestScanWarnsAboutMissingCloneAsStructuredLog(t *testing.T) {
+func TestScanWarnsAboutUnopenableRepositoryAsStructuredLog(t *testing.T) {
 	root, ws, _ := fixture(t)
 	atlas(root, ws)
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n")
@@ -151,13 +151,38 @@ func TestScanWarnsAboutMissingCloneAsStructuredLog(t *testing.T) {
 	if code != 1 {
 		t.Fatal(code, errOut)
 	}
-	for _, want := range []string{"level=WARN", `msg="no clone found under root"`, "repository=acme/ghost", "root="} {
+	for _, want := range []string{"level=WARN", `msg="repository could not be opened"`, "no clone found", "acme/ghost"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
 		}
 	}
-	if !strings.Contains(errOut, "repositories not found") {
+	if !strings.Contains(errOut, "repositories could not be opened") {
 		t.Errorf("stderr lacks the failure line:\n%s", errOut)
+	}
+}
+
+func TestScanReportsWhyARepositoryCouldNotBeOpened(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	// A folder under --root that is not a git repository.
+	write(t, filepath.Join(root, "plain", "README.md"), "x")
+	// A git repository whose only branch is not a default branch.
+	feat := filepath.Join(root, "feat")
+	git(t, root, "init", "-q", "-b", "feature", feat)
+	write(t, filepath.Join(feat, "a.txt"), "x")
+	git(t, feat, "add", ".")
+	git(t, feat, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/plain.git\n  - git@github.com:acme/feat.git\n")
+	code, err := atlas(root, ws)
+	if code != 1 {
+		t.Fatal(code)
+	}
+	if !strings.Contains(err, "not the top level of a git repository") ||
+		!strings.Contains(err, "cannot determine default branch") ||
+		strings.Contains(err, "no clone found") {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(filepath.Join(ws, "map.json")); !os.IsNotExist(statErr) {
+		t.Fatal("map.json was written despite unopenable Repositories")
 	}
 }
 
