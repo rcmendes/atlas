@@ -31,7 +31,7 @@ var run = func(args ...string) ([]byte, error) {
 // shortcut: files(first:100) caps the changed paths of a single pull request, as `gh pr list --json files` did.
 const prPageQuery = `query($owner:String!,$repo:String!,$base:String!,$cursor:String){` +
 	`repository(owner:$owner,name:$repo){pullRequests(states:MERGED,baseRefName:$base,first:50,after:$cursor){` +
-	`nodes{number title body mergeCommit{oid} files(first:100){nodes{path}}}` +
+	`nodes{number title body mergeCommit{oid} files(first:100){nodes{path} pageInfo{hasNextPage}}}` +
 	`pageInfo{hasNextPage endCursor}}}}`
 
 // MergedPullRequests lists every pull request merged into base, paging through the GraphQL API.
@@ -81,7 +81,8 @@ func parsePage(raw []byte) (prPage, error) {
 						Body        string
 						MergeCommit *struct{ OID string }
 						Files       struct {
-							Nodes []struct{ Path string }
+							Nodes    []struct{ Path string }
+							PageInfo struct{ HasNextPage bool }
 						}
 					}
 					PageInfo struct {
@@ -105,7 +106,7 @@ func parsePage(raw []byte) (prPage, error) {
 	prs := in.Data.Repository.PullRequests
 	var out []ports.PullRequest
 	for _, n := range prs.Nodes {
-		pr := ports.PullRequest{Number: n.Number, Title: n.Title, Body: n.Body}
+		pr := ports.PullRequest{Number: n.Number, Title: n.Title, Body: n.Body, FilesTruncated: n.Files.PageInfo.HasNextPage}
 		if n.MergeCommit != nil {
 			pr.MergeSHA = n.MergeCommit.OID
 		}

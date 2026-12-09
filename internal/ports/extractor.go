@@ -82,6 +82,8 @@ type PullRequest struct {
 	Body     string
 	MergeSHA string
 	Files    []string
+	// FilesTruncated says the host listed only some of the changed paths, so path attribution is incomplete.
+	FilesTruncated bool
 }
 
 // PullRequestSource is the port to GitHub access; it lists pull requests merged into base (the default branch); it errors when access is unavailable.

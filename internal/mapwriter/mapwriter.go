@@ -144,7 +144,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		if len(u.Requirements) > 0 {
 			b.WriteString("\n## Requirement history\n\n")
 			if hist != nil && hist.Partial {
-				b.WriteString("_Partial history: only commit messages were read._\n\n")
+				b.WriteString("_Partial history: some Repositories had no pull request access (commit messages only) or pull requests with too many files to attribute fully._\n\n")
 			}
 			for i := range u.Requirements {
 				b.WriteString("- " + reqList(u.Requirements[i : i+1])[2:] + "\n")

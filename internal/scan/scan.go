@@ -41,7 +41,7 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
-	viaPR, viaCommit := 0, 0
+	viaPR, viaCommit, truncated := 0, 0, 0
 	xs := deps.Extractors(cfg.Conventions)
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
@@ -71,6 +71,9 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 			// messages are always read too, so IDs cited only by direct pushes are not lost.
 			if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
 				for _, pr := range prs {
+					if pr.FilesTruncated {
+						truncated++
+					}
 					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
 				}
 				viaPR++
@@ -117,7 +120,7 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0}
+		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
 		return err
