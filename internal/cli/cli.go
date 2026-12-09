@@ -326,6 +326,13 @@ func scan(root, wsDir string, stderr io.Writer) error {
 			facts = append(facts, fx...)
 		}
 	}
+	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
+	if len(missing) > 0 {
+		for _, m := range missing {
+			fmt.Fprintf(stderr, "%s: no clone found under %s\n", m, root)
+		}
+		return fmt.Errorf("%d repositories not found; Map left unchanged", len(missing))
+	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
 	prev := mapwriter.ReadPrevious(wsDir)
@@ -349,9 +356,6 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	}
 	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("repositories not found under %s: %s", root, strings.Join(missing, ", "))
 	}
 	return nil
 }

@@ -106,12 +106,21 @@ func TestScanReadsDefaultBranchNotWorkingTree(t *testing.T) {
 	}
 }
 
-func TestMissingCloneIsReportedWithExit1(t *testing.T) {
+func TestMissingCloneIsReportedAndLeavesPreviousMapIntact(t *testing.T) {
 	root, ws, _ := fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n")
-	code, err := atlas(root, ws)
-	if code != 1 || !strings.Contains(err, "acme/ghost") {
+	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
+	}
+	before, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	before = append(before, "\n\n"...) // a rewrite would normalise this away
+	write(t, filepath.Join(ws, "map.json"), string(before))
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n  - https://github.com/acme/phantom.git\n")
+	code, err := atlas(root, ws)
+	if code != 1 || !strings.Contains(err, "acme/ghost") || !strings.Contains(err, "acme/phantom") {
+		t.Fatal(code, err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(ws, "map.json")); !bytes.Equal(before, after) {
+		t.Fatal("map.json was rewritten despite a missing clone")
 	}
 }
 
