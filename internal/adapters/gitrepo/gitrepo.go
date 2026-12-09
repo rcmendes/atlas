@@ -25,7 +25,7 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-var envRe = regexp.MustCompile(`(^|/)\.env(\.|$)`)
+var envRe = regexp.MustCompile(`(^|/)\.env(\.|rc$|$)`)
 
 // Open reads dir's default branch: origin/HEAD, else a local main or master; never the current branch.
 // It never lists .env files.

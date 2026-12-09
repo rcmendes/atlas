@@ -58,3 +58,15 @@ func TestOpenRejectsSubfolderOfAnotherRepository(t *testing.T) {
 		t.Fatal("subfolder of another repository must not open")
 	}
 }
+
+func TestOpenNeverListsEnvFiles(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	for _, f := range []string{".env", ".env.local", ".envrc", "app/.envrc", "keep.txt"} {
+		commit(t, dir, f, f)
+	}
+	r, err := Open(dir, "acme/orders")
+	if err != nil || len(r.Files()) != 1 || r.Files()[0] != "keep.txt" {
+		t.Fatal(err, r.Files())
+	}
+}
