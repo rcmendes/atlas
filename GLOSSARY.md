@@ -6,6 +6,10 @@ Atlas maps a set of git repositories into a Catalog that AI agents read to under
 
 ### Structure
 
+**Workspace**:
+The set of Repositories that one Catalog covers.
+_Avoid_: Organization, fleet, scope
+
 **Repository**:
 A git repository scanned by Atlas. It is where code lives, not what the code is.
 _Avoid_: Repo (in prose), project, codebase
@@ -81,6 +85,10 @@ _Avoid_: Summary, table of contents
 **Profile**:
 The description of what a Unit does: its purpose, Capabilities, Concepts, owning team and stack.
 _Avoid_: Summary, README, description
+
+**Stale profile**:
+A Profile written before the latest change to its Unit's Repository, kept until it is rewritten.
+_Avoid_: Outdated profile, expired profile
 
 **Capability**:
 A business ability a Unit provides, such as "issue refunds" or "compute shipping cost".
