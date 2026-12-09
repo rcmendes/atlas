@@ -19,8 +19,9 @@ func touches(files []string, dir string) bool {
 	return false
 }
 
-// AttachRequirements reads Requirement IDs (matching re) from each Repository's commit messages and attaches them,
-// as commit-sourced entries, to the Units and Components whose paths the citing commits touched.
+// AttachRequirements reads Requirement IDs (matching re) from each Repository's commit messages and attaches them
+// to the Units and Components whose paths the citing commits touched; each entry records whether it was cited by
+// pull requests, direct commits, or both.
 func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]domain.Commit, re *regexp.Regexp) {
 	cited := map[domain.RepositoryName][]struct {
 		ids   []domain.RequirementID
@@ -48,6 +49,7 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 	}
 	entries := func(repo domain.RepositoryName, dir string) []domain.RequirementEntry {
 		by := map[domain.RequirementID]map[string]bool{}
+		direct := map[domain.RequirementID]bool{}
 		prs := map[domain.RequirementID]map[int]bool{}
 		for _, c := range cited[repo] {
 			if !touches(c.files, dir) {
@@ -58,7 +60,9 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 					by[id] = map[string]bool{}
 				}
 				by[id][c.sha] = true
-				if c.pr != 0 {
+				if c.pr == 0 {
+					direct[id] = true
+				} else {
 					if prs[id] == nil {
 						prs[id] = map[int]bool{}
 					}
@@ -73,12 +77,15 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 				e.Commits = append(e.Commits, s)
 			}
 			sort.Strings(e.Commits)
-			if len(prs[id]) > 0 {
+			for n := range prs[id] {
+				e.PullRequests = append(e.PullRequests, n)
+			}
+			sort.Ints(e.PullRequests)
+			switch {
+			case len(e.PullRequests) > 0 && direct[id]:
+				e.Source = domain.MixedSource
+			case len(e.PullRequests) > 0:
 				e.Source = domain.PullRequestSource
-				for n := range prs[id] {
-					e.PullRequests = append(e.PullRequests, n)
-				}
-				sort.Ints(e.PullRequests)
 			}
 			out = append(out, e)
 		}

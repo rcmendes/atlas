@@ -59,7 +59,7 @@ type RequirementSource string
 const (
 	CommitSource      RequirementSource = "commit"
 	PullRequestSource RequirementSource = "pull_request"
-	MixedSource       RequirementSource = "mixed" // history-level only: entries cite both pull requests and commits
+	MixedSource       RequirementSource = "mixed" // both pull requests and commits cite it: per entry, or across the history
 )
 
 // RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
@@ -67,7 +67,7 @@ type RequirementEntry struct {
 	ID      RequirementID     `json:"id"`
 	Source  RequirementSource `json:"source"`
 	Commits []string          `json:"commits"`
-	// PullRequests are the numbers of the citing pull requests when Source is PullRequestSource (Commits then holds merge commits).
+	// PullRequests are the numbers of the citing pull requests (Commits then holds their merge commits alongside any direct commits).
 	PullRequests []int `json:"pullRequests,omitempty"`
 }
 
