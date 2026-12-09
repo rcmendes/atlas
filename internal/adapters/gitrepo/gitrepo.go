@@ -83,3 +83,13 @@ func (r *Repository) Commits() ([]domain.Commit, error) {
 	}
 	return cs, nil
 }
+
+// TreeHash is the git tree id of the folder at path in the scanned commit; it changes when any file under it changes.
+func (r *Repository) TreeHash(path string) string {
+	rev := r.sha + "^{tree}"
+	if path != "" {
+		rev = r.sha + ":" + path
+	}
+	h, _ := git(r.dir, "rev-parse", rev)
+	return h
+}

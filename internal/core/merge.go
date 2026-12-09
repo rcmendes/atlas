@@ -43,6 +43,12 @@ type MapUnit struct {
 	Bundles []Bundle `json:"bundles"`
 	// AffectedBy lists the Units whose change affects this one (impact analysis).
 	AffectedBy []domain.UnitKey `json:"affectedBy"`
+
+	// Fingerprint and TreeHash describe the Unit now: its structural Extracted facts and the git tree under its path.
+	Fingerprint string `json:"fingerprint"`
+	TreeHash    string `json:"treeHash,omitempty"`
+	// Profile is the persistent Unit profile, nil while missing.
+	Profile *StoredProfile `json:"profile,omitempty"`
 }
 
 // PinnedContract links to the provider's HTTP Interface (To, Interface) when the provider is in the Workspace.
@@ -184,6 +190,12 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			}
 		}
 		mergeDeploySignals(&u, fs)
+		for _, f := range fs {
+			if f.Profile != nil && f.Provenance == domain.Descriptor {
+				u.Profile = &StoredProfile{UnitProfile: *f.Profile, Provenance: domain.Descriptor}
+				break
+			}
+		}
 		provide(u.DisplayName, key)
 		comps := map[domain.ComponentKey]*domain.Component{}
 		gone := map[domain.ComponentKey]bool{}
@@ -320,6 +332,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.Slice(u.UnresolvedUses, func(i, j int) bool {
 			return u.UnresolvedUses[i].Name+"@"+u.UnresolvedUses[i].Pin < u.UnresolvedUses[j].Name+"@"+u.UnresolvedUses[j].Pin
 		})
+		u.Fingerprint = fingerprint(*u)
 	}
 	return units
 }

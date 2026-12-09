@@ -11,18 +11,26 @@ import (
 	"github.com/apoema/atlas/internal/core"
 )
 
+// Map is what map.json holds.
+type Map struct {
+	Repositories []Repository   `json:"repositories"`
+	Units        []core.MapUnit `json:"units"`
+	History      *History       `json:"requirementHistory"`
+}
+
+// Read loads the Map in dir; the bool is false when there is none or it cannot be read.
+func Read(dir string) (Map, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	var m Map
+	if err != nil || json.Unmarshal(raw, &m) != nil {
+		return Map{}, false
+	}
+	return m, true
+}
+
 // ReadPrevious returns the Units of the Map already in dir, or nil when there is none.
 func ReadPrevious(dir string) []core.MapUnit {
-	raw, err := os.ReadFile(filepath.Join(dir, "map.json"))
-	if err != nil {
-		return nil
-	}
-	var m struct {
-		Units []core.MapUnit `json:"units"`
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
+	m, _ := Read(dir)
 	return m.Units
 }
 

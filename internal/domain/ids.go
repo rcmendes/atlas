@@ -129,9 +129,9 @@ func ConventionRuleOf(name, file, provider, tag, asset string) (ConventionRule, 
 	if _, err := path.Match(file, ""); err != nil || file == "" {
 		return ConventionRule{}, fmt.Errorf("file: invalid pattern %q", file)
 	}
-	for k, v := range map[string]string{"provider": provider, "tag": tag, "asset": asset} {
-		if v == "" {
-			return ConventionRule{}, fmt.Errorf("fields.%s: name the file key that holds it", k)
+	for _, f := range [][2]string{{"provider", provider}, {"tag", tag}, {"asset", asset}} { // ordered so the error is stable
+		if f[1] == "" {
+			return ConventionRule{}, fmt.Errorf("fields.%s: name the file key that holds it", f[0])
 		}
 	}
 	return ConventionRule{name, file, provider, tag, asset}, nil

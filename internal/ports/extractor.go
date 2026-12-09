@@ -85,3 +85,9 @@ type PullRequest struct {
 type PullRequestSource interface {
 	MergedPullRequests(repo domain.RepositoryName) ([]PullRequest, error)
 }
+
+// TreeHasher is implemented by views that can fingerprint the files under a path (empty for the whole Repository);
+// it returns "" when unknown.
+type TreeHasher interface {
+	TreeHash(path string) string
+}

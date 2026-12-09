@@ -1,0 +1,169 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/apoema/atlas/internal/cli"
+)
+
+const goodProfile = `{"purpose":"Stores orders","capabilities":["Place orders"],"concepts":["Order"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`
+
+func enrich(t *testing.T, ws, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := cli.RunIO(append([]string{"enrich"}, append(args, "--workspace", ws)...), strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+type pending struct {
+	Units []struct {
+		Key, Reason string
+	}
+	Glossary []struct{ Term, Definition, Repository string }
+}
+
+func pendingOf(t *testing.T, ws string) pending {
+	t.Helper()
+	code, out, errs := enrich(t, ws, "", "pending")
+	var p pending
+	if code != 0 || json.Unmarshal([]byte(out), &p) != nil {
+		t.Fatal(code, out, errs)
+	}
+	return p
+}
+
+func scanned(t *testing.T) (root, ws string) {
+	root, ws, _ = fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	return root, ws
+}
+
+func TestPendingListsMissingThenApplyClearsIt(t *testing.T) {
+	_, ws := scanned(t)
+	if p := pendingOf(t, ws); len(p.Units) != 1 || p.Units[0].Key != "acme/orders" || p.Units[0].Reason != "missing" {
+		t.Fatalf("%+v", p)
+	}
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	page, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if !strings.Contains(string(page), "Stores orders") {
+		t.Fatal(string(page))
+	}
+}
+
+func TestApplyRejectsInvalidInput(t *testing.T) {
+	_, ws := scanned(t)
+	for name, in := range map[string]string{
+		"not json":        "nope",
+		"unknown field":   `{"purpose":"x","bogus":1}`,
+		"missing purpose": `{"capabilities":["a"],"owningTeam":"t","stack":["Go"]}`,
+		"no capabilities": `{"purpose":"p","capabilities":[],"owningTeam":"t","stack":["Go"]}`,
+		"unknown section": `{"purpose":"p","capabilities":["a"],"owningTeam":"t","stack":["Go"],"components":{"acme/orders/nope":"x"}}`,
+	} {
+		if code, _, errs := enrich(t, ws, in, "apply", "acme/orders"); code != 1 || errs == "" {
+			t.Errorf("%s: %d %q", name, code, errs)
+		}
+	}
+	if code, _, _ := enrich(t, ws, goodProfile, "apply", "acme/ghost"); code != 1 {
+		t.Error("unknown unit accepted")
+	}
+	if p := pendingOf(t, ws); len(p.Units) != 1 {
+		t.Fatalf("rejected input was stored: %+v", p)
+	}
+}
+
+func TestApplyRejectsSecrets(t *testing.T) {
+	_, ws := scanned(t)
+	bad := strings.Replace(goodProfile, "Stores orders", "Uses password=hunter2hunter2 to connect", 1)
+	code, _, errs := enrich(t, ws, bad, "apply", "acme/orders")
+	if code != 1 || !strings.Contains(errs, "secret") {
+		t.Fatal(code, errs)
+	}
+}
+
+func TestProfileCarriesForwardAndGoesStaleOnlyWhenFactsChange(t *testing.T) {
+	root, ws := scanned(t)
+	enrich(t, ws, goodProfile, "apply", "acme/orders")
+	repo := filepath.Join(root, "orders")
+
+	// A source edit leaves the Extracted facts alone: still fresh and carried forward.
+	write(t, filepath.Join(repo, "src/lib.rs"), "fn main() {}\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("source edit staled the profile: %+v", p)
+	}
+
+	// A new dependency changes the Extracted facts: stale, flagged in the index.
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n[dependencies]\nserde = \"1\"\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 1 || p.Units[0].Reason != "stale" {
+		t.Fatalf("%+v", p)
+	}
+	idx, _ := os.ReadFile(filepath.Join(ws, "INDEX.md"))
+	if !strings.Contains(string(idx), "stale unit profile") {
+		t.Fatal(string(idx))
+	}
+	// Staleness is sticky across scans until the profile is rewritten.
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 1 {
+		t.Fatalf("%+v", p)
+	}
+	enrich(t, ws, goodProfile, "apply", "acme/orders")
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestDescriptorProfileIsNeverOverwrittenOrPending(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - path: \"\"\n    profile:\n      purpose: Stated by people\n      capabilities: [Place orders]\n      owning_team: team-sales\n      stack: [Rust]\n")
+	commit(t, repo)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 1 || !strings.Contains(errs, "Descriptor") {
+		t.Fatal(code, errs)
+	}
+	// An invalid Descriptor profile fails the scan.
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - path: \"\"\n    profile:\n      purpose: \"\"\n")
+	commit(t, repo)
+	if code, _ := atlas(root, ws); code != 1 {
+		t.Fatal("invalid Descriptor profile accepted")
+	}
+}
+
+func TestPendingIncludesKnowledgeGlossary(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\n")
+	write(t, filepath.Join(repo, "GLOSSARY.md"), "**Order**:\nA customer purchase.\n")
+	commit(t, repo)
+	atlas(root, ws)
+	p := pendingOf(t, ws)
+	if len(p.Glossary) != 1 || p.Glossary[0].Term != "Order" || p.Glossary[0].Definition != "A customer purchase." {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestEnrichNeedsAMap(t *testing.T) {
+	if code, _, errs := enrich(t, t.TempDir(), "", "pending"); code != 1 || !strings.Contains(errs, "atlas scan") {
+		t.Fatal(code, errs)
+	}
+}

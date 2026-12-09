@@ -41,6 +41,17 @@ type yamlUnit struct {
 	Domains    []string        `yaml:"domains"`
 	Remove     bool            `yaml:"remove"`
 	Components []yamlComponent `yaml:"components"`
+	Profile    *yamlProfile    `yaml:"profile"`
+}
+
+// yamlProfile is a Unit profile stated by people; it is never overwritten by Enrichment.
+type yamlProfile struct {
+	Purpose      string            `yaml:"purpose"`
+	Capabilities []string          `yaml:"capabilities"`
+	Concepts     []string          `yaml:"concepts"`
+	OwningTeam   string            `yaml:"owning_team"`
+	Stack        []string          `yaml:"stack"`
+	Components   map[string]string `yaml:"components"`
 }
 
 // Read parses the Repository's Descriptor; a Repository without one gives an empty Descriptor.
@@ -111,6 +122,17 @@ func unitFact(v ports.RepositoryView, u yamlUnit) (domain.UnitFact, error) {
 		if f.Kind, err = domain.UnitKindFrom(u.Kind); err != nil {
 			return domain.UnitFact{}, err
 		}
+	}
+	if y := u.Profile; y != nil {
+		p := domain.UnitProfile{Purpose: y.Purpose, Capabilities: y.Capabilities, Concepts: y.Concepts, OwningTeam: y.OwningTeam, Stack: y.Stack, Components: map[domain.ComponentKey]string{}}
+		for k, v := range y.Components {
+			p.Components[domain.ComponentKey(k)] = v
+		}
+		prof, err := domain.UnitProfileFrom(p)
+		if err != nil {
+			return domain.UnitFact{}, fmt.Errorf("profile: %w", err)
+		}
+		f.Profile = &prof
 	}
 	for i, c := range u.Components {
 		cp, err := cleanPath(c.Path)
