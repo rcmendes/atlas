@@ -173,6 +173,46 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 	}
 }
 
+func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	mk := func(name string, files map[string]string) {
+		dir := filepath.Join(root, name)
+		git(t, root, "init", "-q", "-b", "main", dir)
+		for p, c := range files {
+			write(t, filepath.Join(dir, p), c)
+		}
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-q", "-m", "init")
+	}
+	mk("shop", map[string]string{
+		"pubspec.yaml":  "name: shop_app\ndependencies:\n  flutter:\n    sdk: flutter\n  acme_core:\n    git:\n      url: git@github.com:acme/core.git\n      ref: v2.0.0\n  http: ^1.0.0\n",
+		"lib/main.dart": "",
+	})
+	mk("core", map[string]string{"pubspec.yaml": "name: acme_core\n", "lib/core.dart": ""})
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n  - git@github.com:acme/core.git\n"+
+		"internal:\n  prefixes: [acme_]\n  git_orgs: [acme]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key, Kind         string
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	c, s := m.Units[0], m.Units[1]
+	if c.Key != "acme/core" || c.Kind != "Library" || s.Kind != "App" ||
+		len(s.DependsOn) != 1 || s.DependsOn[0].To != "acme/core" || s.DependsOn[0].Pin != "v2.0.0" ||
+		len(s.ExternalLibraries) != 1 || s.ExternalLibraries[0].Name != "http" {
+		t.Fatalf("%+v", m.Units)
+	}
+}
+
 func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	mk := func(folder string, files map[string]string) {

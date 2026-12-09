@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
 	"github.com/apoema/atlas/internal/adapters/httpuse"
 	"github.com/apoema/atlas/internal/adapters/openapi"
+	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -22,7 +23,7 @@ import (
 )
 
 func extractors() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
+	xs := []ports.Extractor{cargo.Extractor{}, pub.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
