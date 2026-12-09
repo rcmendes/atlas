@@ -152,22 +152,45 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 		Uses: []domain.InterfaceUse{
 			{Kind: domain.HostUse, Name: "pay.acme.io"},
 			{Kind: domain.EnvVarUse, Name: "BILLING_SERVICE_URL"},
-			{Kind: domain.EnvVarUse, Name: "SHIPPING_URL"},
+			{Kind: domain.EnvVarUse, Name: "ACME_SHIPPING_URL"},
+			{Kind: domain.EnvVarUse, Name: "STRIPE_API_URL"},
 			{Kind: domain.HostUse, Name: "api.stripe.com"},
+			{Kind: domain.HostUse, Name: "warehouse.svc"},
 			{Kind: domain.InfraVarUse, Name: "DATABASE_URL"},
 			{Kind: domain.InfraVarUse, Name: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"},
 		}}
-	got := core.MergeFacts([]domain.UnitFact{billing, orders}, core.Classifier{})
+	got := core.MergeFacts([]domain.UnitFact{billing, orders}, core.Classifier{Prefixes: []string{"acme-"}})
 	o := got[1]
 	want := []core.Call{
 		{To: "acme/billing", Via: "BILLING_SERVICE_URL", Provenance: domain.Inferred},
 		{To: "acme/billing", Via: "pay.acme.io", Provenance: domain.Extracted},
 	}
-	if !reflect.DeepEqual(o.Calls, want) || len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "SHIPPING_URL" || len(got[0].Interfaces) != 1 {
+	// Only uses that look Internal stay Unresolved: ACME_SHIPPING_URL by prefix, warehouse.svc by host pattern;
+	// STRIPE_API_URL and api.stripe.com are External and dropped.
+	unresolved := []core.UnresolvedUse{{Name: "ACME_SHIPPING_URL"}, {Name: "warehouse.svc"}}
+	if !reflect.DeepEqual(o.Calls, want) || !reflect.DeepEqual(o.UnresolvedUses, unresolved) || len(got[0].Interfaces) != 1 {
 		t.Fatalf("%+v", o)
 	}
 	// Infra and data-store env vars are kept apart from service-to-service uses.
 	if !reflect.DeepEqual(o.InfraUses, []string{"DATABASE_URL", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}) {
 		t.Fatalf("%+v", o.InfraUses)
+	}
+}
+
+func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
+	c := core.Classifier{Prefixes: []string{"acme-"}, Orgs: []string{"acme"}}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"ACME_BILLING_URL", true},
+		{"acme-billing", true},
+		{"BILLING_ACME_URL", false}, // the token must lead the name
+		{"STRIPE_API_URL", false},
+		{"ACME2_URL", false}, // a prefix must not match a longer token
+	} {
+		if got := c.InternalName(tc.name); got != tc.want {
+			t.Errorf("%s: got %v", tc.name, got)
+		}
 	}
 }

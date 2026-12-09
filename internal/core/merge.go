@@ -125,6 +125,24 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 	return false
 }
 
+// InternalName reports whether a free-form name (an env var or host label) plausibly references an Internal
+// service: normalised to lower-case hyphenated form, it carries an internal prefix or git-organisation token,
+// so ACME_BILLING_URL reads as acme-billing-url while STRIPE_API_URL stays External.
+func (c Classifier) InternalName(name string) bool {
+	n := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	for _, p := range c.Prefixes {
+		if p = strings.ToLower(strings.ReplaceAll(p, "_", "-")); strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	for _, o := range c.Orgs {
+		if o = strings.ToLower(o); n == o || strings.HasPrefix(n, o+"-") {
+			return true
+		}
+	}
+	return false
+}
+
 var rank = map[domain.Provenance]int{domain.Descriptor: 0, domain.Extracted: 1, domain.Inferred: 2}
 
 // pick takes a field from the highest-precedence fact that states it (fs is sorted by precedence). Different values
@@ -288,7 +306,11 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				switch {
 				case ok && to != u.Key:
 					calls[Call{to, use.Name, prov}] = true
-				case !ok && (use.Kind == domain.EnvVarUse || internalHost(use.Name)):
+				// Unresolved uses are scoped to dependencies that look Internal: env vars only when their
+				// name carries an internal prefix or org, hosts only when they use an internal host pattern.
+				case !ok && use.Kind == domain.EnvVarUse && c.InternalName(use.Name):
+					unresUses[use.Name] = true
+				case !ok && use.Kind == domain.HostUse && internalHost(use.Name):
 					unresUses[use.Name] = true
 				}
 			}

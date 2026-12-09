@@ -602,9 +602,9 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 	})
 	mk("orders", map[string]string{
 		"Cargo.toml":      "[package]\nname = \"orders\"\n",
-		"k8s/deploy.yaml": "env:\n  - name: BILLING_SERVICE_URL\n  - name: SHIPPING_URL\n    value: hunter2\n",
+		"k8s/deploy.yaml": "env:\n  - name: BILLING_SERVICE_URL\n  - name: ACME_SHIPPING_URL\n    value: hunter2\n",
 	})
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\ninternal:\n  prefixes: [acme-]\n")
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -625,7 +625,7 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	if len(o.Calls) != 1 || o.Calls[0].To != "acme/billing" || o.Calls[0].Provenance != "Inferred" ||
-		len(o.Unresolved) != 1 || o.Unresolved[0].Name != "SHIPPING_URL" || strings.Contains(string(raw), "hunter2") {
+		len(o.Unresolved) != 1 || o.Unresolved[0].Name != "ACME_SHIPPING_URL" || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("%+v", o)
 	}
 }
