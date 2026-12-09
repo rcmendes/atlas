@@ -89,7 +89,7 @@ Ecosystem order:
 ## 11. Benchmark
 
 - Built from past Requirements and the Repositories and Components they actually touched. Discovery is run from the Requirement's description and scored on what it finds and what it wrongly adds.
-- The Requirement being scored is hidden from Requirement history. Unit profiles written after the change still leak a little, so scores are slightly optimistic; rebuilding the Map as of before each Requirement is deferred.
+- The Requirement being scored is hidden from Requirement history, and `benchmark hide` can also hide whole ID prefixes so neighbouring Requirements in the same area don't leak the answer. `benchmark sample` lists a deterministic sample of case IDs without the ground truth, keeping the case list out of the agent's view. Unit profiles written after the change still leak a little, so scores are slightly optimistic; rebuilding the Map as of before each Requirement is deferred.
 
 ## 12. v1 scope
 

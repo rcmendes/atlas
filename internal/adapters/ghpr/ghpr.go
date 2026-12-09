@@ -2,9 +2,11 @@
 package ghpr
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/ports"
@@ -14,12 +16,24 @@ type Reader struct{}
 
 var _ ports.PullRequestSource = Reader{}
 
+// run is a variable so tests can replace the gh CLI.
+var run = func(args ...string) ([]byte, error) {
+	cmd := exec.Command("gh", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("gh: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
 // shortcut: first 1000 merged pull requests only; page when a Repository exceeds that.
 func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]ports.PullRequest, error) {
-	out, err := exec.Command("gh", "pr", "list", "-R", string(repo), "--state", "merged", "--base", base, "--limit", "1000",
-		"--json", "number,title,body,mergeCommit,files").Output()
+	out, err := run("pr", "list", "-R", string(repo), "--state", "merged", "--base", base, "--limit", "1000",
+		"--json", "number,title,body,mergeCommit,files")
 	if err != nil {
-		return nil, fmt.Errorf("gh: %w", err)
+		return nil, err
 	}
 	return parse(out)
 }

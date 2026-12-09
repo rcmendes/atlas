@@ -1,6 +1,7 @@
 package core
 
 import (
+	"hash/fnv"
 	"sort"
 
 	"github.com/apoema/atlas/internal/domain"
@@ -73,12 +74,38 @@ func BuildBenchmarkCases(units []MapUnit) []BenchmarkCase {
 	return out
 }
 
+// SampleBenchmarkCases picks up to n cases deterministically: order by a stable hash of the ID, take n, restore ID order.
+// n <= 0 or n >= len(cases) returns every case. The result carries ground truth, so only the operator should see it.
+func SampleBenchmarkCases(cases []BenchmarkCase, n int) []BenchmarkCase {
+	if n <= 0 || n >= len(cases) {
+		return cases
+	}
+	picked := append([]BenchmarkCase(nil), cases...)
+	sort.Slice(picked, func(i, j int) bool {
+		return fnvID(picked[i].ID) < fnvID(picked[j].ID)
+	})
+	picked = picked[:n]
+	sort.Slice(picked, func(i, j int) bool { return picked[i].ID < picked[j].ID })
+	return picked
+}
+
+func fnvID(id domain.RequirementID) uint32 {
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	return h.Sum32()
+}
+
 // HideRequirement returns the Units with every history entry for id removed, leaving the input untouched.
 func HideRequirement(units []MapUnit, id domain.RequirementID) []MapUnit {
+	return HideRequirements(units, func(other domain.RequirementID) bool { return other == id })
+}
+
+// HideRequirements returns the Units with every history entry hidden reports removed, leaving the input untouched.
+func HideRequirements(units []MapUnit, hidden func(domain.RequirementID) bool) []MapUnit {
 	drop := func(es []domain.RequirementEntry) []domain.RequirementEntry {
 		out := []domain.RequirementEntry{}
 		for _, e := range es {
-			if e.ID != id {
+			if !hidden(e.ID) {
 				out = append(out, e)
 			}
 		}
