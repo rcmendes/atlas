@@ -16,6 +16,8 @@ import (
 
 type Workspace struct {
 	Repositories []domain.RepositoryName
+	// RemoteURLs holds the remote URLs of Repositories, in the same order; it is what clones need.
+	RemoteURLs []string
 	// Knowledge lists Repositories flagged as Knowledge repositories here, so no Descriptor is needed in them.
 	Knowledge []domain.RepositoryName
 	// Internal says what makes a dependency Internal: a name prefix or a git organisation.
@@ -110,6 +112,7 @@ func Load(dir string) (Workspace, error) {
 			}
 		}
 		w.Repositories = append(w.Repositories, n)
+		w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(u))
 	}
 	for i, u := range doc.Knowledge {
 		n, err := domain.RepositoryNameOfRemote(u)
