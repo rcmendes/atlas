@@ -1,0 +1,105 @@
+# Atlas design decisions
+
+The decisions agreed while designing Atlas, in one place. Terms are defined in [GLOSSARY.md](../GLOSSARY.md); the hard-to-reverse choices have ADRs in [docs/adr](adr/). Items marked **Open** are not decided yet.
+
+## 1. Purpose and scenarios
+
+Atlas maps a Workspace of git Repositories into a Map that AI agents (Claude Code, Codex, Devin Desktop) read to speed up three Jobs: Discovery, Impact analysis and Scope definition.
+
+It must serve two scenarios:
+
+- **Personal products**: a handful of Repositories per product, typically a front end, a mobile app and one back end (Go, Rust or TypeScript on Node/Bun). The most complex has a modular-monolith back end with one bounded context per crate, web and desktop front ends, a mobile app, a shared library consumed by git tag, and a Knowledge repository holding the PRD, product glossary and ADRs. That product is the reference Workspace for testing.
+- **Work**: mainly Java/Kotlin, with Python expected. A feature usually spans client-library, common-library, service and Kubernetes configuration Repositories. This calls for breadth across many Repositories.
+
+So Atlas goes one level deep (Components inside Units) and wide (many Repositories).
+
+## 2. Build, not adopt
+
+Atlas is its own tool (ADR-0001). GitNexus is a design reference only (noncommercial license). For symbol-level detail inside a Repository, agents use that Repository's own tooling (codegraph, LSP, grep).
+
+## 3. Model and identity
+
+- The Map is made of Units (Service, Library, Tool, App), optional Components inside them, Interfaces Units provide or use, Relationships derived from those, Entry points, Deployments, Domains, Unit profiles and Requirement history.
+- **Unit key**: the Repository's remote name plus the path inside it (`acme/platform/libs/billing-client`). Never a local folder path. A moved Unit keeps its old key as an alias.
+- **Display name**: from the Descriptor, else the package, chart or artifact name. Need not be unique.
+- **Component key**: **Open** (proposed: the Unit key plus the Component's path inside the Unit).
+- A client library is its own Library unit. A Repository's role follows from what it holds; there is no repository-type field.
+- Domains attach to Components, or to whole Units without Components. A Unit can span Domains.
+
+## 4. Detecting Units and Components
+
+- Deterministic heuristics first: Dockerfile or long-running entrypoint → Service unit; published package manifest → Library unit; `bin`/CLI entry → Tool unit; front-end framework → App unit. Components come from workspace members (Cargo workspaces, npm workspaces and the like).
+- A Descriptor (`.atlas.yaml` at a Repository's root, listing its Units and Components by path) overrides or completes the heuristics. Backstage `catalog-info.yaml` is read as the Descriptor where it exists.
+- Owning team: from the Descriptor, then `CODEOWNERS`; otherwise blank, never guessed.
+
+## 5. Interfaces and relationships
+
+- Matching order: contract files first (OpenAPI, proto, AsyncAPI, package names, pinned contracts) → Extracted; then configuration heuristics (base URLs, env var names, topic strings, connection names) → Inferred; anything left is an Unresolved use, listed rather than guessed.
+- **Internal** means provided inside the Workspace, recognised by an internal name prefix or an internal git organisation, both set in `workspace.yaml`. A dependency that looks Internal but has no provider is an Unresolved use.
+- **Pins**: the version a user fixes of a Library unit's package or an Interface's published contract. House pin conventions (for example a `contract.pin.json` plus `<name>-contract-v*` release tags) are declared as Convention rules.
+- **Bundles**: one Unit packages another's build output (for example a desktop shell bundling a web export).
+- **External libraries**: name and Pin only, never scanned or traversed. **External systems**: name only, no Unit profile.
+- Atlas never scans or traverses anything outside the Workspace.
+
+## 6. Extractors
+
+See ADR-0004. Extractors sit behind one port in three stages (Structure, Surface, Deployment), merged by Unit key with precedence Descriptor → Extracted → Inferred, conflicts flagged. They read files and never run builds unless opted in per ecosystem. Deployment is shallow: tool name, which Units it deploys, names linking Units, names of shared Topics and data stores; nothing else.
+
+Ecosystem order:
+
+- **v1 (personal)**: Cargo (workspaces and git dependencies), Go modules, npm (Node and Bun), Flutter/pub, Tauri, Dockerfiles, OpenAPI.
+- **v2 (work)**: Maven, Gradle (including Kotlin DSL), proto/gRPC, Kubernetes (manifests, Kustomize, Helm), Terraform.
+- **v3**: Python (pyproject).
+- Later as needed: C++ (CMake, Conan, vcpkg), Bazel and others. The port must allow several Extractors per Unit and one Extractor reporting several languages.
+
+## 7. Enrichment and Unit profiles
+
+- A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present.
+- Two modes, one format (ADR-0003): API mode (headless, API key, provider set in `workspace.yaml`) and Agent mode (`/atlas-enrich` in the user's harness, via `atlas enrich pending` and `atlas enrich apply`). Atlas validates every Unit profile against one schema.
+- Unit profiles persist across scans; a scan carries them forward and marks them stale. Only stale and missing ones are rewritten. A Descriptor always wins.
+- **What makes a Unit profile stale**: **Open** (currently "any change to its Repository").
+- Names only, never values: no credentials, tokens or connection strings, no `.env` files, no Kubernetes Secret objects. `enrich apply` rejects a Unit profile that looks like it contains a secret.
+
+## 8. Requirement history
+
+- Requirement IDs are read from local git commit messages (subject and body) on default branches, using an ID pattern set in `workspace.yaml`, and attached to the Units and Components whose files those commits changed.
+- Measured on the reference Workspace (valid PRD IDs only, default branches): commits citing a Requirement are about 4–21% per Repository; 65 Requirements touch at least one code Repository, but only 6 touch two or more. The full IDs live in pull request descriptions, which CI enforces.
+- **Reading IDs from merged pull request descriptions** (needs GitHub access): **Open**.
+
+## 9. The Map
+
+- One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- Layout per Workspace folder:
+  - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
+  - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
+  - `repositories/<name>.md`: Units held, default branch, last scanned SHA, owners, Deployments held for Units elsewhere; links to the Repository's own AGENTS.md/README rather than copying them.
+  - `domains/<domain>.md`: each Domain and its Components and Units.
+  - `map.json`: the same data, machine-readable.
+- Every fact is tagged Extracted or Inferred and stamped with the Repository and commit SHA it came from.
+- Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map.
+
+## 10. How agents use it
+
+- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds, with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
+- **Discovery**: read the Map index, pick candidate Units and Components, open their Unit profiles; end with the Repositories involved.
+- **Impact analysis**: direct users, plus indirect users up to two hops marked as such, plus Pins. Client libraries are see-through: their users count as direct users of the API they wrap ("via `orders-client` 2.3").
+- **Scope definition**: produces a Scope brief with five sections: Units and Components touched (modify, extend or new), Interfaces changed or added with their users, Entry points to start from, Repositories involved, and Unknowns (Unresolved uses, Stale unit profiles, Inferred facts relied on).
+
+## 11. Benchmark
+
+- Built from past Requirements and the Repositories and Components they actually touched. Discovery is run from the Requirement's description and scored on what it finds and what it wrongly adds.
+- The Requirement being scored is hidden from Requirement history. Unit profiles written after the change still leak a little, so scores are slightly optimistic; rebuilding the Map as of before each Requirement is deferred.
+
+## 12. v1 scope
+
+`atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+
+## 13. Implementation
+
+TypeScript on Bun, shipped as one binary (`bun build --compile`), tree-sitter (web-tree-sitter) for source, Zod branded types for identifiers, ports and adapters with one adapter per Extractor. Hono only if an HTTP MCP server is ever needed.
+
+## 14. Unknowns
+
+- Where the reference Workspace deploys (no deploy workflow found); its Deployments stay unknown.
+- The skill folder each harness reads: Devin Desktop's docs list `~/.config/devin/skills/`, `.devin/skills/` and `.agents/skills/`; Codex's folder was not checked.
+- The work scenario has not been tested against real Repositories.

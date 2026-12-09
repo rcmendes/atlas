@@ -129,9 +129,9 @@ _Avoid_: Summary, table of contents
 The description of what a Unit does: its purpose, Capabilities, Concepts, owning team and stack. Always written in full, never as "Profile".
 _Avoid_: Profile, summary, README, description
 
-**Stale profile**:
+**Stale unit profile**:
 A Unit profile written before the latest change to its Unit's Repository, kept until it is rewritten.
-_Avoid_: Outdated profile, expired profile
+_Avoid_: Stale profile, outdated profile, expired profile
 
 **Capability**:
 A business ability a Unit or Component provides, such as "issue refunds" or "compute shipping cost".
