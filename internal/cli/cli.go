@@ -93,7 +93,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge})
+		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge, Docs: rootDocs(view)})
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
 			if prs, err := pullRequests(name); err == nil {
@@ -121,6 +121,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	core.ApplyAliases(mapwriter.ReadPrevious(wsDir), units)
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
@@ -139,4 +140,14 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		return fmt.Errorf("repositories not found under %s: %s", root, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+func rootDocs(v ports.RepositoryView) []string {
+	var docs []string
+	for _, f := range []string{"AGENTS.md", "README.md"} {
+		if _, ok := v.Read(f); ok {
+			docs = append(docs, f)
+		}
+	}
+	return docs
 }

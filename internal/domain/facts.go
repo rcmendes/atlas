@@ -45,6 +45,8 @@ type Component struct {
 	Provenance  Provenance   `json:"provenance"`
 	Source      Source       `json:"source"`
 	Domains     []string     `json:"domains,omitempty"`
+	// Aliases are the keys this Component had before it moved.
+	Aliases []ComponentKey `json:"aliases,omitempty"`
 	// Removed is set by a Descriptor fact that deletes the Component.
 	Removed bool `json:"removed,omitempty"`
 
