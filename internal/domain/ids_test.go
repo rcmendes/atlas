@@ -33,3 +33,20 @@ func TestUnitKey(t *testing.T) {
 		t.Error(n.Folder())
 	}
 }
+
+func TestHostAndEnvVarNameValidate(t *testing.T) {
+	if h, err := domain.HostFrom("Billing-Svc"); err != nil || h != "billing-svc" {
+		t.Fatal(h, err)
+	}
+	for _, bad := range []string{"", "a b", "a/b", "{host}"} {
+		if _, err := domain.HostFrom(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	if _, err := domain.EnvVarNameFrom("BILLING_URL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.EnvVarNameFrom("billing_url"); err == nil {
+		t.Fatal("lower-case accepted")
+	}
+}

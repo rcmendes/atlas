@@ -102,6 +102,36 @@ type UnitFact struct {
 	// Removed is set by a Descriptor fact that deletes the Unit.
 	Removed bool `json:"removed,omitempty"`
 
-	Components   []Component  `json:"components,omitempty"`
-	Dependencies []Dependency `json:"dependencies,omitempty"`
+	Components   []Component    `json:"components,omitempty"`
+	Dependencies []Dependency   `json:"dependencies,omitempty"`
+	Provides     []Interface    `json:"provides,omitempty"`
+	Uses         []InterfaceUse `json:"uses,omitempty"`
+}
+
+type InterfaceKind string
+
+const HTTP InterfaceKind = "HTTP"
+
+// Interface is something a Unit provides for others to use. BaseHosts are the host names of the servers its contract declares.
+type Interface struct {
+	Kind       InterfaceKind `json:"kind"`
+	Name       string        `json:"name"`
+	BaseHosts  []Host        `json:"baseHosts,omitempty"`
+	Provenance Provenance    `json:"provenance"`
+	Source     Source        `json:"source"`
+}
+
+type UseKind string
+
+const (
+	EnvVarUse UseKind = "env-var"
+	HostUse   UseKind = "host"
+)
+
+// InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host.
+// Only the name is recorded, never a config value.
+type InterfaceUse struct {
+	Kind   UseKind `json:"kind"`
+	Name   string  `json:"name"`
+	Source Source  `json:"source"`
 }

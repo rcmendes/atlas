@@ -2,6 +2,7 @@ package core
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -29,6 +30,17 @@ type MapUnit struct {
 	UnresolvedUses    []UnresolvedUse   `json:"unresolvedUses"`
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
+	Interfaces   []domain.Interface        `json:"interfaces"`
+	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
+	Calls []Call `json:"calls"`
+}
+
+// Call is matched by contract (Extracted: the use names a host the provider's contract declares) or by name heuristics (Inferred).
+// Via is the env var name or host the use was recognised by.
+type Call struct {
+	To         domain.UnitKey    `json:"to"`
+	Via        string            `json:"via"`
+	Provenance domain.Provenance `json:"provenance"`
 }
 
 // Conflict flags that two Extractors of the same tier state different values for a field; Chosen is what the Map shows.
@@ -136,7 +148,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -186,8 +198,61 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		units = append(units, u)
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Key < units[j].Key })
+	hostProv, nameProv := map[domain.Host]domain.UnitKey{}, map[string]domain.UnitKey{}
+	for _, u := range units {
+		for _, f := range u.Facts {
+			for _, in := range f.Provides {
+				if in.Kind != domain.HTTP {
+					continue
+				}
+				for _, h := range in.BaseHosts {
+					if _, ok := hostProv[h]; !ok {
+						hostProv[h] = u.Key
+					}
+				}
+				for _, n := range []string{in.Name, u.DisplayName, path.Base(string(u.Key))} {
+					if _, ok := nameProv[stem(n)]; !ok && stem(n) != "" {
+						nameProv[stem(n)] = u.Key
+					}
+				}
+			}
+		}
+	}
 	for i := range units {
 		u := &units[i]
+		calls, unresUses := map[Call]bool{}, map[string]bool{}
+		for _, f := range u.Facts {
+			u.Interfaces = append(u.Interfaces, f.Provides...)
+			for _, use := range f.Uses {
+				to, prov, ok := domain.UnitKey(""), domain.Inferred, false
+				if use.Kind == domain.HostUse {
+					to, ok = hostProv[domain.Host(use.Name)]
+					prov = domain.Extracted
+				}
+				if !ok {
+					name := use.Name
+					if use.Kind == domain.HostUse { // first label of the host
+						name, _, _ = strings.Cut(name, ".")
+					}
+					if st := stem(name); st != "" {
+						to, ok = nameProv[st]
+					}
+					prov = domain.Inferred
+				}
+				switch {
+				case ok && to != u.Key:
+					calls[Call{to, use.Name, prov}] = true
+				case !ok && (use.Kind == domain.EnvVarUse || internalHost(use.Name)):
+					unresUses[use.Name] = true
+				}
+			}
+		}
+		for c := range calls {
+			u.Calls = append(u.Calls, c)
+		}
+		sort.Slice(u.Calls, func(i, j int) bool {
+			return u.Calls[i].To+"/"+domain.UnitKey(u.Calls[i].Via) < u.Calls[j].To+"/"+domain.UnitKey(u.Calls[j].Via)
+		})
 		deps, ext, unres := map[DependsOn]bool{}, map[ExternalLibrary]bool{}, map[UnresolvedUse]bool{}
 		for _, f := range u.Facts {
 			for _, d := range f.Dependencies {
@@ -210,6 +275,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for k := range unres {
 			u.UnresolvedUses = append(u.UnresolvedUses, k)
 		}
+		for n := range unresUses {
+			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n})
+		}
 		sort.Slice(u.DependsOn, func(i, j int) bool {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})
@@ -221,6 +289,25 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		})
 	}
 	return units
+}
+
+var (
+	nonAlnum   = regexp.MustCompile(`[^a-z0-9]`)
+	stemSuffix = regexp.MustCompile(`(baseurl|url|uri|host|endpoint|service|api|svc)+$`)
+)
+
+// stem reduces an env var name, host label or service name to a comparable form: BILLING_SERVICE_URL, billing-api
+// and "Billing API" all give "billing".
+// shortcut: name heuristics only; a stem that is itself a suffix word collapses to empty and never matches.
+func stem(name string) string {
+	n := strings.ToLower(name)
+	return stemSuffix.ReplaceAllString(nonAlnum.ReplaceAllString(n, ""), "")
+}
+
+// internalHost says whether an unmatched host is likely a Workspace service rather than a third party.
+func internalHost(h string) bool {
+	return !strings.Contains(h, ".") || strings.HasSuffix(h, ".svc") || strings.HasSuffix(h, ".local") ||
+		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".svc.cluster.local")
 }
 
 func appendNew(dst []string, vs ...string) []string {

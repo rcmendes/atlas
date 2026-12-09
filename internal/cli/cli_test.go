@@ -489,3 +489,48 @@ func TestInvalidRequirementPatternIsReported(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	mk := func(folder string, files map[string]string) {
+		repo := filepath.Join(root, folder)
+		git(t, root, "init", "-q", "-b", "main", repo)
+		for p, c := range files {
+			write(t, filepath.Join(repo, p), c)
+		}
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", "init")
+	}
+	mk("billing", map[string]string{
+		"Cargo.toml":   "[package]\nname = \"billing\"\n",
+		"openapi.yaml": "openapi: 3.0.0\ninfo:\n  title: Billing API\n",
+	})
+	mk("orders", map[string]string{
+		"Cargo.toml":      "[package]\nname = \"orders\"\n",
+		"k8s/deploy.yaml": "env:\n  - name: BILLING_SERVICE_URL\n  - name: SHIPPING_URL\n    value: hunter2\n",
+	})
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\n")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key        string
+			Interfaces []struct{ Kind, Name string }
+			Calls      []struct{ To, Via, Provenance string }
+			Unresolved []struct{ Name string } `json:"unresolvedUses"`
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	b, o := m.Units[0], m.Units[1]
+	if len(b.Interfaces) != 1 || b.Interfaces[0].Kind != "HTTP" || b.Interfaces[0].Name != "Billing API" {
+		t.Fatalf("%+v", b)
+	}
+	if len(o.Calls) != 1 || o.Calls[0].To != "acme/billing" || o.Calls[0].Provenance != "Inferred" ||
+		len(o.Unresolved) != 1 || o.Unresolved[0].Name != "SHIPPING_URL" || strings.Contains(string(raw), "hunter2") {
+		t.Fatalf("%+v", o)
+	}
+}
