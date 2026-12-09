@@ -14,6 +14,7 @@ import (
 
 // Extractor reads pubspec.yaml files: a Flutter app (flutter SDK dependency plus lib/main.dart) is an App unit,
 // any other package is a Library unit. SDK dependencies (flutter, flutter_test) are skipped.
+// The pub package name is reported as a provided package Interface.
 // shortcut: dev_dependencies and dependency_overrides are ignored; add when Impact analysis needs them.
 type Extractor struct{}
 
@@ -67,8 +68,12 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 				deps = append(deps, d)
 			}
 		}
+		var provides []domain.Interface
+		if p.Name != "" {
+			provides = []domain.Interface{{Kind: domain.Package, Name: p.Name, Provenance: domain.Extracted, Source: s}}
+		}
 		facts = append(facts, domain.UnitFact{
-			UnitKey: key, Path: dir, DisplayName: name, Kind: kind, Provenance: domain.Extracted, Source: s, Dependencies: deps,
+			UnitKey: key, Path: dir, DisplayName: name, Kind: kind, Provenance: domain.Extracted, Source: s, Dependencies: deps, Provides: provides,
 		})
 	}
 	return facts, nil

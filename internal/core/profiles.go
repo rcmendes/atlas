@@ -43,6 +43,18 @@ func fingerprint(u MapUnit) string {
 	for _, d := range u.InfraUses {
 		add("dependency", d)
 	}
+	for _, d := range u.ExternalSystems {
+		add("system", d.Name)
+	}
+	for _, d := range u.PublishesConsumes {
+		add("topic", d.Name)
+	}
+	for _, d := range u.DataStores {
+		add("datastore", d.Name)
+	}
+	for _, d := range u.Wraps {
+		add("wraps", string(d.To))
+	}
 	for _, d := range u.Deployments {
 		add("deployment", d.Tool)
 		for _, n := range d.Topics {
@@ -51,6 +63,9 @@ func fingerprint(u MapUnit) string {
 		for _, n := range d.DataStores {
 			add("deployment-store", n)
 		}
+	}
+	for _, e := range u.EntryPoints {
+		add("entrypoint", string(e.Component)+" "+string(e.Kind)+" "+e.Name)
 	}
 	for _, c := range u.Calls {
 		add("call", string(c.To))
@@ -83,7 +98,9 @@ func CarryProfiles(prev, units []MapUnit) {
 			continue
 		}
 		sp := *p.Profile
-		sp.Stale = sp.TreeHash != u.TreeHash && sp.Fingerprint != u.Fingerprint
+		// An unknown tree ("") cannot prove the files are unchanged, so only the fingerprint decides.
+		treeSame := sp.TreeHash != "" && sp.TreeHash == u.TreeHash
+		sp.Stale = !treeSame && sp.Fingerprint != u.Fingerprint
 		u.Profile = &sp
 	}
 }

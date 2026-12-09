@@ -1,0 +1,150 @@
+// Package enrich is the enrich use case: it lists, applies and writes Unit profiles on the Map.
+package enrich
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+
+	"github.com/apoema/atlas/internal/config"
+	"github.com/apoema/atlas/internal/core"
+	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/mapwriter"
+	"github.com/apoema/atlas/internal/ports"
+)
+
+// ErrNoMap is returned when the Workspace has no Map yet.
+var ErrNoMap = errors.New("no Map found: run atlas scan first")
+
+// pendingUnit is a Map Unit plus why its Unit profile is pending; the embedded MapUnit carries the context
+// (Components, Interfaces, relationships, Conflicts, Requirements, the stored profile) without a drifting copy.
+type pendingUnit struct {
+	core.MapUnit
+	Reason string `json:"reason"`
+}
+
+// Pending lists Units whose Unit profile is missing or stale, with the context an agent needs.
+func Pending(ws string, stdout io.Writer, log *slog.Logger) error {
+	m, ok := mapwriter.Read(ws)
+	if !ok {
+		return ErrNoMap
+	}
+	out := struct {
+		Units    []pendingUnit         `json:"units"`
+		Glossary []domain.GlossaryTerm `json:"glossary"`
+	}{Units: pendingUnits(m), Glossary: m.Glossary()}
+	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+// pendingUnits lists the Units whose Unit profile is missing or stale.
+func pendingUnits(m mapwriter.Map) []pendingUnit {
+	units := []pendingUnit{}
+	for _, u := range m.Units {
+		reason := core.ProfileProblem(u)
+		if reason == "" {
+			continue
+		}
+		units = append(units, pendingUnit{MapUnit: u, Reason: reason})
+	}
+	return units
+}
+
+// Apply validates a Unit profile read as JSON and stores it on the Unit.
+func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
+	m, ok := mapwriter.Read(ws)
+	if !ok {
+		return ErrNoMap
+	}
+	i := -1
+	for j, u := range m.Units {
+		if u.Key == key {
+			i = j
+		}
+	}
+	if i < 0 {
+		return fmt.Errorf("unknown unit %q: not in the Map", key)
+	}
+	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
+		return err
+	}
+	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+		return err
+	}
+	log.Info("unit profile applied", "unit", key, "workspace", ws)
+	return nil
+}
+
+// applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
+func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
+	var p domain.UnitProfile
+	dec := json.NewDecoder(in)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return fmt.Errorf("invalid unit profile JSON: %w", err)
+	}
+	if err := core.ApplyProfile(u, p); err != nil {
+		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
+	}
+	return nil
+}
+
+// Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
+func Run(ctx context.Context, ws string, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout io.Writer, log *slog.Logger) error {
+	cfg, err := config.Load(ws)
+	if err != nil {
+		return err
+	}
+	provider, err := newProvider(cfg.Enrichment)
+	if err != nil {
+		return err
+	}
+	m, ok := mapwriter.Read(ws)
+	if !ok {
+		return ErrNoMap
+	}
+	glossary := m.Glossary()
+	pending := pendingUnits(m)
+	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
+	var failed []string
+	wrote := 0
+	for _, pu := range pending {
+		in, _ := json.Marshal(struct {
+			pendingUnit
+			Glossary []domain.GlossaryTerm `json:"glossary"`
+		}{pu, glossary})
+		raw, err := provider.Profile(ctx, in)
+		if err == nil {
+			for i := range m.Units {
+				if m.Units[i].Key == pu.Key {
+					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw))
+				}
+			}
+		}
+		if err != nil {
+			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
+			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
+			continue
+		}
+		wrote++
+		fmt.Fprintln(stdout, "enriched", pu.Key)
+		log.Info("unit enriched", "unit", pu.Key)
+	}
+	if wrote > 0 {
+		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+			return err
+		}
+	}
+	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
+	if len(failed) > 0 {
+		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
+	}
+	return nil
+}

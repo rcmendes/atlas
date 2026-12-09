@@ -9,15 +9,14 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/mapwriter"
 	"github.com/apoema/atlas/internal/ports"
 )
 
 // Deps are the adapters the use case needs, wired by the composition root.
 type Deps struct {
+	LoadWorkspace  func(dir string) (core.Workspace, error)
 	OpenRepository func(dir string, name domain.RepositoryName) (ports.RepositoryView, error)
 	ReadDescriptor func(ports.RepositoryView) (ports.Descriptor, error)
 	ReadGlossary   func(ports.RepositoryView) []domain.GlossaryTerm
@@ -26,22 +25,22 @@ type Deps struct {
 	// Extractors returns the Ecosystem Extractors plus the Workspace's Convention rules, sorted by stage.
 	Extractors   func(rules []domain.ConventionRule) []ports.Extractor
 	ReadPrevious func(dir string) []core.MapUnit
-	WriteMap     func(dir string, repos []mapwriter.Repository, units []core.MapUnit, hist *mapwriter.History) error
+	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
 }
 
 // Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
 func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
-	cfg, err := config.Load(wsDir)
+	cfg, err := deps.LoadWorkspace(wsDir)
 	if err != nil {
 		return err
 	}
 	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
-	var repos []mapwriter.Repository
+	var repos []core.Repository
 	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
-	viaPR, viaCommit := 0, 0
+	viaPR, viaCommit, truncated := 0, 0, 0
 	xs := deps.Extractors(cfg.Conventions)
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
@@ -60,7 +59,7 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 		}
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
+		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
 		}
@@ -71,6 +70,9 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 			// messages are always read too, so IDs cited only by direct pushes are not lost.
 			if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
 				for _, pr := range prs {
+					if pr.FilesTruncated {
+						truncated++
+					}
 					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
 				}
 				viaPR++
@@ -114,10 +116,10 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 		}
 	}
 	core.CarryProfiles(prev, units)
-	var hist *mapwriter.History
+	var hist *core.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0}
+		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
 		return err

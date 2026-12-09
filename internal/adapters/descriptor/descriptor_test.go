@@ -76,6 +76,20 @@ func TestNoDescriptorIsEmptyAndBadOnesNameTheFile(t *testing.T) {
 	}
 }
 
+func TestDescriptorProfileWithSecretIsRejected(t *testing.T) {
+	_, err := descriptor.Read(tree(map[string]string{".atlas.yaml": `
+units:
+  - path: ""
+    profile:
+      purpose: "Uses password=hunter2hunter2 to connect"
+      capabilities: [x]
+      stack: [go]
+`}))
+	if err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("want secret rejection, got %v", err)
+	}
+}
+
 func TestAtlasYamlStatesDeploymentsWithSharedNames(t *testing.T) {
 	d, err := descriptor.Read(tree(map[string]string{".atlas.yaml": `
 units:

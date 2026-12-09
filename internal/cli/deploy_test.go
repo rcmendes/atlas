@@ -55,24 +55,56 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 	}
 }
 
-func TestScanSharedTopicAndDataStoreRelationships(t *testing.T) {
+func TestDeploymentsRenderedOnUnitAndRepositoryPages(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
-	for _, repo := range []string{"orders", "notify"} {
-		dir := filepath.Join(root, repo)
-		git(t, root, "init", "-q", "-b", "main", dir)
-		write(t, filepath.Join(dir, "api/Cargo.toml"), "[package]\nname = \""+repo+"\"\n")
-		write(t, filepath.Join(dir, ".atlas.yaml"), `
+	repo := filepath.Join(root, "suite")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "api/Cargo.toml"), "[package]\nname = \"api\"\n")
+	write(t, filepath.Join(repo, "api/Dockerfile"), "FROM scratch\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	unit := readFile(t, ws, "units", "acme__suite__api.md")
+	for _, want := range []string{"## Deployments", "Docker", "Dockerfile"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit page lacks %q:\n%s", want, unit)
+		}
+	}
+	repoPage := readFile(t, ws, "repositories", "acme__suite.md")
+	for _, want := range []string{"## Deployments", "Docker", "../units/acme__suite__api.md"} {
+		if !strings.Contains(repoPage, want) {
+			t.Errorf("repository page lacks %q:\n%s", want, repoPage)
+		}
+	}
+}
+
+func TestScanDescriptorDeploymentsShareTopicAndDataStore(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	dir := filepath.Join(root, "suite")
+	git(t, root, "init", "-q", "-b", "main", dir)
+	for _, unit := range []string{"api", "worker"} {
+		write(t, filepath.Join(dir, unit, "Cargo.toml"), "[package]\nname = \""+unit+"\"\n")
+	}
+	// One Descriptor file states both Units' Deployments, so its shared names link them.
+	write(t, filepath.Join(dir, ".atlas.yaml"), `
 units:
   - path: api
     deployments:
       - tool: kubernetes
         topics: [orders.events]
         data_stores: [orders-db]
+  - path: worker
+    deployments:
+      - tool: kubernetes
+        topics: [orders.events]
+        data_stores: [orders-db]
 `)
-		git(t, dir, "add", ".")
-		git(t, dir, "commit", "-q", "-m", "init")
-	}
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/notify.git\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -81,12 +113,12 @@ units:
 		Units []struct {
 			Key               string
 			PublishesConsumes []struct {
-				To    string
-				Topic string
+				Name       string
+				Provenance string
 			}
-			SharedDataStores []struct {
-				To    string
-				Store string
+			SharesDataStore []struct {
+				Name string
+				With []string
 			}
 		}
 	}
@@ -94,21 +126,14 @@ units:
 		t.Fatal(err, string(raw))
 	}
 	for _, u := range m.Units {
-		other := "acme/notify/api"
-		if u.Key == "acme/notify/api" {
-			other = "acme/orders/api"
+		other := "acme/suite/worker"
+		if u.Key == "acme/suite/worker" {
+			other = "acme/suite/api"
 		}
-		if len(u.PublishesConsumes) != 1 || u.PublishesConsumes[0].To != other ||
-			u.PublishesConsumes[0].Topic != "orders.events" ||
-			len(u.SharedDataStores) != 1 || u.SharedDataStores[0].To != other ||
-			u.SharedDataStores[0].Store != "orders-db" {
+		if len(u.PublishesConsumes) != 1 || u.PublishesConsumes[0].Name != "orders.events" ||
+			len(u.SharesDataStore) != 1 || u.SharesDataStore[0].Name != "orders-db" ||
+			len(u.SharesDataStore[0].With) != 1 || u.SharesDataStore[0].With[0] != other {
 			t.Fatalf("%+v", u)
-		}
-	}
-	page := readFile(t, ws, "units/acme__orders__api.md")
-	for _, want := range []string{"## Publishes / consumes", "`acme/notify/api` topic `orders.events`", "## Shares data stores", "`acme/notify/api` store `orders-db`"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("unit page missing %q:\n%s", want, page)
 		}
 	}
 }

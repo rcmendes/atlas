@@ -1,6 +1,7 @@
 package core
 
 import (
+	"reflect"
 	"slices"
 	"sort"
 
@@ -27,7 +28,7 @@ func mergeDeploySignals(u *MapUnit, fs []domain.UnitFact) {
 			signalled[f.Kind] = true
 		}
 		for _, d := range f.Deployments {
-			if !hasDeployment(u.Deployments, d) {
+			if !slices.ContainsFunc(u.Deployments, func(x domain.Deployment) bool { return reflect.DeepEqual(x, d) }) {
 				u.Deployments = append(u.Deployments, d)
 			}
 		}
@@ -51,26 +52,4 @@ func mergeDeploySignals(u *MapUnit, fs []domain.UnitFact) {
 			}
 		}
 	}
-}
-
-// hasDeployment reports whether ds already holds d; Deployment carries name lists, so it is compared
-// field by field with Topics and DataStores treated as sets.
-func hasDeployment(ds []domain.Deployment, d domain.Deployment) bool {
-	for _, cur := range ds {
-		if cur.Tool == d.Tool && cur.Unit == d.Unit && cur.Source == d.Source &&
-			sameNames(cur.Topics, d.Topics) && sameNames(cur.DataStores, d.DataStores) {
-			return true
-		}
-	}
-	return false
-}
-
-func sameNames(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	as, bs := slices.Clone(a), slices.Clone(b)
-	sort.Strings(as)
-	sort.Strings(bs)
-	return slices.Equal(as, bs)
 }

@@ -21,7 +21,8 @@ func src(loc string) domain.Source {
 func TestLibraryModuleYieldsUnitNamedByModulePath(t *testing.T) {
 	var x ports.Extractor = gomod.Extractor{}
 	got, err := x.Extract(view(map[string]string{"go.mod": "module github.com/acme/orders\n\ngo 1.22\n", "orders.go": "package orders\n"}), nil)
-	want := []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "github.com/acme/orders", Kind: domain.Library, Provenance: domain.Extracted, Source: src("go.mod")}}
+	want := []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "github.com/acme/orders", Kind: domain.Library, Provenance: domain.Extracted, Source: src("go.mod"),
+		Provides: []domain.Interface{{Kind: domain.Package, Name: "github.com/acme/orders", Provenance: domain.Extracted, Source: src("go.mod")}}}}
 	if err != nil || x.Stage() != ports.Structure || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
 	}
