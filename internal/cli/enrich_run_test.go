@@ -73,6 +73,21 @@ func TestEnrichRunWritesOnlyMissingAndStaleProfiles(t *testing.T) {
 	}
 }
 
+func TestEnrichRunLogsStructuredEvents(t *testing.T) {
+	ws := scannedWS(t)
+	f := &fakeProvider{reply: `{"purpose":"Stores orders","capabilities":["Place orders"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`}
+	withProvider(t, f)
+	code, out, errs := runEnrich(t, ws)
+	if code != 0 {
+		t.Fatal(out, errs)
+	}
+	for _, want := range []string{`msg="enrich run started"`, `msg="unit enriched"`, `msg="enrich run finished"`} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errs)
+		}
+	}
+}
+
 func TestEnrichRunAppliesSchemaAndSecretChecks(t *testing.T) {
 	ws := scannedWS(t)
 	for name, reply := range map[string]string{

@@ -33,7 +33,7 @@ func TestPullRequestDescriptionsArePrimaryRequirementSource(t *testing.T) {
 	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{
 		"acme/orders": {{Number: 12, Body: "Closes REQ-3", MergeSHA: "m1", Files: []string{"src/x.rs"}}},
 	})()
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))

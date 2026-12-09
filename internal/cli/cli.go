@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,7 +54,8 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if err := run(args, stdin, stdout, stderr); err != nil {
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if err := run(args, stdin, stdout, log); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -65,10 +67,10 @@ var (
 	errNoMap = errors.New("no Map found: run atlas scan first")
 )
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "install":
-		return install(args[1:], stdout)
+		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
 		fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -79,7 +81,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 		rootAbs, _ := filepath.Abs(*root)
 		wsAbs, _ := filepath.Abs(*ws)
-		return scan(rootAbs, wsAbs, stderr)
+		return scan(rootAbs, wsAbs, log)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
 	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
@@ -100,11 +102,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		wsAbs, _ := filepath.Abs(*ws)
 		switch args[1] {
 		case "pending":
-			return enrichPending(wsAbs, stdout)
+			return enrichPending(wsAbs, stdout, log)
 		case "run":
-			return enrichRun(context.Background(), wsAbs, stdout)
+			return enrichRun(context.Background(), wsAbs, stdout, log)
 		}
-		return enrichApply(wsAbs, domain.UnitKey(unit), stdin)
+		return enrichApply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}
 	return errUsage
 }
@@ -127,7 +129,7 @@ type pendingUnit struct {
 }
 
 // enrichPending lists Units whose Unit profile is missing or stale, with the context an agent needs.
-func enrichPending(ws string, stdout io.Writer) error {
+func enrichPending(ws string, stdout io.Writer, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return errNoMap
@@ -136,6 +138,7 @@ func enrichPending(ws string, stdout io.Writer) error {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
 	}{Units: pendingUnits(m), Glossary: glossaryOf(m)}
+	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
@@ -172,7 +175,7 @@ func pendingUnits(m mapwriter.Map) []pendingUnit {
 }
 
 // enrichApply validates a Unit profile read as JSON and stores it on the Unit.
-func enrichApply(ws string, key domain.UnitKey, stdin io.Reader) error {
+func enrichApply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return errNoMap
@@ -189,7 +192,11 @@ func enrichApply(ws string, key domain.UnitKey, stdin io.Reader) error {
 	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
 		return err
 	}
-	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
+	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+		return err
+	}
+	log.Info("unit profile applied", "unit", key, "workspace", ws)
+	return nil
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
@@ -219,7 +226,7 @@ var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
 }
 
 // enrichRun writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
+func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -233,9 +240,11 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
 		return errNoMap
 	}
 	glossary := glossaryOf(m)
+	pending := pendingUnits(m)
+	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
 	wrote := 0
-	for _, pu := range pendingUnits(m) {
+	for _, pu := range pending {
 		in, _ := json.Marshal(struct {
 			pendingUnit
 			Glossary []domain.GlossaryTerm `json:"glossary"`
@@ -249,28 +258,32 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
 			}
 		}
 		if err != nil {
+			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
 			continue
 		}
 		wrote++
 		fmt.Fprintln(stdout, "enriched", pu.Key)
+		log.Info("unit enriched", "unit", pu.Key)
 	}
 	if wrote > 0 {
 		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
 			return err
 		}
 	}
+	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
 	if len(failed) > 0 {
 		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 	}
 	return nil
 }
 
-func scan(root, wsDir string, stderr io.Writer) error {
+func scan(root, wsDir string, log *slog.Logger) error {
 	cfg, err := config.Load(wsDir)
 	if err != nil {
 		return err
 	}
+	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
 	var repos []mapwriter.Repository
 	var missing []string
@@ -307,7 +320,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 				}
 				viaPR++
 			} else {
-				fmt.Fprintf(stderr, "%s: pull request history unavailable (%v); using commit messages, so its Requirement history is partial\n", name, err)
+				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
 				cs, err := view.Commits()
 				if err != nil {
 					return err
@@ -329,7 +342,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
 	if len(missing) > 0 {
 		for _, m := range missing {
-			fmt.Fprintf(stderr, "%s: no clone found under %s\n", m, root)
+			log.Warn("no clone found under root", "repository", m, "root", root)
 		}
 		return fmt.Errorf("%d repositories not found; Map left unchanged", len(missing))
 	}
@@ -357,6 +370,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
 	}
+	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return nil
 }
 
