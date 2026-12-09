@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"path"
 	"regexp"
 	"slices"
@@ -33,9 +34,19 @@ type MapUnit struct {
 	// InfraUses are env vars that point at infrastructure or data stores; they are kept apart from
 	// service-to-service uses so UnresolvedUses stays actionable.
 	InfraUses []string `json:"infraUses"`
-	// ExternalSystems are the names of third-party services (payment, auth, storage providers and the
-	// like) this Unit calls: unmatched hosts and non-Internal env vars, recorded by name only.
-	ExternalSystems []string `json:"externalSystems"`
+	// ExternalSystems are third-party services (payment, auth, storage providers and the like) this Unit calls,
+	// recorded by name: unmatched hosts and non-Internal env vars that name the same system are one entry.
+	ExternalSystems []ExternalSystem `json:"externalSystems"`
+	// PublishesConsumes are the Topics (message brokers) the Unit is wired to; the direction is not inferable from config.
+	PublishesConsumes []Resource `json:"publishesConsumes"`
+	// DataStores are the data stores the Unit's Deployment links it to; SharesDataStore lists the other Units
+	// linked to the same store (same deployment file and store name).
+	DataStores      []Resource    `json:"dataStores"`
+	SharesDataStore []SharedStore `json:"sharesDataStore"`
+	// Wraps are the Units whose HTTP API this Library unit (a Client library) calls; WrappedBy is the inverse, so
+	// users of the client count as users of the API ("via <client>").
+	Wraps     []Wrap           `json:"wraps"`
+	WrappedBy []domain.UnitKey `json:"wrappedBy"`
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
@@ -57,6 +68,43 @@ type MapUnit struct {
 	TreeHash    string `json:"treeHash,omitempty"`
 	// Profile is the persistent Unit profile, nil while missing.
 	Profile *StoredProfile `json:"profile,omitempty"`
+}
+
+// ExternalSystem is a third-party system by name; Via lists the env vars and hosts that point at it.
+type ExternalSystem struct {
+	Name       string            `json:"name"`
+	Via        []string          `json:"via"`
+	Provenance domain.Provenance `json:"provenance"`
+}
+
+// UnmarshalJSON accepts the older Map format, where an External system was a bare string, so profiles survive the upgrade.
+func (e *ExternalSystem) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		*e = ExternalSystem{Name: name, Via: []string{name}, Provenance: domain.Inferred}
+		return nil
+	}
+	type plain ExternalSystem
+	return json.Unmarshal(b, (*plain)(e))
+}
+
+// Resource is a Topic or data store named by a deployment file or an env var; always Inferred.
+type Resource struct {
+	Name       string            `json:"name"`
+	Provenance domain.Provenance `json:"provenance"`
+}
+
+// SharedStore says other Units are linked to the same data store.
+type SharedStore struct {
+	Name       string            `json:"name"`
+	With       []domain.UnitKey  `json:"with"`
+	Provenance domain.Provenance `json:"provenance"`
+}
+
+// Wrap says a Library unit is a Client library for the Service unit To; Provenance follows how the call was matched.
+type Wrap struct {
+	To         domain.UnitKey    `json:"to"`
+	Provenance domain.Provenance `json:"provenance"`
 }
 
 // PinnedContract links to the provider's HTTP Interface (To, Interface) when the provider is in the Workspace.
@@ -199,7 +247,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []ExternalSystem{}, PublishesConsumes: []Resource{}, DataStores: []Resource{}, SharesDataStore: []SharedStore{}, Wraps: []Wrap{}, WrappedBy: []domain.UnitKey{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -284,7 +332,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
-		infra, extSystems := map[string]bool{}, map[string]bool{}
+		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
+		extSystem := func(use domain.InterfaceUse) {
+			n := systemName(use)
+			if extSystems[n] == nil {
+				extSystems[n] = map[string]bool{}
+			}
+			extSystems[n][use.Name] = true
+		}
 		type epID struct {
 			component domain.ComponentKey
 			kind      domain.EntryPointKind
@@ -303,6 +358,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			for _, use := range f.Uses {
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
+					if hasToken(use.Name, messagingTokens) {
+						topics[use.Name] = true
+					}
 					continue
 				}
 				if use.Kind == domain.ContractUse {
@@ -336,11 +394,11 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				case !ok && use.Kind == domain.EnvVarUse && c.InternalName(use.Name):
 					unresUses[use.Name] = true
 				case !ok && use.Kind == domain.EnvVarUse:
-					extSystems[use.Name] = true
+					extSystem(use)
 				case !ok && use.Kind == domain.HostUse && internalHost(use.Name):
 					unresUses[use.Name] = true
 				case !ok && use.Kind == domain.HostUse:
-					extSystems[use.Name] = true
+					extSystem(use)
 				}
 			}
 		}
@@ -392,11 +450,35 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for n := range infra {
 			u.InfraUses = append(u.InfraUses, n)
 		}
-		for n := range extSystems {
-			u.ExternalSystems = append(u.ExternalSystems, n)
+		for n, via := range extSystems {
+			es := ExternalSystem{Name: n, Provenance: domain.Inferred}
+			for v := range via {
+				es.Via = append(es.Via, v)
+			}
+			sort.Strings(es.Via)
+			u.ExternalSystems = append(u.ExternalSystems, es)
 		}
+		for _, d := range u.Deployments {
+			for _, n := range d.Topics {
+				topics[n] = true
+			}
+		}
+		for n := range topics {
+			u.PublishesConsumes = append(u.PublishesConsumes, Resource{n, domain.Inferred})
+		}
+		stores := map[string]bool{}
+		for _, d := range u.Deployments {
+			for _, n := range d.DataStores {
+				stores[n] = true
+			}
+		}
+		for n := range stores {
+			u.DataStores = append(u.DataStores, Resource{n, domain.Inferred})
+		}
+		sort.Slice(u.PublishesConsumes, func(i, j int) bool { return u.PublishesConsumes[i].Name < u.PublishesConsumes[j].Name })
+		sort.Slice(u.DataStores, func(i, j int) bool { return u.DataStores[i].Name < u.DataStores[j].Name })
 		sort.Strings(u.InfraUses)
-		sort.Strings(u.ExternalSystems)
+		sort.Slice(u.ExternalSystems, func(i, j int) bool { return u.ExternalSystems[i].Name < u.ExternalSystems[j].Name })
 		sort.Slice(u.DependsOn, func(i, j int) bool {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})
@@ -406,9 +488,106 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.Slice(u.UnresolvedUses, func(i, j int) bool {
 			return u.UnresolvedUses[i].Name+"@"+u.UnresolvedUses[i].Pin < u.UnresolvedUses[j].Name+"@"+u.UnresolvedUses[j].Pin
 		})
-		u.Fingerprint = fingerprint(*u)
+	}
+	linkUnits(units)
+	for i := range units {
+		units[i].Fingerprint = fingerprint(units[i])
 	}
 	return units
+}
+
+// linkUnits derives the relationships that need every Unit: Wraps (a Library unit whose Calls reach a Unit's API),
+// and Shares data store (Units linked to the same store by one deployment file).
+func linkUnits(units []MapUnit) {
+	idx := map[domain.UnitKey]*MapUnit{}
+	type store struct{ repo, file, name string }
+	users := map[store][]domain.UnitKey{}
+	for i := range units {
+		u := &units[i]
+		idx[u.Key] = u
+		for _, d := range u.Deployments {
+			for _, n := range d.DataStores {
+				k := store{string(d.Source.Repository), d.Source.Location, n}
+				if !slices.Contains(users[k], u.Key) {
+					users[k] = append(users[k], u.Key)
+				}
+			}
+		}
+	}
+	for i := range units {
+		u := &units[i]
+		if u.Kind == domain.Library {
+			wraps := map[domain.UnitKey]domain.Provenance{}
+			for _, c := range u.Calls {
+				if p, ok := wraps[c.To]; !ok || c.Provenance == domain.Extracted && p != domain.Extracted {
+					wraps[c.To] = c.Provenance
+				}
+			}
+			for to, p := range wraps {
+				u.Wraps = append(u.Wraps, Wrap{to, p})
+				idx[to].WrappedBy = append(idx[to].WrappedBy, u.Key)
+			}
+			sort.Slice(u.Wraps, func(i, j int) bool { return u.Wraps[i].To < u.Wraps[j].To })
+		}
+		shared := map[string]map[domain.UnitKey]bool{}
+		for k, us := range users {
+			if !slices.Contains(us, u.Key) {
+				continue
+			}
+			for _, o := range us {
+				if o == u.Key {
+					continue
+				}
+				if shared[k.name] == nil {
+					shared[k.name] = map[domain.UnitKey]bool{}
+				}
+				shared[k.name][o] = true
+			}
+		}
+		for n, with := range shared {
+			s := SharedStore{Name: n, Provenance: domain.Inferred}
+			for o := range with {
+				s.With = append(s.With, o)
+			}
+			slices.Sort(s.With)
+			u.SharesDataStore = append(u.SharesDataStore, s)
+		}
+		sort.Slice(u.SharesDataStore, func(i, j int) bool { return u.SharesDataStore[i].Name < u.SharesDataStore[j].Name })
+	}
+	for i := range units {
+		slices.Sort(units[i].WrappedBy)
+	}
+}
+
+// messagingTokens are env var name segments that point at a message broker.
+var messagingTokens = map[string]bool{"kafka": true, "rabbit": true, "rabbitmq": true, "amqp": true, "nats": true,
+	"pulsar": true, "mqtt": true, "sns": true, "sqs": true, "pubsub": true, "jetstream": true}
+
+func hasToken(name string, tokens map[string]bool) bool {
+	for _, seg := range strings.Split(strings.ToLower(name), "_") {
+		if tokens[seg] {
+			return true
+		}
+	}
+	return false
+}
+
+var urlWords = map[string]bool{"url": true, "uri": true, "host": true, "endpoint": true, "api": true, "base": true, "service": true, "svc": true}
+
+// systemName names the External system a use points at: STRIPE_API_URL and api.stripe.com are both "stripe".
+// shortcut: for hosts it takes the label before the last one, so two-level suffixes like co.uk name the wrong label.
+func systemName(use domain.InterfaceUse) string {
+	if use.Kind == domain.HostUse {
+		if ls := strings.Split(use.Name, "."); len(ls) >= 2 {
+			return ls[len(ls)-2]
+		}
+		return use.Name
+	}
+	segs := strings.Split(strings.ToLower(use.Name), "_")
+	for len(segs) > 1 && urlWords[segs[len(segs)-1]] {
+		segs = segs[:len(segs)-1]
+	}
+	return strings.Join(segs, "-")
 }
 
 var (

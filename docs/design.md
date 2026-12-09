@@ -39,7 +39,7 @@ Atlas is its own tool (ADR-0001). GitNexus is a design reference only (noncommer
 - **Internal** means provided inside the Workspace, recognised by an internal name prefix or an internal git organisation, both set in `workspace.yaml`. A dependency that looks Internal but has no provider is an Unresolved use.
 - **Pins**: the version a user fixes of a Library unit's package or an Interface's published contract. House pin conventions (for example a `contract.pin.json` plus `<name>-contract-v*` release tags) are declared as Convention rules.
 - **Bundles**: one Unit packages another's build output (for example a desktop shell bundling a web export).
-- **External libraries**: name and Pin only, never scanned or traversed. **External systems**: name only, no Unit profile.
+- **External libraries**: name and Pin only, never scanned or traversed. **External systems**: name only, no Unit profile, linked to the Units that use them (`externalSystems` in `map.json`, a section of `INDEX.md`). A Library unit whose Calls reach a Unit's HTTP API is recorded as wrapping it (`wraps` / `wrappedBy`). Publishes / Consumes (Topics) and Shares data store are Inferred from Deployment config (compose `depends_on` to broker and data-store images) and broker env var names; the publish-versus-consume direction is not inferred. Entry points come from manifests (Cargo bin targets, Go `cmd/*/main.go`, npm `bin`/`main`/`start`, Dockerfile ENTRYPOINT/CMD executable, Dart/Flutter `main`).
 - Atlas never scans or traverses anything outside the Workspace.
 
 ## 6. Extractors

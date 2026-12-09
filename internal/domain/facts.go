@@ -123,11 +123,14 @@ type UnitFact struct {
 	Profile *UnitProfile `json:"profile,omitempty"`
 }
 
-// Deployment is shallow (ADR-0004): only the tool and the Unit it deploys.
+// Deployment is shallow (ADR-0004): the tool, the Unit it deploys, and the names of the Topics (message brokers)
+// and data stores it links the Unit to, where the deployment config makes that evident.
 type Deployment struct {
-	Tool   string  `json:"tool"`
-	Unit   UnitKey `json:"unit"`
-	Source Source  `json:"source"`
+	Tool       string   `json:"tool"`
+	Unit       UnitKey  `json:"unit"`
+	Topics     []string `json:"topics,omitempty"`
+	DataStores []string `json:"dataStores,omitempty"`
+	Source     Source   `json:"source"`
 }
 
 // Bundle says the Unit packages the build output of another Unit.

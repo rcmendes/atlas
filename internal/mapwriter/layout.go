@@ -89,6 +89,12 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 			b.WriteString("\n## Deployments\n\n")
 			for _, dep := range deps {
 				fmt.Fprintf(&b, "- [%s](../units/%s) deployed by %s (%s at %s)\n", dep.unit.DisplayName, UnitFile(dep.unit.Key), dep.d.Tool, dep.d.Source.Extractor, dep.d.Source.Location)
+				if len(dep.d.Topics) > 0 {
+					fmt.Fprintf(&b, "  - Topics: %s\n", strings.Join(dep.d.Topics, ", "))
+				}
+				if len(dep.d.DataStores) > 0 {
+					fmt.Fprintf(&b, "  - Data stores: %s\n", strings.Join(dep.d.DataStores, ", "))
+				}
 			}
 		}
 		if err := os.WriteFile(filepath.Join(dir, "repositories", UnitFile(domain.UnitKey(r.Name))), []byte(b.String()), 0o644); err != nil {

@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -171,7 +172,7 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 	if !reflect.DeepEqual(o.Calls, want) || !reflect.DeepEqual(o.UnresolvedUses, unresolved) || len(got[0].Interfaces) != 1 {
 		t.Fatalf("%+v", o)
 	}
-	if !reflect.DeepEqual(o.ExternalSystems, []string{"STRIPE_API_URL", "api.stripe.com"}) {
+	if !reflect.DeepEqual(o.ExternalSystems, []core.ExternalSystem{{Name: "stripe", Via: []string{"STRIPE_API_URL", "api.stripe.com"}, Provenance: domain.Inferred}}) {
 		t.Fatalf("%+v", o.ExternalSystems)
 	}
 	// Infra and data-store env vars are kept apart from service-to-service uses.
@@ -236,5 +237,49 @@ func TestEntryPointsMergeDedupesAndSorts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(u.EntryPoints, want) {
 		t.Fatalf("%+v", u.EntryPoints)
+	}
+}
+
+func TestRelationshipsFromDeploymentsExternalSystemsAndClientLibraries(t *testing.T) {
+	src := func(r domain.RepositoryName) domain.Source {
+		return domain.Source{Repository: r, Location: "deploy/compose.yml"}
+	}
+	dep := func(r domain.RepositoryName, k domain.UnitKey, stores, topics []string) []domain.Deployment {
+		return []domain.Deployment{{Tool: "Docker Compose", Unit: k, DataStores: stores, Topics: topics, Source: src(r)}}
+	}
+	api := domain.UnitFact{UnitKey: "acme/api", DisplayName: "api", Kind: domain.Service, Provenance: domain.Extracted, Source: src("acme"),
+		Deployments: dep("acme", "acme/api", []string{"db"}, []string{"bus"}),
+		Provides:    []domain.Interface{{Kind: domain.HTTP, Name: "Api", BaseHosts: []domain.Host{"api.acme.io"}}},
+		Uses: []domain.InterfaceUse{{Kind: domain.EnvVarUse, Name: "STRIPE_API_URL"}, {Kind: domain.HostUse, Name: "api.stripe.com"},
+			{Kind: domain.InfraVarUse, Name: "KAFKA_BROKERS"}}}
+	worker := domain.UnitFact{UnitKey: "acme/worker", DisplayName: "worker", Kind: domain.Tool, Provenance: domain.Extracted, Source: src("acme"),
+		Deployments: dep("acme", "acme/worker", []string{"db"}, nil)}
+	client := domain.UnitFact{UnitKey: "acme/api-client", DisplayName: "api-client", Kind: domain.Library, Provenance: domain.Extracted, Source: src("acme-client"),
+		Uses: []domain.InterfaceUse{{Kind: domain.HostUse, Name: "api.acme.io"}}}
+	got := core.MergeFacts([]domain.UnitFact{api, worker, client}, core.Classifier{})
+	by := map[domain.UnitKey]core.MapUnit{}
+	for _, u := range got {
+		by[u.Key] = u
+	}
+	a, w, c := by["acme/api"], by["acme/worker"], by["acme/api-client"]
+	if !reflect.DeepEqual(a.SharesDataStore, []core.SharedStore{{Name: "db", With: []domain.UnitKey{"acme/worker"}, Provenance: domain.Inferred}}) ||
+		!reflect.DeepEqual(w.SharesDataStore[0].With, []domain.UnitKey{"acme/api"}) {
+		t.Fatalf("shares %+v / %+v", a.SharesDataStore, w.SharesDataStore)
+	}
+	if len(a.PublishesConsumes) != 2 || a.PublishesConsumes[0].Name != "KAFKA_BROKERS" || a.PublishesConsumes[1].Name != "bus" || a.PublishesConsumes[1].Provenance != domain.Inferred {
+		t.Fatalf("topics %+v", a.PublishesConsumes)
+	}
+	if len(a.ExternalSystems) != 1 || a.ExternalSystems[0].Name != "stripe" || !reflect.DeepEqual(a.ExternalSystems[0].Via, []string{"STRIPE_API_URL", "api.stripe.com"}) {
+		t.Fatalf("external %+v", a.ExternalSystems)
+	}
+	if !reflect.DeepEqual(c.Wraps, []core.Wrap{{To: "acme/api", Provenance: domain.Extracted}}) || !reflect.DeepEqual(a.WrappedBy, []domain.UnitKey{"acme/api-client"}) {
+		t.Fatalf("wraps %+v / %+v", c.Wraps, a.WrappedBy)
+	}
+}
+
+func TestExternalSystemReadsOlderStringFormat(t *testing.T) {
+	var u core.MapUnit
+	if err := json.Unmarshal([]byte(`{"externalSystems":["api.stripe.com"]}`), &u); err != nil || u.ExternalSystems[0].Name != "api.stripe.com" {
+		t.Fatal(err, u.ExternalSystems)
 	}
 }
