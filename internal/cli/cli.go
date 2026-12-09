@@ -35,29 +35,44 @@ var (
 	errNoMap = enrich.ErrNoMap
 )
 
+// parseFlags parses the --workspace flag (plus any extra the caller registers) and returns its absolute path.
+// Any parse error is reported as usage.
+func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.FlagSet, string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ws := fs.String("workspace", ".", "Workspace folder")
+	if extra != nil {
+		extra(fs)
+	}
+	if err := fs.Parse(args); err != nil {
+		return nil, "", errUsage
+	}
+	wsAbs, err := filepath.Abs(*ws)
+	return fs, wsAbs, err
+}
+
 func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		fs := flag.NewFlagSet("scan", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		root := fs.String("root", "", "folder holding a clone of each Repository")
-		ws := fs.String("workspace", ".", "Workspace folder holding workspace.yaml")
-		if err := fs.Parse(args[1:]); err != nil || *root == "" {
-			return errUsage
+		var root *string
+		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
+			root = fs.String("root", "", "folder holding a clone of each Repository")
+		})
+		if err != nil || *root == "" {
+			return orUsage(err)
 		}
-		rootAbs, _ := filepath.Abs(*root)
-		wsAbs, _ := filepath.Abs(*ws)
+		rootAbs, err := filepath.Abs(*root)
+		if err != nil {
+			return err
+		}
 		return scan.Run(rootAbs, wsAbs, log, scanDeps())
 	case len(args) > 0 && args[0] == "repos":
-		fs := flag.NewFlagSet("repos", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		ws := fs.String("workspace", ".", "Workspace folder holding workspace.yaml")
-		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
-			return errUsage
+		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
+		if err != nil || fs.NArg() > 0 {
+			return orUsage(err)
 		}
-		wsAbs, _ := filepath.Abs(*ws)
 		return listRepos(wsAbs, stdout)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
@@ -70,13 +85,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 			}
 			unit, rest = rest[0], rest[1:]
 		}
-		fs := flag.NewFlagSet("enrich", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		ws := fs.String("workspace", ".", "Workspace folder holding the Map")
-		if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
-			return errUsage
+		fs, wsAbs, err := parseFlags("enrich", rest, nil)
+		if err != nil || fs.NArg() > 0 {
+			return orUsage(err)
 		}
-		wsAbs, _ := filepath.Abs(*ws)
 		switch args[1] {
 		case "pending":
 			return enrich.Pending(wsAbs, stdout, log)
@@ -84,6 +96,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 			return enrich.Run(context.Background(), wsAbs, newProvider, stdout, log)
 		}
 		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
+	}
+	return errUsage
+}
+
+// orUsage returns err, or errUsage when the arguments were fine but incomplete.
+func orUsage(err error) error {
+	if err != nil {
+		return err
 	}
 	return errUsage
 }
