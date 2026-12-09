@@ -57,15 +57,15 @@ func TestPullRequestsAndCommitsBothFeedRequirementHistory(t *testing.T) {
 		t.Fatalf("%+v %s", m.RequirementHistory, raw)
 	}
 	got := map[string]struct {
-		source   string
-		commits  int
-		prs      []int
-	}{ }
+		source  string
+		commits int
+		prs     []int
+	}{}
 	for _, r := range m.Units[0].Requirements {
 		got[r.ID] = struct {
-			source   string
-			commits  int
-			prs      []int
+			source  string
+			commits int
+			prs     []int
 		}{r.Source, len(r.Commits), r.PullRequests}
 	}
 	// REQ-9 comes only from the direct-to-default commit; REQ-3 and REQ-5 only from the pull request (body and title).
@@ -76,6 +76,20 @@ func TestPullRequestsAndCommitsBothFeedRequirementHistory(t *testing.T) {
 		if g := got[id]; g.source != "pull_request" || g.commits != 1 || len(g.prs) != 1 || g.prs[0] != 12 {
 			t.Fatalf("%s: %+v", id, g)
 		}
+	}
+}
+
+// With pull request access working but nothing cited, the history source is pull_request, not mixed.
+func TestRequirementHistorySourceWithNoCitations(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{"acme/orders": {}})()
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !strings.Contains(string(raw), `"source": "pull_request"`) || strings.Contains(string(raw), `"source": "mixed"`) {
+		t.Fatal(string(raw))
 	}
 }
 

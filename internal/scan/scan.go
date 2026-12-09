@@ -126,20 +126,20 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	return nil
 }
 
-// requirementSource reports where the attached Requirement entries came from. Pull request and commit
-// citations now mix inside one Repository, so mixed means both kinds appear; with no citations it falls
-// back to which readers ran (pull request access adds commit messages on top of pull requests).
+// requirementSource reports where the attached Requirement entries came from: `mixed` means both citation
+// kinds appear, at entry or history level. With no citations it falls back to which readers ran — pull
+// request access is the headline source, commit messages the fallback when it is unavailable.
 func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.RequirementSource {
 	sawCommit, sawPR := false, false
 	for _, u := range units {
 		for _, r := range u.Requirements {
-			sawCommit = sawCommit || r.Source == domain.CommitSource
-			sawPR = sawPR || r.Source == domain.PullRequestSource
+			sawCommit = sawCommit || r.Source == domain.CommitSource || r.Source == domain.MixedSource
+			sawPR = sawPR || r.Source == domain.PullRequestSource || r.Source == domain.MixedSource
 		}
 		for _, c := range u.Components {
 			for _, r := range c.Requirements {
-				sawCommit = sawCommit || r.Source == domain.CommitSource
-				sawPR = sawPR || r.Source == domain.PullRequestSource
+				sawCommit = sawCommit || r.Source == domain.CommitSource || r.Source == domain.MixedSource
+				sawPR = sawPR || r.Source == domain.PullRequestSource || r.Source == domain.MixedSource
 			}
 		}
 	}
@@ -150,9 +150,11 @@ func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.Requir
 		return domain.PullRequestSource
 	case sawCommit:
 		return domain.CommitSource
-	case viaCommit > 0:
-		return domain.CommitSource
-	default:
+	case viaPR > 0 && viaCommit > 0:
 		return domain.MixedSource
+	case viaPR > 0:
+		return domain.PullRequestSource
+	default:
+		return domain.CommitSource
 	}
 }
