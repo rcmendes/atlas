@@ -1,0 +1,63 @@
+package domain
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// UnitKey is a Repository's remote name plus the path inside it, e.g. acme/platform/libs/billing-client.
+type UnitKey string
+
+// UnitKeyFrom validates an existing key.
+func UnitKeyFrom(s string) (UnitKey, error) {
+	if s == "" || strings.ContainsAny(s, " \t\n") || strings.HasPrefix(s, "/") || strings.HasSuffix(s, "/") {
+		return "", fmt.Errorf("invalid unit key %q", s)
+	}
+	return UnitKey(s), nil
+}
+
+// UnitKeyOf builds the key of the Unit at path (empty for the Repository root).
+func UnitKeyOf(repo RepositoryName, path string) (UnitKey, error) {
+	if path == "" {
+		return UnitKeyFrom(string(repo))
+	}
+	return UnitKeyFrom(string(repo) + "/" + path)
+}
+
+// RepositoryName is a remote name such as acme/orders.
+type RepositoryName string
+
+var repoNameRe = regexp.MustCompile(`^[^/\s]+(/[^/\s]+)+$`)
+
+// RepositoryNameFrom validates an owner/name string.
+func RepositoryNameFrom(s string) (RepositoryName, error) {
+	if !repoNameRe.MatchString(s) {
+		return "", fmt.Errorf("invalid repository name %q: expected owner/name", s)
+	}
+	return RepositoryName(s), nil
+}
+
+var (
+	schemeRe = regexp.MustCompile(`(?i)^[a-z+]+://[^/]+/`)
+	scpRe    = regexp.MustCompile(`^[^@/]+@[^:]+:`)
+)
+
+// RepositoryNameOfRemote derives the name from a remote URL: git@github.com:acme/orders.git and
+// https://github.com/acme/orders both give acme/orders.
+func RepositoryNameOfRemote(url string) (RepositoryName, error) {
+	s := strings.TrimSuffix(strings.TrimSpace(url), ".git")
+	s = schemeRe.ReplaceAllString(s, "")
+	s = scpRe.ReplaceAllString(s, "")
+	n, err := RepositoryNameFrom(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid remote URL %q: %w", url, err)
+	}
+	return n, nil
+}
+
+// Folder is where a clone is expected under --root: the last segment of the name.
+func (n RepositoryName) Folder() string {
+	s := string(n)
+	return s[strings.LastIndex(s, "/")+1:]
+}
