@@ -60,8 +60,16 @@ _Avoid_: Infra, ops config
 A named thing a Unit exposes for others to use: an HTTP or gRPC API, a message channel, a published library package or a data store schema. A Unit *provides* or *uses* an Interface.
 _Avoid_: Contract, endpoint (for the whole thing), API (as a generic term)
 
+**External library**:
+A third-party library a Unit uses. The Catalog records only its name and the version the Unit pins; it is never scanned or traversed.
+_Avoid_: Dependency (as a generic term), vendor lib
+
+**External system**:
+A third-party service outside the Workspace that Units call, publish to or read from, such as a payment provider. It appears in the Catalog by name only, with no Profile.
+_Avoid_: Integration, third party, vendor
+
 **Unresolved use**:
-A use of an Interface whose provider Atlas could not identify.
+A use of an Interface whose provider Atlas could not identify, including a dependency that looks internal but has no provider in the Workspace.
 _Avoid_: Dangling edge, unknown dependency
 
 **Relationship**:
