@@ -1,0 +1,17 @@
+# Atlas
+
+Atlas maps a Workspace of git Repositories into a Map that AI agents read for Discovery, Impact analysis and Scope definition. The agreed design is in `docs/design.md`; vocabulary in `GLOSSARY.md`; decisions in `docs/adr/`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are Orbit Tasks, managed with the `orbit` CLI; specs are top-level Tasks of type epic, tickets are their SubTasks. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), used as-is. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
