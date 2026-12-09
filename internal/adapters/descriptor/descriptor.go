@@ -21,10 +21,7 @@ const (
 )
 
 // Descriptor is what a Repository's people state: its Unit facts and whether it is a Knowledge repository.
-type Descriptor struct {
-	Knowledge bool
-	Facts     []domain.UnitFact
-}
+type Descriptor = ports.Descriptor
 
 type yamlComponent struct {
 	Path    string   `yaml:"path"`

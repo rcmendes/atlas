@@ -22,6 +22,15 @@ type Repository struct {
 	Glossary []domain.GlossaryTerm `json:"glossary,omitempty"`
 }
 
+// Glossary returns every term of the Map's Knowledge Repositories, so Enrichment can use the Workspace's vocabulary.
+func (m Map) Glossary() []domain.GlossaryTerm {
+	terms := []domain.GlossaryTerm{}
+	for _, r := range m.Repositories {
+		terms = append(terms, r.Glossary...)
+	}
+	return terms
+}
+
 // History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
 type History struct {
 	Source  domain.RequirementSource `json:"source"`
