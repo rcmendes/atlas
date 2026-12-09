@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"path"
 	"sort"
 	"strings"
 
@@ -96,4 +97,17 @@ type TreeHasher interface {
 func Vendored(file string) bool {
 	p := "/" + file
 	return strings.Contains(p, "/node_modules/") || strings.Contains(p, "/vendor/") || strings.Contains(p, "/target/")
+}
+
+// IsOpenAPIDoc says whether a path is named like an OpenAPI document.
+func IsOpenAPIDoc(file string) bool {
+	b := strings.ToLower(path.Base(file))
+	for _, stem := range []string{"openapi", "swagger"} {
+		for _, ext := range []string{".yaml", ".yml", ".json"} {
+			if b == stem+ext {
+				return true
+			}
+		}
+	}
+	return false
 }
