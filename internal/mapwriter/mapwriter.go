@@ -147,6 +147,10 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
 			return u.InfraUses[i]
 		})
+		section("Deployments", len(u.Deployments), func(i int) string {
+			d := u.Deployments[i]
+			return fmt.Sprintf("%s (%s at %s in %s@%s)", d.Tool, d.Source.Extractor, d.Source.Location, d.Source.Repository, d.Source.SHA)
+		})
 		section("External systems", len(u.ExternalSystems), func(i int) string {
 			return u.ExternalSystems[i]
 		})
