@@ -7,7 +7,7 @@ Atlas maps a set of git repositories into a Catalog that AI agents read to under
 ### Structure
 
 **Workspace**:
-The set of Repositories that one Catalog covers.
+The set of Repositories that one Catalog covers. Atlas never scans or traverses anything outside it, including third-party libraries its Units use.
 _Avoid_: Organization, fleet, scope
 
 **Repository**:
@@ -130,6 +130,10 @@ Finding what uses a given Unit or Interface, and therefore what a change to it c
 
 **Scope definition**:
 Turning a feature description into the set of Units, Interfaces and Entry points the work will touch.
+
+**Scope brief**:
+The result of Scope definition: the Units touched, the Interfaces changed or added, the Entry points to start from, the Repositories involved, and the Unknowns.
+_Avoid_: Scope doc, plan, estimate
 
 **Playbook**:
 The guidance Atlas gives an agent for carrying out one Job against the Catalog.
