@@ -74,6 +74,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		rootAbs, _ := filepath.Abs(*root)
 		wsAbs, _ := filepath.Abs(*ws)
 		return scan(rootAbs, wsAbs, stderr)
+	case len(args) > 0 && args[0] == "benchmark":
+		return benchmark(args[1:], stdout)
 	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply"):
 		rest := args[2:]
 		unit := ""
