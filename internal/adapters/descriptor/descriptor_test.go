@@ -6,11 +6,11 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/descriptor"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
-func tree(files map[string]string) ports.FileTree {
-	return ports.FileTree{Repo: "acme/orders", Rev: "abc", Tree: files}
+func tree(files map[string]string) testutil.FileTree {
+	return testutil.FileTree{Repo: "acme/orders", Rev: "abc", Tree: files}
 }
 
 func TestAtlasYamlStatesUnitsComponentsAndKnowledge(t *testing.T) {

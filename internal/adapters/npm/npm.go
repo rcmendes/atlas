@@ -135,7 +135,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		}
 		units[p.dir] = &domain.UnitFact{
 			UnitKey: key, Path: p.dir, DisplayName: name, Kind: kind, Provenance: domain.Extracted,
-			Source: src(v, p.file),
+			Source: ports.Source(v, "npm", p.file),
 		}
 		order = append(order, p.dir)
 	}
@@ -160,7 +160,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 			}
 			comp = ck
 			u.Components = append(u.Components, domain.Component{
-				Key: ck, Path: rel, DisplayName: p.m.Name, Provenance: domain.Extracted, Source: src(v, p.file),
+				Key: ck, Path: rel, DisplayName: p.m.Name, Provenance: domain.Extracted, Source: ports.Source(v, "npm", p.file),
 			})
 		}
 		for _, deps := range p.deps {
@@ -171,7 +171,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 			sort.Strings(names)
 			for _, n := range names {
 				d := dependency(n, deps[n])
-				d.Component, d.Source = comp, src(v, p.file)
+				d.Component, d.Source = comp, ports.Source(v, "npm", p.file)
 				u.Dependencies = append(u.Dependencies, d)
 			}
 		}
@@ -181,10 +181,6 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		facts = append(facts, *units[dir])
 	}
 	return facts, nil
-}
-
-func src(v ports.RepositoryView, file string) domain.Source {
-	return domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "npm", Location: file}
 }
 
 var (

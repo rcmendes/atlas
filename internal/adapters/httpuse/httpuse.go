@@ -80,12 +80,12 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 			f := byUnit[unit.UnitKey]
 			if f == nil {
 				f = &domain.UnitFact{UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: unit.Kind,
-					Provenance: domain.Extracted, Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "httpuse", Location: file}}
+					Provenance: domain.Extracted, Source: ports.Source(v, "httpuse", file)}
 				byUnit[unit.UnitKey] = f
 				order = append(order, unit.UnitKey)
 			}
 			f.Uses = append(f.Uses, domain.InterfaceUse{Kind: kind, Name: name,
-				Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "httpuse", Location: file}})
+				Source: ports.Source(v, "httpuse", file)})
 		}
 		for _, m := range envRe.FindAllString(string(raw), -1) {
 			if n, err := domain.EnvVarNameFrom(m); err == nil {

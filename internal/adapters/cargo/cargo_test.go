@@ -7,10 +7,11 @@ import (
 	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
-func view(tree map[string]string) ports.FileTree {
-	return ports.FileTree{Repo: "acme/orders", Rev: "abc123", Tree: tree}
+func view(tree map[string]string) testutil.FileTree {
+	return testutil.FileTree{Repo: "acme/orders", Rev: "abc123", Tree: tree}
 }
 
 func TestSingleCrateYieldsOneExtractedUnit(t *testing.T) {

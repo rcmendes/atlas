@@ -6,11 +6,11 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/httpuse"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 func TestRecordsNamesNeverValues(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{
 		"deploy.yaml": "env:\n  - name: BILLING_SERVICE_URL\n  - name: API_KEY\n",
 		"src/main.rs": `let u = "https://user:pw@payments-svc:8443/x"; let l = "http://localhost:1";`,
 		"README.md":   "http://ignored/",
@@ -30,7 +30,7 @@ func TestRecordsNamesNeverValues(t *testing.T) {
 }
 
 func TestInfraEnvVarsAreNotServiceUses(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{
 		"deploy.yaml": "env:\n  - name: DATABASE_URL\n  - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\n" +
 			"  - name: AUTH_JWKS_URL\n  - name: BILLING_SERVICE_URL\n  - name: REDIS_URL\n",
 	}}

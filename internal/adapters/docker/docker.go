@@ -31,7 +31,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 			continue
 		}
 		seen[unit.UnitKey] = true
-		src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "dockerfile", Location: file}
+		src := ports.Source(v, "dockerfile", file)
 		out = append(out, domain.UnitFact{
 			UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: domain.Service,
 			Provenance: domain.Extracted, Source: src,

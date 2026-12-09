@@ -6,7 +6,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/openapi"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 var prior = []domain.UnitFact{{
@@ -15,7 +15,7 @@ var prior = []domain.UnitFact{{
 }}
 
 func TestOpenAPIFileYieldsProvidedHTTPInterface(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/billing", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/billing", Rev: "abc", Tree: map[string]string{
 		"openapi.yaml": "openapi: 3.0.0\ninfo:\n  title: Billing API\nservers:\n  - url: http://Billing-Service:8080/v1\n  - url: /relative\n",
 	}}
 	got, err := openapi.Extractor{}.Extract(v, prior)
@@ -30,12 +30,12 @@ func TestOpenAPIFileYieldsProvidedHTTPInterface(t *testing.T) {
 }
 
 func TestNonOpenAPIAndOrphanFilesAreIgnored(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/billing", Tree: map[string]string{"openapi.json": `{"name":"x"}`}}
+	v := testutil.FileTree{Repo: "acme/billing", Tree: map[string]string{"openapi.json": `{"name":"x"}`}}
 	got, err := openapi.Extractor{}.Extract(v, prior)
 	if err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
-	v = ports.FileTree{Repo: "acme/other", Tree: map[string]string{"swagger.json": `{"swagger":"2.0","host":"x"}`}}
+	v = testutil.FileTree{Repo: "acme/other", Tree: map[string]string{"swagger.json": `{"swagger":"2.0","host":"x"}`}}
 	if got, _ := (openapi.Extractor{}).Extract(v, prior); len(got) != 0 {
 		t.Fatal("unit of another repository used", got)
 	}

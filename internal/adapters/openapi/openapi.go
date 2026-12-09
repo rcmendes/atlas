@@ -40,7 +40,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		if !ok || yaml.Unmarshal(raw, &d) != nil || (d.OpenAPI == "" && d.Swagger == "") {
 			continue // not a valid document, or outside any Unit
 		}
-		src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "openapi", Location: file}
+		src := ports.Source(v, "openapi", file)
 		name := strings.TrimSpace(d.Info.Title)
 		if name == "" {
 			name = unit.DisplayName

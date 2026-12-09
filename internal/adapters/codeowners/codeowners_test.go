@@ -5,11 +5,11 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 func TestLastMatchingRuleWinsAndUncoveredStaysBlank(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{".github/CODEOWNERS": "# c\n/services/api/ @team-api # x\n/libs/ @team-libs\n"}}
+	v := testutil.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{".github/CODEOWNERS": "# c\n/services/api/ @team-api # x\n/libs/ @team-libs\n"}}
 	unit := func(p string) domain.UnitFact {
 		return domain.UnitFact{UnitKey: domain.UnitKey("acme/orders/" + p), Path: p, Source: domain.Source{Repository: "acme/orders"}}
 	}

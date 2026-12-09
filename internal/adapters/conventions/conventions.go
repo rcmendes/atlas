@@ -35,7 +35,7 @@ func (x Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 			if err != nil || tag == "" || asset == "" {
 				continue
 			}
-			src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "conventions", Location: file}
+			src := ports.Source(v, "conventions", file)
 			out = append(out, domain.UnitFact{
 				UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: unit.Kind,
 				Provenance: domain.Extracted, Source: src,

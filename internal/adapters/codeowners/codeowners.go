@@ -51,7 +51,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		for i := len(rules) - 1; i >= 0; i-- {
 			if rules[i].covers(p) {
 				out = append(out, domain.UnitFact{UnitKey: u.UnitKey, Path: u.Path, Owner: rules[i].owner, Provenance: domain.Extracted,
-					Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "codeowners", Location: "CODEOWNERS"}})
+					Source: ports.Source(v, "codeowners", "CODEOWNERS")})
 				break
 			}
 		}

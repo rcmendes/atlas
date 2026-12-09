@@ -5,12 +5,12 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/npm"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 func extract(t *testing.T, tree map[string]string) []domain.UnitFact {
 	t.Helper()
-	got, err := npm.Extractor{}.Extract(ports.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, nil)
+	got, err := npm.Extractor{}.Extract(testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestGitDependenciesCarryURLAndTag(t *testing.T) {
 }
 
 func TestInvalidJSONIsAnError(t *testing.T) {
-	_, err := npm.Extractor{}.Extract(ports.FileTree{Repo: "acme/web", Tree: map[string]string{"package.json": "{"}}, nil)
+	_, err := npm.Extractor{}.Extract(testutil.FileTree{Repo: "acme/web", Tree: map[string]string{"package.json": "{"}}, nil)
 	if err == nil {
 		t.Fatal("want error")
 	}

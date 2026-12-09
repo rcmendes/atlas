@@ -6,12 +6,12 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 func extract(t *testing.T, tree map[string]string) []domain.UnitFact {
 	t.Helper()
-	got, err := pub.Extractor{}.Extract(ports.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: tree}, nil)
+	got, err := pub.Extractor{}.Extract(testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: tree}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,13 +68,13 @@ func TestNoPubspecYieldsNothingAndInvalidYamlErrors(t *testing.T) {
 	if got := extract(t, map[string]string{"README.md": ""}); len(got) != 0 {
 		t.Fatal(got)
 	}
-	if _, err := (pub.Extractor{}).Extract(ports.FileTree{Repo: "acme/mobile", Tree: map[string]string{"pubspec.yaml": "name: [x"}}, nil); err == nil {
+	if _, err := (pub.Extractor{}).Extract(testutil.FileTree{Repo: "acme/mobile", Tree: map[string]string{"pubspec.yaml": "name: [x"}}, nil); err == nil {
 		t.Fatal("want error")
 	}
 }
 
 func TestVendoredPubspecsAreSkipped(t *testing.T) {
-	got, err := pub.Extractor{}.Extract(ports.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
+	got, err := pub.Extractor{}.Extract(testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
 		"node_modules/x/pubspec.yaml": "name: x\n",
 		"vendor/y/pubspec.yaml":       "name: y\n",
 		"target/z/pubspec.yaml":       "name: z\n",

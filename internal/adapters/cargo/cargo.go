@@ -95,7 +95,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		}
 		units[p.dir] = &domain.UnitFact{
 			UnitKey: key, Path: p.dir, DisplayName: name, Kind: kind, Provenance: domain.Extracted,
-			Source: src(v, "cargo", p.file),
+			Source: ports.Source(v, "cargo", p.file),
 		}
 		order = append(order, p.dir)
 	}
@@ -122,7 +122,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 			}
 			comp = ck
 			u.Components = append(u.Components, domain.Component{
-				Key: ck, Path: rel, DisplayName: p.m.Package.Name, Provenance: domain.Extracted, Source: src(v, "cargo", p.file),
+				Key: ck, Path: rel, DisplayName: p.m.Package.Name, Provenance: domain.Extracted, Source: ports.Source(v, "cargo", p.file),
 			})
 		}
 		for _, deps := range []map[string]any{p.m.Dependencies, p.m.BuildDependencies} {
@@ -133,7 +133,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 			sort.Strings(names)
 			for _, n := range names {
 				d := dependency(n, deps[n], wsDeps)
-				d.Component, d.Source = comp, src(v, "cargo", p.file)
+				d.Component, d.Source = comp, ports.Source(v, "cargo", p.file)
 				u.Dependencies = append(u.Dependencies, d)
 			}
 		}
@@ -143,10 +143,6 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		facts = append(facts, *units[dir])
 	}
 	return facts, nil
-}
-
-func src(v ports.RepositoryView, extractor, file string) domain.Source {
-	return domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: extractor, Location: file}
 }
 
 // dependency reads one Cargo dependency entry; `workspace = true` is resolved from the root's [workspace.dependencies].

@@ -5,7 +5,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/conventions"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 var rule, _ = domain.ConventionRuleOf("pin", "contract.pin.json", "provider", "tag", "asset")
@@ -16,7 +16,7 @@ var prior = []domain.UnitFact{{
 }}
 
 func TestPinnedContractFileYieldsUsedInterfaceWithPin(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{
 		"contract.pin.json": `{"provider":"acme/billing","tag":"billing-contract-v1.4.0","asset":"openapi.yaml"}`,
 	}}
 	got, err := conventions.Extractor{Rules: []domain.ConventionRule{rule}}.Extract(v, prior)
@@ -31,7 +31,7 @@ func TestPinnedContractFileYieldsUsedInterfaceWithPin(t *testing.T) {
 }
 
 func TestIncompleteOrUnmatchedFilesAreIgnored(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/web", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/web", Tree: map[string]string{
 		"contract.pin.json": `{"provider":"acme/billing"}`,
 		"other.json":        `{"provider":"acme/billing","tag":"v1","asset":"a"}`,
 	}}

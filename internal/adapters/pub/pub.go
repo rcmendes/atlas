@@ -41,7 +41,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		if err != nil {
 			return nil, err
 		}
-		s := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "pub", Location: file}
+		s := ports.Source(v, "pub", file)
 		name := p.Name
 		if name == "" {
 			name = path.Base(dir)

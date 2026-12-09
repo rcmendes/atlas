@@ -35,7 +35,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		if json.Unmarshal(raw, &c) != nil {
 			continue
 		}
-		src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "tauri", Location: file}
+		src := ports.Source(v, "tauri", file)
 		app, ok := ports.UnitOf(prior, v.Name(), file)
 		if !ok {
 			// No manifest claimed the app (a Tauri frontend wrapper package.json is not a Unit):

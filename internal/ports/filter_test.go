@@ -5,14 +5,15 @@ import (
 
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
-func tree(files ...string) ports.FileTree {
+func tree(files ...string) testutil.FileTree {
 	t := map[string]string{}
 	for _, f := range files {
 		t[f] = "x"
 	}
-	return ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: t}
+	return testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: t}
 }
 
 func TestFilteredHidesSkippedDirsAndExcludedPaths(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 func unit(key, path string) domain.UnitFact {
@@ -16,7 +16,7 @@ var prior = []domain.UnitFact{unit("acme/r/desktop", "desktop"), unit("acme/r/we
 
 func extract(t *testing.T, conf string) []domain.UnitFact {
 	t.Helper()
-	v := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{"desktop/src-tauri/tauri.conf.json": conf}}
+	v := testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{"desktop/src-tauri/tauri.conf.json": conf}}
 	got, err := tauri.Extractor{}.Extract(v, prior)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestFrontendInOwnUnitOrUrlIsNotBundled(t *testing.T) {
 }
 
 func TestConfWithoutAPriorUnitStatesTheAppItself(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
 		"desktop/package.json":               `{"name":"@acme/desktop"}`,
 		"desktop/src-tauri/tauri.conf.json":  `{"build":{"frontendDist":"../dist"}}`,
 		"spikes/x/src-tauri/tauri.conf.json": `{}`,
@@ -61,7 +61,7 @@ func TestConfWithoutAPriorUnitStatesTheAppItself(t *testing.T) {
 		t.Fatalf("%+v", app)
 	}
 	// A conf at the Repository root becomes the root Unit.
-	root := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{"src-tauri/tauri.conf.json": `{}`}}
+	root := testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{"src-tauri/tauri.conf.json": `{}`}}
 	got, err = tauri.Extractor{}.Extract(root, nil)
 	if err != nil || len(got) != 1 || got[0].UnitKey != "acme/r" || got[0].Path != "" {
 		t.Fatalf("%+v %v", got, err)

@@ -2,7 +2,6 @@ package ports
 
 import (
 	"path"
-	"sort"
 	"strings"
 
 	"github.com/apoema/atlas/internal/domain"
@@ -18,6 +17,11 @@ type RepositoryView interface {
 	Files() []string
 	// Read returns a file's content, or false when it does not exist.
 	Read(path string) ([]byte, bool)
+}
+
+// Source stamps a fact, use or dependency with the Repository view, commit and file it was read from.
+func Source(v RepositoryView, extractor, file string) domain.Source {
+	return domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: extractor, Location: file}
 }
 
 // RootDocs lists the Repository's own docs at its root, in a fixed order.
@@ -51,29 +55,6 @@ type Extractor interface {
 	Name() string
 	Stage() Stage
 	Extract(view RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error)
-}
-
-// FileTree is an in-memory RepositoryView for tests: path to content.
-type FileTree struct {
-	Repo domain.RepositoryName
-	Rev  string
-	Tree map[string]string
-}
-
-func (t FileTree) Name() domain.RepositoryName { return t.Repo }
-func (t FileTree) SHA() string                 { return t.Rev }
-func (t FileTree) DefaultBranch() string       { return "main" }
-func (t FileTree) Files() []string {
-	out := make([]string, 0, len(t.Tree))
-	for p := range t.Tree {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
-}
-func (t FileTree) Read(p string) ([]byte, bool) {
-	s, ok := t.Tree[p]
-	return []byte(s), ok
 }
 
 // UnitOf finds the Unit of repo in prior whose folder holds file: the one with the longest path.

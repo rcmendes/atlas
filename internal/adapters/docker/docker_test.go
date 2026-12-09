@@ -5,7 +5,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/docker"
 	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/testutil"
 )
 
 var prior = []domain.UnitFact{
@@ -14,7 +14,7 @@ var prior = []domain.UnitFact{
 }
 
 func TestDockerfileMakesUnitAServiceWithShallowDeployment(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
+	v := testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
 		"Dockerfile": "FROM scratch\nEXPOSE 8080\n", "tool/main.go": "", "docs/Dockerfile.dev": "FROM scratch\n",
 	}}
 	got, err := docker.Extractor{}.Extract(v, prior)
@@ -29,7 +29,7 @@ func TestDockerfileMakesUnitAServiceWithShallowDeployment(t *testing.T) {
 }
 
 func TestNoUnitMeansNoFact(t *testing.T) {
-	v := ports.FileTree{Repo: "acme/other", Tree: map[string]string{"Dockerfile": ""}}
+	v := testutil.FileTree{Repo: "acme/other", Tree: map[string]string{"Dockerfile": ""}}
 	if got, _ := (docker.Extractor{}).Extract(v, prior); len(got) != 0 {
 		t.Fatal(got)
 	}

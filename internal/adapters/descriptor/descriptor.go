@@ -112,7 +112,7 @@ func unitFact(v ports.RepositoryView, u yamlUnit) (domain.UnitFact, error) {
 	if err != nil {
 		return domain.UnitFact{}, err
 	}
-	src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "descriptor", Location: atlasFile}
+	src := ports.Source(v, "descriptor", atlasFile)
 	f := domain.UnitFact{UnitKey: key, Path: p, DisplayName: u.Name, Owner: u.Owner, Domains: u.Domains, Removed: u.Remove,
 		Provenance: domain.Descriptor, Source: src}
 	if u.Kind != "" {

@@ -55,7 +55,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 			return nil, err
 		}
 		file := path.Join(dir, "go.mod")
-		s := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "gomod", Location: file}
+		s := ports.Source(v, "gomod", file)
 		u := domain.UnitFact{UnitKey: key, Path: dir, DisplayName: f.Module.Mod.Path, Provenance: domain.Extracted, Source: s}
 		for _, r := range f.Require {
 			u.Dependencies = append(u.Dependencies, dependency(r.Mod, f.Replace, s))
