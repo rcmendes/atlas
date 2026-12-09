@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"path"
 	"regexp"
 	"slices"
@@ -74,6 +75,17 @@ type ExternalSystem struct {
 	Name       string            `json:"name"`
 	Via        []string          `json:"via"`
 	Provenance domain.Provenance `json:"provenance"`
+}
+
+// UnmarshalJSON accepts the older Map format, where an External system was a bare string, so profiles survive the upgrade.
+func (e *ExternalSystem) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		*e = ExternalSystem{Name: name, Via: []string{name}, Provenance: domain.Inferred}
+		return nil
+	}
+	type plain ExternalSystem
+	return json.Unmarshal(b, (*plain)(e))
 }
 
 // Resource is a Topic or data store named by a deployment file or an env var; always Inferred.

@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -273,5 +274,12 @@ func TestRelationshipsFromDeploymentsExternalSystemsAndClientLibraries(t *testin
 	}
 	if !reflect.DeepEqual(c.Wraps, []core.Wrap{{To: "acme/api", Provenance: domain.Extracted}}) || !reflect.DeepEqual(a.WrappedBy, []domain.UnitKey{"acme/api-client"}) {
 		t.Fatalf("wraps %+v / %+v", c.Wraps, a.WrappedBy)
+	}
+}
+
+func TestExternalSystemReadsOlderStringFormat(t *testing.T) {
+	var u core.MapUnit
+	if err := json.Unmarshal([]byte(`{"externalSystems":["api.stripe.com"]}`), &u); err != nil || u.ExternalSystems[0].Name != "api.stripe.com" {
+		t.Fatal(err, u.ExternalSystems)
 	}
 }
