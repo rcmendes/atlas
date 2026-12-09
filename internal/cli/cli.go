@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/adapters/conventions"
 	"github.com/apoema/atlas/internal/adapters/descriptor"
+	"github.com/apoema/atlas/internal/adapters/ghpr"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
 	"github.com/apoema/atlas/internal/adapters/gomod"
 	"github.com/apoema/atlas/internal/adapters/httpuse"
@@ -32,6 +33,11 @@ var extractors = func() []ports.Extractor {
 	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
+}
+
+// pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
+var pullRequests = func(name domain.RepositoryName) ([]ports.PullRequest, error) {
+	return ghpr.Reader{}.MergedPullRequests(name)
 }
 
 // Run executes the CLI and returns the process exit code.
@@ -70,6 +76,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	var repos []mapwriter.Repository
 	var missing []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
+	viaPR, viaCommit := 0, 0
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
@@ -88,11 +95,20 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge})
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
-			cs, err := view.Commits()
-			if err != nil {
-				return err
+			if prs, err := pullRequests(name); err == nil {
+				for _, pr := range prs {
+					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Body, Files: pr.Files, PR: pr.Number})
+				}
+				viaPR++
+			} else {
+				fmt.Fprintf(stderr, "%s: pull request history unavailable (%v); using commit messages, so its Requirement history is partial\n", name, err)
+				cs, err := view.Commits()
+				if err != nil {
+					return err
+				}
+				commits[name] = cs
+				viaCommit++
 			}
-			commits[name] = cs
 		}
 		xs := append(extractors(), conventions.Extractor{Rules: cfg.Conventions})
 		sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
@@ -109,8 +125,13 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		// shortcut: commit messages only; pull request descriptions arrive with the gh reader, which makes this false.
-		hist = &mapwriter.History{Source: domain.CommitSource, Partial: true}
+		hist = &mapwriter.History{Source: domain.CommitSource, Partial: viaCommit > 0}
+		switch {
+		case viaCommit == 0 && viaPR > 0:
+			hist.Source = domain.PullRequestSource
+		case viaPR > 0:
+			hist.Source = domain.MixedSource
+		}
 	}
 	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
