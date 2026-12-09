@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,7 +25,9 @@ type Workspace struct {
 	InternalPrefixes, InternalOrgs []string
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
 	RequirementPattern *regexp.Regexp
-	Conventions        []domain.ConventionRule
+	// Exclude lists Repository-relative paths (prefixes or path.Match globs) Atlas never maps, in every Repository.
+	Exclude     []string
+	Conventions []domain.ConventionRule
 	// Enrichment configures API-mode Enrichment; zero when not configured. The API key is never stored here.
 	Enrichment Enrichment
 }
@@ -58,6 +61,7 @@ func Load(dir string) (Workspace, error) {
 			Model     string `yaml:"model"`
 			APIKeyEnv string `yaml:"api_key_env"`
 		} `yaml:"enrichment"`
+		Exclude     []string `yaml:"exclude"`
 		Conventions []struct {
 			Name   string `yaml:"name"`
 			File   string `yaml:"file"`
@@ -93,6 +97,16 @@ func Load(dir string) (Workspace, error) {
 			e.APIKeyEnv = "ANTHROPIC_API_KEY"
 		}
 		w.Enrichment = Enrichment{Provider: e.Provider, Model: e.Model, APIKeyEnv: e.APIKeyEnv}
+	}
+	for i, p := range doc.Exclude {
+		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
+		if p == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: exclude[%d]: %q is not a Repository-relative path", i, doc.Exclude[i])
+		}
+		if _, err := path.Match(p, ""); err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: exclude[%d]: %w", i, err)
+		}
+		w.Exclude = append(w.Exclude, p)
 	}
 	for i, c := range doc.Conventions {
 		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)

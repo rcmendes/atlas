@@ -29,6 +29,7 @@ Atlas is its own tool (ADR-0001). GitNexus is a design reference only (noncommer
 ## 4. Detecting Units and Components
 
 - Deterministic heuristics first: Dockerfile or long-running entrypoint → Service unit; published package manifest → Library unit; `bin`/CLI entry → Tool unit; front-end framework → App unit. Components come from workspace members (Cargo workspaces, npm workspaces and the like).
+- Extractors never see `spikes/`, `examples/` or `fixtures/` folders (any path segment), and `workspace.yaml` `exclude:` lists more Repository-relative paths or globs to skip; a Descriptor can still state a Unit anywhere.
 - A Descriptor (`.atlas.yaml` at a Repository's root, listing its Units and Components by path) overrides or completes the heuristics. Backstage `catalog-info.yaml` is read as the Descriptor where it exists.
 - Owning team: from the Descriptor, then `CODEOWNERS`; otherwise blank, never guessed.
 

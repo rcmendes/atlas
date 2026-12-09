@@ -30,13 +30,21 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		if path.Base(file) != "tauri.conf.json" {
 			continue
 		}
-		app, ok := ports.UnitOf(prior, v.Name(), file)
 		raw, _ := v.Read(file)
 		var c conf
-		if !ok || json.Unmarshal(raw, &c) != nil {
+		if json.Unmarshal(raw, &c) != nil {
 			continue
 		}
 		src := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "tauri", Location: file}
+		app, ok := ports.UnitOf(prior, v.Name(), file)
+		if !ok {
+			// No manifest claimed the app (a Tauri frontend wrapper package.json is not a Unit):
+			// the conf itself states the App at the app root, the folder holding src-tauri/.
+			var err error
+			if app, err = appUnit(v, file, src); err != nil {
+				return nil, err
+			}
+		}
 		f := domain.UnitFact{
 			UnitKey: app.UnitKey, Path: app.Path, DisplayName: app.DisplayName, Kind: domain.App,
 			Provenance: domain.Extracted, Source: src,
@@ -56,4 +64,39 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// appUnit builds the App Unit a tauri.conf.json stands for when no earlier-stage Unit holds it: the app root is
+// the folder holding src-tauri/, or the conf's own folder. Its Display name comes from a package.json there.
+func appUnit(v ports.RepositoryView, file string, src domain.Source) (domain.UnitFact, error) {
+	dir := path.Dir(file)
+	if path.Base(dir) == "src-tauri" {
+		dir = path.Dir(dir)
+	}
+	if dir == "." {
+		dir = ""
+	}
+	name := ""
+	if raw, ok := v.Read(path.Join(dir, "package.json")); ok {
+		var m struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &m) == nil {
+			name = m.Name
+		}
+	}
+	if name == "" {
+		name = path.Base(dir)
+		if dir == "" {
+			name = v.Name().Folder()
+		}
+	}
+	key, err := domain.UnitKeyOf(v.Name(), dir)
+	if err != nil {
+		return domain.UnitFact{}, err
+	}
+	return domain.UnitFact{
+		UnitKey: key, Path: dir, DisplayName: name, Kind: domain.App,
+		Provenance: domain.Extracted, Source: src,
+	}, nil
 }

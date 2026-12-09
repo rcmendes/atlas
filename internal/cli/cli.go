@@ -354,8 +354,9 @@ func scan(root, wsDir string, log *slog.Logger) error {
 		}
 		xs := append(extractors(), conventions.Extractor{Rules: cfg.Conventions})
 		sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
+		filtered := ports.Filtered(view, cfg.Exclude)
 		for _, x := range xs {
-			fx, err := x.Extract(view, facts)
+			fx, err := x.Extract(filtered, facts)
 			if err != nil {
 				return fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 			}
