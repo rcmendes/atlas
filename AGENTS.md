@@ -10,7 +10,7 @@ Issues are Orbit Tasks, managed with the `orbit` CLI; specs are top-level Tasks 
 
 ### Triage labels
 
-The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), used as-is. See `docs/agents/triage-labels.md`.
+The five default triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) are Orbit workflow statuses, moved with `orbit transition`, not labels. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
