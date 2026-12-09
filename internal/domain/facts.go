@@ -59,7 +59,7 @@ type RequirementSource string
 const (
 	CommitSource      RequirementSource = "commit"
 	PullRequestSource RequirementSource = "pull_request"
-	MixedSource       RequirementSource = "mixed" // history-level only: some Repositories used pull requests, others commits
+	MixedSource       RequirementSource = "mixed" // history-level only: entries cite both pull requests and commits
 )
 
 // RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
@@ -153,11 +153,14 @@ type UseKind string
 const (
 	EnvVarUse UseKind = "env-var"
 	HostUse   UseKind = "host"
+	// InfraVarUse is an env var that points at infrastructure or a data store, not at another Unit's API.
+	InfraVarUse UseKind = "infra-var"
 	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
 	ContractUse UseKind = "pinned-contract"
 )
 
-// InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host.
+// InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host; InfraVarUse records
+// an env var that points at infrastructure or a data store instead.
 // Only the name is recorded, never a config value.
 type InterfaceUse struct {
 	Kind   UseKind `json:"kind"`

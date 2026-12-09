@@ -28,12 +28,12 @@ func prFixture(t *testing.T) (root, ws string) {
 	return
 }
 
-func TestPullRequestDescriptionsArePrimaryRequirementSource(t *testing.T) {
+func TestPullRequestsAndCommitsBothFeedRequirementHistory(t *testing.T) {
 	root, ws := prFixture(t)
 	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{
-		"acme/orders": {{Number: 12, Body: "Closes REQ-3", MergeSHA: "m1", Files: []string{"src/x.rs"}}},
+		"acme/orders": {{Number: 12, Title: "REQ-5 in the title", Body: "Closes REQ-3", MergeSHA: "m1", Files: []string{"src/x.rs"}}},
 	})()
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
@@ -45,6 +45,7 @@ func TestPullRequestDescriptionsArePrimaryRequirementSource(t *testing.T) {
 		Units []struct {
 			Requirements []struct {
 				ID, Source   string
+				Commits      []string
 				PullRequests []int
 			}
 		}
@@ -52,10 +53,29 @@ func TestPullRequestDescriptionsArePrimaryRequirementSource(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	r := m.Units[0].Requirements
-	if m.RequirementHistory.Source != "pull_request" || m.RequirementHistory.Partial ||
-		len(r) != 1 || r[0].ID != "REQ-3" || r[0].Source != "pull_request" || r[0].PullRequests[0] != 12 {
+	if m.RequirementHistory.Source != "mixed" || m.RequirementHistory.Partial {
 		t.Fatalf("%+v %s", m.RequirementHistory, raw)
+	}
+	got := map[string]struct {
+		source   string
+		commits  int
+		prs      []int
+	}{ }
+	for _, r := range m.Units[0].Requirements {
+		got[r.ID] = struct {
+			source   string
+			commits  int
+			prs      []int
+		}{r.Source, len(r.Commits), r.PullRequests}
+	}
+	// REQ-9 comes only from the direct-to-default commit; REQ-3 and REQ-5 only from the pull request (body and title).
+	if g := got["REQ-9"]; g.source != "commit" || g.commits != 1 || len(g.prs) != 0 {
+		t.Fatalf("REQ-9: %+v", g)
+	}
+	for _, id := range []string{"REQ-3", "REQ-5"} {
+		if g := got[id]; g.source != "pull_request" || g.commits != 1 || len(g.prs) != 1 || g.prs[0] != 12 {
+			t.Fatalf("%s: %+v", id, g)
+		}
 	}
 }
 

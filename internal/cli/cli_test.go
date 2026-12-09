@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,9 +54,14 @@ func atlas(root, ws string) (int, string) {
 	return code, errb.String()
 }
 
+// cleanRun reports whether stderr holds no warnings or errors; INFO log events are expected.
+func cleanRun(errOut string) bool {
+	return !strings.Contains(errOut, "level=WARN") && !strings.Contains(errOut, "level=ERROR")
+}
+
 func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	root, ws, sha := fixture(t)
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
@@ -124,6 +130,37 @@ func TestMissingCloneIsReportedAndLeavesPreviousMapIntact(t *testing.T) {
 	}
 }
 
+func TestScanEmitsStructuredLogEvents(t *testing.T) {
+	root, ws, _ := fixture(t)
+	code, errOut := atlas(root, ws)
+	if code != 0 {
+		t.Fatal(code, errOut)
+	}
+	for _, want := range []string{`level=INFO`, `msg="scan started"`, `msg="scan completed"`, "repositories=1", "units=1"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+}
+
+func TestScanWarnsAboutMissingCloneAsStructuredLog(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n")
+	code, errOut := atlas(root, ws)
+	if code != 1 {
+		t.Fatal(code, errOut)
+	}
+	for _, want := range []string{"level=WARN", `msg="no clone found under root"`, "repository=acme/ghost", "root="} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+	if !strings.Contains(errOut, "repositories not found") {
+		t.Errorf("stderr lacks the failure line:\n%s", errOut)
+	}
+}
+
 func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	root, ws, _ := fixture(t)
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories: []\n")
@@ -132,6 +169,30 @@ func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	}
 	if code, err := atlas(root, t.TempDir()); code != 1 || !strings.Contains(err, "workspace.yaml") {
 		t.Fatal(code, err)
+	}
+}
+
+func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
+	_, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"),
+		"repositories:\n"+
+			"  - git@github.com:acme/orders.git\n"+
+			"  - https://gitlab.com/acme/billing\n"+
+			"  - ssh://git@git.acme.dev/team/tools.git\n")
+	var out, errb bytes.Buffer
+	if code := cli.RunIO([]string{"repos", "--workspace", ws}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	want := []string{"git@github.com:acme/orders.git", "https://gitlab.com/acme/billing", "ssh://git@git.acme.dev/team/tools.git"}
+	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestReposRejectsMissingWorkspaceYaml(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := cli.RunIO([]string{"repos", "--workspace", t.TempDir()}, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "workspace.yaml") {
+		t.Fatal(code, errb.String())
 	}
 }
 
@@ -157,7 +218,7 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 	git(t, bill, "commit", "-q", "-m", "init")
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"+
 		"internal:\n  prefixes: [acme-]\n  git_orgs: [acme]\n")
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
@@ -308,7 +369,7 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 	mk("core", map[string]string{"pubspec.yaml": "name: acme_core\n", "lib/core.dart": ""})
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n  - git@github.com:acme/core.git\n"+
 		"internal:\n  prefixes: [acme_]\n  git_orgs: [acme]\n")
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
@@ -346,7 +407,7 @@ func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
 	git(t, ui, "commit", "-q", "-m", "init")
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/web.git\n  - git@github.com:acme/ui.git\n"+
 		"internal:\n  prefixes: [\"@acme/\"]\n")
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
@@ -389,7 +450,7 @@ func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
 	mk("billing", map[string]string{"go.mod": "module github.com/acme/billing\n"})
 	mk("shared", map[string]string{"go.mod": "module github.com/acme/shared\n"})
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/shared.git\ninternal:\n  git_orgs: [acme]\n")
-	if code, err := atlas(root, ws); code != 0 || err != "" {
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))

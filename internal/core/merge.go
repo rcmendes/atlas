@@ -30,6 +30,9 @@ type MapUnit struct {
 	DependsOn         []DependsOn       `json:"dependsOn"`
 	ExternalLibraries []ExternalLibrary `json:"externalLibraries"`
 	UnresolvedUses    []UnresolvedUse   `json:"unresolvedUses"`
+	// InfraUses are env vars that point at infrastructure or data stores; they are kept apart from
+	// service-to-service uses so UnresolvedUses stays actionable.
+	InfraUses []string `json:"infraUses"`
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
@@ -173,7 +176,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -253,9 +256,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
+		infra := map[string]bool{}
 		for _, f := range u.Facts {
 			u.Interfaces = append(u.Interfaces, f.Provides...)
 			for _, use := range f.Uses {
+				if use.Kind == domain.InfraVarUse {
+					infra[use.Name] = true
+					continue
+				}
 				if use.Kind == domain.ContractUse {
 					pc := PinnedContract{Provider: use.Provider, Asset: use.Name, Pin: use.Pin}
 					pc.To, pc.Interface = contractProvider(units, use)
@@ -323,6 +331,10 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for n := range unresUses {
 			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n})
 		}
+		for n := range infra {
+			u.InfraUses = append(u.InfraUses, n)
+		}
+		sort.Strings(u.InfraUses)
 		sort.Slice(u.DependsOn, func(i, j int) bool {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})
