@@ -22,7 +22,7 @@ Atlas is its own tool (ADR-0001). GitNexus is a design reference only (noncommer
 - The Map is made of Units (Service, Library, Tool, App), optional Components inside them, Interfaces Units provide or use, Relationships derived from those, Entry points, Deployments, Domains, Unit profiles and Requirement history.
 - **Unit key**: the Repository's remote name plus the path inside it (`acme/platform/libs/billing-client`). Never a local folder path. A moved Unit keeps its old key as an alias.
 - **Display name**: from the Descriptor, else the package, chart or artifact name. Need not be unique.
-- **Component key**: **Open** (proposed: the Unit key plus the Component's path inside the Unit).
+- **Component key**: the Unit key plus the Component's path inside the Unit, with an alias when it moves.
 - A client library is its own Library unit. A Repository's role follows from what it holds; there is no repository-type field.
 - Domains attach to Components, or to whole Units without Components. A Unit can span Domains.
 
@@ -57,14 +57,14 @@ Ecosystem order:
 - A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present.
 - Two modes, one format (ADR-0003): API mode (headless, API key, provider set in `workspace.yaml`) and Agent mode (`/atlas-enrich` in the user's harness, via `atlas enrich pending` and `atlas enrich apply`). Atlas validates every Unit profile against one schema.
 - Unit profiles persist across scans; a scan carries them forward and marks them stale. Only stale and missing ones are rewritten. A Descriptor always wins.
-- **What makes a Unit profile stale**: **Open** (currently "any change to its Repository").
+- **Staleness**: a Unit profile goes stale when files under its Unit's path change and its Extracted facts change (a new Component, Interface, Entry point or dependency). Edits that leave Extracted facts alone don't count.
 - Names only, never values: no credentials, tokens or connection strings, no `.env` files, no Kubernetes Secret objects. `enrich apply` rejects a Unit profile that looks like it contains a secret.
 
 ## 8. Requirement history
 
-- Requirement IDs are read from local git commit messages (subject and body) on default branches, using an ID pattern set in `workspace.yaml`, and attached to the Units and Components whose files those commits changed.
-- Measured on the reference Workspace (valid PRD IDs only, default branches): commits citing a Requirement are about 4–21% per Repository; 65 Requirements touch at least one code Repository, but only 6 touch two or more. The full IDs live in pull request descriptions, which CI enforces.
-- **Reading IDs from merged pull request descriptions** (needs GitHub access): **Open**.
+- Requirement IDs (matching an ID pattern set in `workspace.yaml`) are attached to the Units and Components whose files the citing change touched.
+- Source: merged pull request descriptions, mapped to the files their merge commit changed, when GitHub access is available (the `gh` CLI signed in locally, or a token in CI). Otherwise, git commit messages (subject and body) on default branches, and the Map says the history is partial. Each entry records which source it came from.
+- Why both: measured on the reference Workspace (valid PRD IDs only, default branches), commits citing a Requirement are about 1–21% per Repository; 65 Requirements touch at least one code Repository, but only 6 touch two or more. CI enforces IDs on pull request descriptions, not commits.
 
 ## 9. The Map
 

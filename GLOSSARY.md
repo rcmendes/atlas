@@ -30,6 +30,10 @@ _Avoid_: Module (in prose), submodule, package, layer
 What identifies a Unit across the Workspace: its Repository's remote name plus the path inside that Repository, such as `acme/platform/libs/billing-client`. When a Unit moves, its old key is kept as an alias.
 _Avoid_: ID, slug, name (as an identifier)
 
+**Component key**:
+What identifies a Component: its Unit's key plus the Component's path inside the Unit, such as `acme/orders/crates/billing`. When a Component moves, its old key is kept as an alias.
+_Avoid_: Component ID, module name
+
 **Display name**:
 The human-friendly name of a Unit, such as its package name. It need not be unique.
 _Avoid_: Title, label
@@ -130,7 +134,7 @@ The description of what a Unit does: its purpose, Capabilities, Concepts, owning
 _Avoid_: Profile, summary, README, description
 
 **Stale unit profile**:
-A Unit profile written before the latest change to its Unit's Repository, kept until it is rewritten.
+A Unit profile written before a change to its Unit that altered the Unit's Extracted facts, such as a new Component, Interface, Entry point or dependency. It is kept until it is rewritten.
 _Avoid_: Stale profile, outdated profile, expired profile
 
 **Capability**:
@@ -146,7 +150,7 @@ A uniquely identified piece of planned work, such as a product requirement or ti
 _Avoid_: Ticket, story, issue (as generic terms)
 
 **Requirement history**:
-The Requirements whose changes touched a Unit or Component, read from the Workspace's git history.
+The Requirements whose changes touched a Unit or Component, read from the Workspace's pull requests where available and its git history otherwise.
 _Avoid_: Changelog, audit trail
 
 **Descriptor**:
