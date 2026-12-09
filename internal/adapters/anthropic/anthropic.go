@@ -17,7 +17,7 @@ const defaultBaseURL = "https://api.anthropic.com"
 
 const system = `You write a Unit profile for one software Unit, from the Unit context given as JSON.
 Reply with a single JSON object and nothing else, with these fields:
-"purpose" (string), "capabilities" (non-empty array of strings), "concepts" (array of strings), "owningTeam" (string),
+"purpose" (string), "capabilities" (non-empty array of strings), "concepts" (array of strings), "owningTeam" (string, empty when unknown; never guess),
 "stack" (array of strings), "components" (object with one string section per Component key listed in the context, and no others).
 Write names only, never secret values such as passwords, tokens or keys.`
 
