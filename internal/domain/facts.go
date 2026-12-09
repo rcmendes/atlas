@@ -1,10 +1,14 @@
 package domain
 
+import "fmt"
+
 type Provenance string
 
 const (
-	Extracted Provenance = "Extracted"
-	Inferred  Provenance = "Inferred"
+	// Descriptor facts are stated by people and win over Extracted, which win over Inferred.
+	Descriptor Provenance = "Descriptor"
+	Extracted  Provenance = "Extracted"
+	Inferred   Provenance = "Inferred"
 )
 
 type UnitKind string
@@ -15,6 +19,15 @@ const (
 	Tool    UnitKind = "Tool"
 	App     UnitKind = "App"
 )
+
+// UnitKindFrom validates a kind name.
+func UnitKindFrom(s string) (UnitKind, error) {
+	switch k := UnitKind(s); k {
+	case Service, Library, Tool, App:
+		return k, nil
+	}
+	return "", fmt.Errorf("invalid unit kind %q: expected Service, Library, Tool or App", s)
+}
 
 // Source stamps a fact with the Repository and commit it came from.
 type Source struct {
@@ -31,6 +44,9 @@ type Component struct {
 	DisplayName string       `json:"displayName"`
 	Provenance  Provenance   `json:"provenance"`
 	Source      Source       `json:"source"`
+	Domains     []string     `json:"domains,omitempty"`
+	// Removed is set by a Descriptor fact that deletes the Component.
+	Removed bool `json:"removed,omitempty"`
 
 	Requirements []RequirementEntry `json:"requirements,omitempty"`
 }
@@ -81,6 +97,10 @@ type UnitFact struct {
 	Kind        UnitKind   `json:"kind"`
 	Provenance  Provenance `json:"provenance"`
 	Source      Source     `json:"source"`
+	Owner       string     `json:"owner,omitempty"`
+	Domains     []string   `json:"domains,omitempty"`
+	// Removed is set by a Descriptor fact that deletes the Unit.
+	Removed bool `json:"removed,omitempty"`
 
 	Components   []Component  `json:"components,omitempty"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`

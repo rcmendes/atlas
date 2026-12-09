@@ -15,6 +15,7 @@ type Repository struct {
 	Name          domain.RepositoryName `json:"name"`
 	DefaultBranch string                `json:"defaultBranch"`
 	SHA           string                `json:"sha"`
+	Knowledge     bool                  `json:"knowledge,omitempty"`
 }
 
 // History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
@@ -54,9 +55,29 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	}
 	for _, u := range units {
 		var b strings.Builder
-		fmt.Fprintf(&b, "# %s\n\n- Key: `%s`\n- Kind: %s\n- Repository: %s\n\n## Facts\n\n", u.DisplayName, u.Key, u.Kind, u.Repository)
+		fmt.Fprintf(&b, "# %s\n\n- Key: `%s`\n- Kind: %s\n- Repository: %s\n", u.DisplayName, u.Key, u.Kind, u.Repository)
+		if u.Owner != "" {
+			fmt.Fprintf(&b, "- Owner: %s\n", u.Owner)
+		}
+		if len(u.Domains) > 0 {
+			fmt.Fprintf(&b, "- Domains: %s\n", strings.Join(u.Domains, ", "))
+		}
+		if len(u.Conflicts) > 0 {
+			b.WriteString("\n## Conflicts\n\n")
+			for _, c := range u.Conflicts {
+				fmt.Fprintf(&b, "- **%s** is disputed, showing `%s`; fix it with a Descriptor:\n", c.Field, c.Chosen)
+				for _, cl := range c.Claims {
+					fmt.Fprintf(&b, "  - `%s` per %s (%s)\n", cl.Value, cl.Extractor, cl.Location)
+				}
+			}
+		}
+		b.WriteString("\n## Facts\n\n")
 		for _, f := range u.Facts {
-			fmt.Fprintf(&b, "- %s: unit `%s` from %s (%s) at %s@%s\n", f.Provenance, f.DisplayName, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
+			what := "unit `" + f.DisplayName + "`"
+			if f.DisplayName == "" {
+				what = "owner `" + f.Owner + "`"
+			}
+			fmt.Fprintf(&b, "- %s: %s from %s (%s) at %s@%s\n", f.Provenance, what, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
 		}
 		section := func(title string, n int, line func(i int) string) {
 			if n == 0 {
