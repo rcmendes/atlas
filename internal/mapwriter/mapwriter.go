@@ -52,6 +52,27 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 		for _, f := range u.Facts {
 			fmt.Fprintf(&b, "- %s: unit `%s` from %s (%s) at %s@%s\n", f.Provenance, f.DisplayName, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
 		}
+		section := func(title string, n int, line func(i int) string) {
+			if n == 0 {
+				return
+			}
+			fmt.Fprintf(&b, "\n## %s\n\n", title)
+			for i := 0; i < n; i++ {
+				b.WriteString("- " + line(i) + "\n")
+			}
+		}
+		section("Components", len(u.Components), func(i int) string {
+			return fmt.Sprintf("`%s` (%s)", u.Components[i].Key, u.Components[i].DisplayName)
+		})
+		section("Depends on", len(u.DependsOn), func(i int) string {
+			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
+		})
+		section("External libraries", len(u.ExternalLibraries), func(i int) string {
+			return fmt.Sprintf("%s `%s`", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin)
+		})
+		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
+			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
+		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err
 		}

@@ -61,3 +61,15 @@ func (n RepositoryName) Folder() string {
 	s := string(n)
 	return s[strings.LastIndex(s, "/")+1:]
 }
+
+// ComponentKey is a Unit's key plus the Component's path inside the Unit, e.g. acme/orders/crates/billing.
+type ComponentKey string
+
+// ComponentKeyOf builds the key of the Component at path (non-empty) inside unit.
+func ComponentKeyOf(unit UnitKey, path string) (ComponentKey, error) {
+	if path == "" {
+		return "", fmt.Errorf("invalid component key: empty path in %s", unit)
+	}
+	k, err := UnitKeyFrom(string(unit) + "/" + path)
+	return ComponentKey(k), err
+}
