@@ -12,10 +12,29 @@ import (
 type RepositoryView interface {
 	Name() domain.RepositoryName
 	SHA() string
+	// DefaultBranch is the branch the view was read from (origin/HEAD, else local main or master).
+	DefaultBranch() string
 	// Files lists every file path, sorted, slash-separated.
 	Files() []string
 	// Read returns a file's content, or false when it does not exist.
 	Read(path string) ([]byte, bool)
+}
+
+// RootDocs lists the Repository's own docs at its root, in a fixed order.
+func RootDocs(v RepositoryView) []string {
+	var docs []string
+	for _, f := range []string{"AGENTS.md", "README.md"} {
+		if _, ok := v.Read(f); ok {
+			docs = append(docs, f)
+		}
+	}
+	return docs
+}
+
+// Descriptor is what a Repository's people state: its Unit facts and whether it is a Knowledge repository.
+type Descriptor struct {
+	Knowledge bool
+	Facts     []domain.UnitFact
 }
 
 type Stage int
@@ -43,6 +62,7 @@ type FileTree struct {
 
 func (t FileTree) Name() domain.RepositoryName { return t.Repo }
 func (t FileTree) SHA() string                 { return t.Rev }
+func (t FileTree) DefaultBranch() string       { return "main" }
 func (t FileTree) Files() []string {
 	out := make([]string, 0, len(t.Tree))
 	for p := range t.Tree {
@@ -74,9 +94,10 @@ type CommitHistory interface {
 	Commits() ([]domain.Commit, error)
 }
 
-// PullRequest is a merged pull request: its description, merge commit and the paths it changed.
+// PullRequest is a merged pull request: its title, description, merge commit and the paths it changed.
 type PullRequest struct {
 	Number   int
+	Title    string
 	Body     string
 	MergeSHA string
 	Files    []string

@@ -22,6 +22,15 @@ type Repository struct {
 	Glossary []domain.GlossaryTerm `json:"glossary,omitempty"`
 }
 
+// Glossary returns every term of the Map's Knowledge Repositories, so Enrichment can use the Workspace's vocabulary.
+func (m Map) Glossary() []domain.GlossaryTerm {
+	terms := []domain.GlossaryTerm{}
+	for _, r := range m.Repositories {
+		terms = append(terms, r.Glossary...)
+	}
+	return terms
+}
+
 // History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
 type History struct {
 	Source  domain.RequirementSource `json:"source"`
@@ -134,6 +143,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		})
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
 			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
+		})
+		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
+			return u.InfraUses[i]
 		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err

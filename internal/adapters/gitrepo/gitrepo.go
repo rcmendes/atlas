@@ -15,7 +15,7 @@ import (
 type Repository struct {
 	name          domain.RepositoryName
 	dir, sha      string
-	DefaultBranch string
+	defaultBranch string
 	files         []string
 	set           map[string]bool
 }
@@ -54,7 +54,7 @@ func Open(dir string, name domain.RepositoryName) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Repository{name: name, dir: dir, sha: sha, DefaultBranch: strings.TrimPrefix(branch, "origin/"), set: map[string]bool{}}
+	r := &Repository{name: name, dir: dir, sha: sha, defaultBranch: strings.TrimPrefix(branch, "origin/"), set: map[string]bool{}}
 	for _, f := range strings.Split(list, "\n") {
 		if f != "" && !envRe.MatchString(f) {
 			r.files = append(r.files, f)
@@ -67,6 +67,7 @@ func Open(dir string, name domain.RepositoryName) (*Repository, error) {
 
 func (r *Repository) Name() domain.RepositoryName { return r.name }
 func (r *Repository) SHA() string                 { return r.sha }
+func (r *Repository) DefaultBranch() string       { return r.defaultBranch }
 func (r *Repository) Files() []string             { return r.files }
 func (r *Repository) Read(p string) ([]byte, bool) {
 	if !r.set[p] {

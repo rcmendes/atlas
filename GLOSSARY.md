@@ -150,7 +150,7 @@ A uniquely identified piece of planned work, such as a product requirement or ti
 _Avoid_: Ticket, story, issue (as generic terms)
 
 **Requirement history**:
-The Requirements whose changes touched a Unit or Component, read from the Workspace's pull requests where available and its git history otherwise.
+The Requirements whose changes touched a Unit or Component, read from the Workspace's pull requests and its git history.
 _Avoid_: Changelog, audit trail
 
 **Descriptor**:

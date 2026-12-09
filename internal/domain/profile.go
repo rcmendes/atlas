@@ -59,9 +59,10 @@ func UnitProfileFrom(p UnitProfile) (UnitProfile, error) {
 		}
 		return nil
 	}
+	// owningTeam is optional: an unknown owning team stays blank, never guessed.
 	err := errors.Join(
 		one("purpose", p.Purpose), list("capabilities", p.Capabilities, true), list("concepts", p.Concepts, false),
-		one("owningTeam", p.OwningTeam), list("stack", p.Stack, true))
+		list("stack", p.Stack, true))
 	if err != nil {
 		return UnitProfile{}, err
 	}

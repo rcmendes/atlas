@@ -31,7 +31,7 @@ var run = func(args ...string) ([]byte, error) {
 // shortcut: first 1000 merged pull requests only; page when a Repository exceeds that.
 func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]ports.PullRequest, error) {
 	out, err := run("pr", "list", "-R", string(repo), "--state", "merged", "--base", base, "--limit", "1000",
-		"--json", "number,body,mergeCommit,files")
+		"--json", "number,title,body,mergeCommit,files")
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +41,7 @@ func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]por
 func parse(raw []byte) ([]ports.PullRequest, error) {
 	var in []struct {
 		Number      int
+		Title       string
 		Body        string
 		MergeCommit struct{ OID string }
 		Files       []struct{ Path string }
@@ -50,7 +51,7 @@ func parse(raw []byte) ([]ports.PullRequest, error) {
 	}
 	var prs []ports.PullRequest
 	for _, p := range in {
-		pr := ports.PullRequest{Number: p.Number, Body: p.Body, MergeSHA: p.MergeCommit.OID}
+		pr := ports.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, MergeSHA: p.MergeCommit.OID}
 		for _, f := range p.Files {
 			pr.Files = append(pr.Files, f.Path)
 		}
