@@ -3,7 +3,7 @@ package scan
 
 import (
 	"fmt"
-	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,12 +29,16 @@ type Deps struct {
 	WriteMap     func(dir string, repos []mapwriter.Repository, units []core.MapUnit, hist *mapwriter.History) error
 }
 
-// Run scans every Repository of cfg found under root and writes the Map into wsDir.
-// It reports missing Repositories and extractor problems on stderr.
-func Run(cfg config.Workspace, root, wsDir string, stderr io.Writer, deps Deps) error {
+// Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
+func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
+	cfg, err := config.Load(wsDir)
+	if err != nil {
+		return err
+	}
+	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
 	var repos []mapwriter.Repository
-	var missing []string
+	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
 	viaPR, viaCommit := 0, 0
@@ -42,12 +46,12 @@ func Run(cfg config.Workspace, root, wsDir string, stderr io.Writer, deps Deps) 
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
-			missing = append(missing, string(name))
+			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
 			continue
 		}
 		view, err := deps.OpenRepository(dir, name)
 		if err != nil {
-			missing = append(missing, string(name))
+			problems = append(problems, err.Error())
 			continue
 		}
 		desc, err := deps.ReadDescriptor(view)
@@ -63,27 +67,30 @@ func Run(cfg config.Workspace, root, wsDir string, stderr io.Writer, deps Deps) 
 		repos = append(repos, repo)
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
+			// Pull request titles and bodies are read when GitHub access works; default-branch commit
+			// messages are always read too, so IDs cited only by direct pushes are not lost.
 			if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
 				for _, pr := range prs {
-					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Body, Files: pr.Files, PR: pr.Number})
+					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
 				}
 				viaPR++
 			} else {
-				fmt.Fprintf(stderr, "%s: pull request history unavailable (%v); using commit messages, so its Requirement history is partial\n", name, err)
-				hist, ok := view.(ports.CommitHistory)
-				if !ok {
-					return fmt.Errorf("%s: %s cannot list commits", name, dir)
-				}
-				cs, err := hist.Commits()
-				if err != nil {
-					return err
-				}
-				commits[name] = cs
+				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
 				viaCommit++
 			}
+			history, ok := view.(ports.CommitHistory)
+			if !ok {
+				return fmt.Errorf("%s: %s cannot list commits", name, dir)
+			}
+			cs, err := history.Commits()
+			if err != nil {
+				return err
+			}
+			commits[name] = append(commits[name], cs...)
 		}
+		filtered := ports.Filtered(view, cfg.Exclude)
 		for _, x := range xs {
-			fx, err := x.Extract(view, facts)
+			fx, err := x.Extract(filtered, facts)
 			if err != nil {
 				return fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 			}
@@ -91,11 +98,11 @@ func Run(cfg config.Workspace, root, wsDir string, stderr io.Writer, deps Deps) 
 		}
 	}
 	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
-	if len(missing) > 0 {
-		for _, m := range missing {
-			fmt.Fprintf(stderr, "%s: no clone found under %s\n", m, root)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			log.Warn("repository could not be opened", "problem", p)
 		}
-		return fmt.Errorf("%d repositories not found; Map left unchanged", len(missing))
+		return fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
@@ -110,13 +117,42 @@ func Run(cfg config.Workspace, root, wsDir string, stderr io.Writer, deps Deps) 
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		hist = &mapwriter.History{Source: domain.CommitSource, Partial: viaCommit > 0}
-		switch {
-		case viaCommit == 0 && viaPR > 0:
-			hist.Source = domain.PullRequestSource
-		case viaPR > 0:
-			hist.Source = domain.MixedSource
+		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0}
+	}
+	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
+		return err
+	}
+	log.Info("scan completed", "repositories", len(repos), "units", len(units))
+	return nil
+}
+
+// requirementSource reports where the attached Requirement entries came from. Pull request and commit
+// citations now mix inside one Repository, so mixed means both kinds appear; with no citations it falls
+// back to which readers ran (pull request access adds commit messages on top of pull requests).
+func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.RequirementSource {
+	sawCommit, sawPR := false, false
+	for _, u := range units {
+		for _, r := range u.Requirements {
+			sawCommit = sawCommit || r.Source == domain.CommitSource
+			sawPR = sawPR || r.Source == domain.PullRequestSource
+		}
+		for _, c := range u.Components {
+			for _, r := range c.Requirements {
+				sawCommit = sawCommit || r.Source == domain.CommitSource
+				sawPR = sawPR || r.Source == domain.PullRequestSource
+			}
 		}
 	}
-	return deps.WriteMap(wsDir, repos, units, hist)
+	switch {
+	case sawCommit && sawPR:
+		return domain.MixedSource
+	case sawPR:
+		return domain.PullRequestSource
+	case sawCommit:
+		return domain.CommitSource
+	case viaCommit > 0:
+		return domain.CommitSource
+	default:
+		return domain.MixedSource
+	}
 }

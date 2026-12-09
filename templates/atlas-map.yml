@@ -18,6 +18,8 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     env:
+      # Pinned Atlas release to install; bump deliberately, never @latest.
+      ATLAS_VERSION: v0.1.0
       # Lets `gh` read merged pull requests (Requirement history); without it scan falls back to commit messages.
       GH_TOKEN: ${{ github.token }}
       # Optional: read access to every Repository listed in the workspace.yaml files.
@@ -29,8 +31,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - name: Build atlas
-        run: CGO_ENABLED=0 go install github.com/apoema/atlas/cmd/atlas@latest
+      - name: Install atlas
+        run: CGO_ENABLED=0 go install github.com/apoema/atlas/cmd/atlas@${ATLAS_VERSION}
       - name: Scan each Workspace
         run: |
           set -euo pipefail
@@ -38,17 +40,19 @@ jobs:
             git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
             git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
           fi
+          atlas="$(go env GOPATH)/bin/atlas"
           map="$PWD"
           for ws in "$map"/*/workspace.yaml; do
             dir="$(dirname "$ws")"
             root="$(mktemp -d)"
             # Default branch only: a plain clone checks out the remote's default branch.
-            for url in $(sed -n 's/^[[:space:]]*-[[:space:]]*//p' "$ws" | sed -n '/\(github\.com\|\.git$\)/p'); do
+            # atlas repos parses workspace.yaml, so any git host or URL form works.
+            "$atlas" repos --workspace "$dir" | while IFS= read -r url; do
               git clone --quiet "$url" "$root/$(basename "$url" .git)"
             done
-            "$(go env GOPATH)/bin/atlas" scan --root "$root" --workspace "$dir"
+            "$atlas" scan --root "$root" --workspace "$dir"
             if [ -n "$ANTHROPIC_API_KEY" ]; then
-              "$(go env GOPATH)/bin/atlas" enrich run --workspace "$dir"
+              "$atlas" enrich run --workspace "$dir"
             fi
           done
       - name: Commit the Map

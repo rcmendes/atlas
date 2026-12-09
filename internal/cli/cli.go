@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,8 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if err := run(args, stdin, stdout, stderr); err != nil {
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if err := run(args, stdin, stdout, log); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -32,14 +34,14 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name>")
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name>")
 	errNoMap = errors.New("no Map found: run atlas scan first")
 )
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "install":
-		return install(args[1:], stdout)
+		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
 		fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -50,11 +52,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 		rootAbs, _ := filepath.Abs(*root)
 		wsAbs, _ := filepath.Abs(*ws)
-		cfg, err := config.Load(wsAbs)
-		if err != nil {
-			return err
+		return scan.Run(rootAbs, wsAbs, log, scanDeps())
+	case len(args) > 0 && args[0] == "repos":
+		fs := flag.NewFlagSet("repos", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		ws := fs.String("workspace", ".", "Workspace folder holding workspace.yaml")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return errUsage
 		}
-		return scan.Run(cfg, rootAbs, wsAbs, stderr, scanDeps())
+		wsAbs, _ := filepath.Abs(*ws)
+		return listRepos(wsAbs, stdout)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
 	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
@@ -75,13 +82,25 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		wsAbs, _ := filepath.Abs(*ws)
 		switch args[1] {
 		case "pending":
-			return enrichPending(wsAbs, stdout)
+			return enrichPending(wsAbs, stdout, log)
 		case "run":
-			return enrichRun(context.Background(), wsAbs, stdout)
+			return enrichRun(context.Background(), wsAbs, stdout, log)
 		}
-		return enrichApply(wsAbs, domain.UnitKey(unit), stdin)
+		return enrichApply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}
 	return errUsage
+}
+
+// listRepos prints the remote URL of each Repository in the Workspace, one per line, for scripts that clone them.
+func listRepos(ws string, stdout io.Writer) error {
+	cfg, err := config.Load(ws)
+	if err != nil {
+		return err
+	}
+	for _, u := range cfg.RemoteURLs {
+		fmt.Fprintln(stdout, u)
+	}
+	return nil
 }
 
 type pendingUnit struct {
@@ -102,7 +121,7 @@ type pendingUnit struct {
 }
 
 // enrichPending lists Units whose Unit profile is missing or stale, with the context an agent needs.
-func enrichPending(ws string, stdout io.Writer) error {
+func enrichPending(ws string, stdout io.Writer, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return errNoMap
@@ -111,6 +130,7 @@ func enrichPending(ws string, stdout io.Writer) error {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
 	}{Units: pendingUnits(m), Glossary: m.Glossary()}
+	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
@@ -139,7 +159,7 @@ func pendingUnits(m mapwriter.Map) []pendingUnit {
 }
 
 // enrichApply validates a Unit profile read as JSON and stores it on the Unit.
-func enrichApply(ws string, key domain.UnitKey, stdin io.Reader) error {
+func enrichApply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return errNoMap
@@ -156,7 +176,11 @@ func enrichApply(ws string, key domain.UnitKey, stdin io.Reader) error {
 	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
 		return err
 	}
-	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
+	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+		return err
+	}
+	log.Info("unit profile applied", "unit", key, "workspace", ws)
+	return nil
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
@@ -174,7 +198,7 @@ func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
 }
 
 // enrichRun writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
+func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -188,9 +212,11 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
 		return errNoMap
 	}
 	glossary := m.Glossary()
+	pending := pendingUnits(m)
+	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
 	wrote := 0
-	for _, pu := range pendingUnits(m) {
+	for _, pu := range pending {
 		in, _ := json.Marshal(struct {
 			pendingUnit
 			Glossary []domain.GlossaryTerm `json:"glossary"`
@@ -204,17 +230,20 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
 			}
 		}
 		if err != nil {
+			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
 			continue
 		}
 		wrote++
 		fmt.Fprintln(stdout, "enriched", pu.Key)
+		log.Info("unit enriched", "unit", pu.Key)
 	}
 	if wrote > 0 {
 		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
 			return err
 		}
 	}
+	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
 	if len(failed) > 0 {
 		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 	}

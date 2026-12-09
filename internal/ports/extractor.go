@@ -94,9 +94,10 @@ type CommitHistory interface {
 	Commits() ([]domain.Commit, error)
 }
 
-// PullRequest is a merged pull request: its description, merge commit and the paths it changed.
+// PullRequest is a merged pull request: its title, description, merge commit and the paths it changed.
 type PullRequest struct {
 	Number   int
+	Title    string
 	Body     string
 	MergeSHA string
 	Files    []string

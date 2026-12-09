@@ -88,6 +88,15 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		if path.Base(file) != "package.json" || ports.Vendored(file) {
 			continue
 		}
+		// A package.json that fronts a Tauri app (tauri.conf.json beside it or in src-tauri/) is the App's
+		// frontend wrapper, not a Library of its own; the tauri Extractor states the Unit.
+		dir := strings.TrimSuffix(path.Dir(file), ".")
+		if _, ok := v.Read(path.Join(dir, "tauri.conf.json")); ok {
+			continue
+		}
+		if _, ok := v.Read(path.Join(dir, "src-tauri", "tauri.conf.json")); ok {
+			continue
+		}
 		p, err := parse(v, file)
 		if err != nil {
 			return nil, err

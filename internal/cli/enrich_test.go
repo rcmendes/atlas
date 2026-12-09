@@ -62,6 +62,23 @@ func TestPendingListsMissingThenApplyClearsIt(t *testing.T) {
 	}
 }
 
+func TestEnrichLogsStructuredEvents(t *testing.T) {
+	_, ws := scanned(t)
+	code, _, errs := enrich(t, ws, "", "pending")
+	if code != 0 || !strings.Contains(errs, `msg="enrich pending"`) {
+		t.Fatal(code, errs)
+	}
+	code, _, errs = enrich(t, ws, goodProfile, "apply", "acme/orders")
+	if code != 0 {
+		t.Fatal(errs)
+	}
+	for _, want := range []string{`msg="unit profile applied"`, "unit=acme/orders"} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errs)
+		}
+	}
+}
+
 func TestApplyRejectsInvalidInput(t *testing.T) {
 	_, ws := scanned(t)
 	for name, in := range map[string]string{

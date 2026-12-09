@@ -40,6 +40,9 @@ func fingerprint(u MapUnit) string {
 	for _, d := range u.UnresolvedUses {
 		add("dependency", d.Name)
 	}
+	for _, d := range u.InfraUses {
+		add("dependency", d)
+	}
 	for _, d := range u.Deployments {
 		add("deployment", d.Tool)
 	}
