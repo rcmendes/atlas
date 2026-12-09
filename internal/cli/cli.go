@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/apoema/atlas/internal/adapters/anthropic"
 	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/adapters/conventions"
@@ -57,7 +60,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json")
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]")
 	errNoMap = errors.New("no Map found: run atlas scan first")
 )
 
@@ -76,7 +79,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return scan(rootAbs, wsAbs, stderr)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
-	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply"):
+	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
 		rest := args[2:]
 		unit := ""
 		if args[1] == "apply" {
@@ -92,8 +95,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return errUsage
 		}
 		wsAbs, _ := filepath.Abs(*ws)
-		if args[1] == "pending" {
+		switch args[1] {
+		case "pending":
 			return enrichPending(wsAbs, stdout)
+		case "run":
+			return enrichRun(context.Background(), wsAbs, stdout)
 		}
 		return enrichApply(wsAbs, domain.UnitKey(unit), stdin)
 	}
@@ -126,10 +132,23 @@ func enrichPending(ws string, stdout io.Writer) error {
 	out := struct {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
-	}{Units: []pendingUnit{}, Glossary: []domain.GlossaryTerm{}}
+	}{Units: pendingUnits(m), Glossary: glossaryOf(m)}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+func glossaryOf(m mapwriter.Map) []domain.GlossaryTerm {
+	terms := []domain.GlossaryTerm{}
 	for _, r := range m.Repositories {
-		out.Glossary = append(out.Glossary, r.Glossary...)
+		terms = append(terms, r.Glossary...)
 	}
+	return terms
+}
+
+// pendingUnits lists the Units whose Unit profile is missing or stale.
+func pendingUnits(m mapwriter.Map) []pendingUnit {
+	units := []pendingUnit{}
 	for _, u := range m.Units {
 		reason := core.ProfileProblem(u)
 		if reason == "" {
@@ -144,11 +163,9 @@ func enrichPending(ws string, stdout io.Writer) error {
 		if u.Profile != nil {
 			pu.PreviousProfile = &u.Profile.UnitProfile
 		}
-		out.Units = append(out.Units, pu)
+		units = append(units, pu)
 	}
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return units
 }
 
 // enrichApply validates a Unit profile read as JSON and stores it on the Unit.
@@ -166,16 +183,84 @@ func enrichApply(ws string, key domain.UnitKey, stdin io.Reader) error {
 	if i < 0 {
 		return fmt.Errorf("unknown unit %q: not in the Map", key)
 	}
+	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
+		return err
+	}
+	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
+}
+
+// applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
+func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
 	var p domain.UnitProfile
-	dec := json.NewDecoder(stdin)
+	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("invalid unit profile JSON: %w", err)
 	}
-	if err := core.ApplyProfile(&m.Units[i], p); err != nil {
-		return fmt.Errorf("invalid unit profile for %s: %w", key, err)
+	if err := core.ApplyProfile(u, p); err != nil {
+		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
 	}
-	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
+	return nil
+}
+
+// newProvider is a variable so tests can supply a fake provider; the API key comes from the environment.
+var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
+	if e.Provider == "" {
+		return nil, errors.New("no enrichment provider: set enrichment.provider and enrichment.model in workspace.yaml")
+	}
+	key := os.Getenv(e.APIKeyEnv)
+	if key == "" {
+		return nil, fmt.Errorf("environment variable %s is not set", e.APIKeyEnv)
+	}
+	return anthropic.Of(e.Model, key, "")
+}
+
+// enrichRun writes missing and stale Unit profiles through the configured provider, one Unit at a time.
+func enrichRun(ctx context.Context, ws string, stdout io.Writer) error {
+	cfg, err := config.Load(ws)
+	if err != nil {
+		return err
+	}
+	provider, err := newProvider(cfg.Enrichment)
+	if err != nil {
+		return err
+	}
+	m, ok := mapwriter.Read(ws)
+	if !ok {
+		return errNoMap
+	}
+	glossary := glossaryOf(m)
+	var failed []string
+	wrote := 0
+	for _, pu := range pendingUnits(m) {
+		in, _ := json.Marshal(struct {
+			pendingUnit
+			Glossary []domain.GlossaryTerm `json:"glossary"`
+		}{pu, glossary})
+		raw, err := provider.Profile(ctx, in)
+		if err == nil {
+			for i := range m.Units {
+				if m.Units[i].Key == pu.Key {
+					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw))
+				}
+			}
+		}
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
+			continue
+		}
+		wrote++
+		fmt.Fprintln(stdout, "enriched", pu.Key)
+	}
+	if wrote > 0 {
+		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+			return err
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
+	}
+	return nil
 }
 
 func scan(root, wsDir string, stderr io.Writer) error {
