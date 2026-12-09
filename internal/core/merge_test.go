@@ -139,6 +139,8 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 			{Kind: domain.EnvVarUse, Name: "BILLING_SERVICE_URL"},
 			{Kind: domain.EnvVarUse, Name: "SHIPPING_URL"},
 			{Kind: domain.HostUse, Name: "api.stripe.com"},
+			{Kind: domain.InfraVarUse, Name: "DATABASE_URL"},
+			{Kind: domain.InfraVarUse, Name: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"},
 		}}
 	got := core.MergeFacts([]domain.UnitFact{billing, orders}, core.Classifier{})
 	o := got[1]
@@ -148,5 +150,9 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 	}
 	if !reflect.DeepEqual(o.Calls, want) || len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "SHIPPING_URL" || len(got[0].Interfaces) != 1 {
 		t.Fatalf("%+v", o)
+	}
+	// Infra and data-store env vars are kept apart from service-to-service uses.
+	if !reflect.DeepEqual(o.InfraUses, []string{"DATABASE_URL", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}) {
+		t.Fatalf("%+v", o.InfraUses)
 	}
 }

@@ -135,6 +135,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
 			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
 		})
+		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
+			return u.InfraUses[i]
+		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err
 		}

@@ -63,7 +63,7 @@ Ecosystem order:
 ## 8. Requirement history
 
 - Requirement IDs (matching an ID pattern set in `workspace.yaml`) are attached to the Units and Components whose files the citing change touched.
-- Source: merged pull request descriptions, mapped to the files their merge commit changed, when GitHub access is available (the `gh` CLI signed in locally, or a token in CI). Otherwise, git commit messages (subject and body) on default branches, and the Map says the history is partial. Each entry records which source it came from.
+- Source: merged pull request titles and descriptions, mapped to the files their merge commit changed, when GitHub access is available (the `gh` CLI signed in locally, or a token in CI), unioned with git commit messages (subject and body) on default branches, which are always read so IDs cited only by direct pushes are not lost. When GitHub access is unavailable a Repository falls back to commit messages only and the Map says the history is partial. Each entry records which source it came from, and the history-level source is `mixed` when both kinds of citation appear.
 - Why both: measured on the reference Workspace (valid PRD IDs only, default branches), commits citing a Requirement are about 1–21% per Repository; 65 Requirements touch at least one code Repository, but only 6 touch two or more. CI enforces IDs on pull request descriptions, not commits.
 
 ## 9. The Map
@@ -80,7 +80,7 @@ Ecosystem order:
 
 ## 10. How agents use it
 
-- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds, with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
+- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds (`--harness claude|codex|devin` limits which), with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
 - **Discovery**: read the Map index, pick candidate Units and Components, open their Unit profiles; end with the Repositories involved.
 - **Impact analysis**: direct users, plus indirect users up to two hops marked as such, plus Pins. Client libraries are see-through: their users count as direct users of the API they wrap ("via `orders-client` 2.3").
 - **Scope definition**: produces a Scope brief with five sections: Units and Components touched (modify, extend or new), Interfaces changed or added with their users, Entry points to start from, Repositories involved, and Unknowns (Unresolved uses, Stale unit profiles, Inferred facts relied on).
@@ -101,5 +101,5 @@ Go, shipped as one static binary (`go build`), tree-sitter (go-tree-sitter) for 
 ## 14. Unknowns
 
 - Where the reference Workspace deploys (no deploy workflow found); its Deployments stay unknown.
-- The skill folder each harness reads: Devin Desktop's docs list `~/.config/devin/skills/`, `.devin/skills/` and `.agents/skills/`; Codex's folder was not checked.
+- The skill folder each harness reads: Devin Desktop's docs list `~/.config/devin/skills/`, `.devin/skills/` and `.agents/skills/`; Codex reads personal skills from `~/.agents/skills/` (`~/.codex/skills/` is the deprecated legacy path, still read for backwards compatibility).
 - The work scenario has not been tested against real Repositories.
