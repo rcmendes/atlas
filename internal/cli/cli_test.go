@@ -361,3 +361,46 @@ func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
 		t.Fatalf("%+v", m.Units)
 	}
 }
+
+func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	mk := func(name string, files map[string]string) {
+		dir := filepath.Join(root, name)
+		git(t, root, "init", "-q", "-b", "main", dir)
+		for p, c := range files {
+			write(t, filepath.Join(dir, p), c)
+		}
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-q", "-m", "init")
+	}
+	mk("orders", map[string]string{
+		"go.mod":  "module github.com/acme/orders\n\nrequire (\n\tgithub.com/acme/billing v1.2.0\n\tgithub.com/acme/shared v0.3.0\n\tgithub.com/acme/ghost v0.1.0\n\tgithub.com/spf13/cobra v1.8.0\n)\n\nreplace github.com/acme/shared => ../shared\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	})
+	mk("billing", map[string]string{"go.mod": "module github.com/acme/billing\n"})
+	mk("shared", map[string]string{"go.mod": "module github.com/acme/shared\n"})
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/shared.git\ninternal:\n  git_orgs: [acme]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key, Kind         string
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+			UnresolvedUses    []struct{ Name, Pin string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 3 {
+		t.Fatal(err, string(raw))
+	}
+	o := m.Units[1]
+	if o.Key != "acme/orders" || o.Kind != "Tool" ||
+		len(o.DependsOn) != 2 || o.DependsOn[0].To != "acme/billing" || o.DependsOn[0].Pin != "v1.2.0" ||
+		o.DependsOn[1].To != "acme/shared" || o.DependsOn[1].Pin != "v0.3.0" ||
+		len(o.ExternalLibraries) != 1 || o.ExternalLibraries[0].Name != "github.com/spf13/cobra" ||
+		len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "github.com/acme/ghost" {
+		t.Fatalf("%+v", o)
+	}
+}
