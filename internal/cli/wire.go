@@ -56,6 +56,7 @@ var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
 // scanDeps wires the adapters the scan use case needs; the vars above keep the test seams.
 func scanDeps() scan.Deps {
 	return scan.Deps{
+		LoadWorkspace: config.Load,
 		OpenRepository: func(dir string, name domain.RepositoryName) (ports.RepositoryView, error) {
 			return gitrepo.Open(dir, name)
 		},
