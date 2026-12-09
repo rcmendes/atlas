@@ -1,0 +1,132 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/apoema/atlas/internal/cli"
+)
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixture builds a clone of acme/orders under a root and a Workspace folder; it returns the commit SHA.
+func fixture(t *testing.T) (root, ws, sha string) {
+	root, ws = t.TempDir(), t.TempDir()
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, "src/lib.rs"), "")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	return root, ws, git(t, repo, "rev-parse", "HEAD")
+}
+
+func atlas(root, ws string) (int, string) {
+	var errb bytes.Buffer
+	code := cli.Run([]string{"scan", "--root", root, "--workspace", ws}, &errb)
+	return code, errb.String()
+}
+
+func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
+	root, ws, sha := fixture(t)
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key, DisplayName, Kind string
+			Facts                  []struct {
+				Provenance string
+				Source     struct{ Repository, SHA string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	u := m.Units[0]
+	if u.Key != "acme/orders" || u.DisplayName != "orders-api" || u.Kind != "Library" {
+		t.Fatalf("%+v", u)
+	}
+	if f := u.Facts[0]; f.Provenance != "Extracted" || f.Source.Repository != "acme/orders" || f.Source.SHA != sha {
+		t.Fatalf("%+v", f)
+	}
+	idx, _ := os.ReadFile(filepath.Join(ws, "INDEX.md"))
+	page, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if err != nil || !strings.Contains(string(idx), "orders-api") || !strings.Contains(string(page), sha) {
+		t.Fatalf("%s\n%s %v", idx, page, err)
+	}
+}
+
+func TestScanIsDeterministic(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	a, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	atlas(root, ws)
+	b, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !bytes.Equal(a, b) {
+		t.Fatal("map.json differs between scans")
+	}
+}
+
+func TestScanReadsDefaultBranchNotWorkingTree(t *testing.T) {
+	root, ws, sha := fixture(t)
+	write(t, filepath.Join(root, "orders", "Cargo.toml"), "[package]\nname = \"dirty\"\n")
+	atlas(root, ws)
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !strings.Contains(string(raw), "orders-api") || !strings.Contains(string(raw), sha) {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestMissingCloneIsReportedWithExit1(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n")
+	code, err := atlas(root, ws)
+	if code != 1 || !strings.Contains(err, "acme/ghost") {
+		t.Fatal(code, err)
+	}
+}
+
+func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories: []\n")
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "workspace.yaml") || !strings.Contains(err, "repositories") {
+		t.Fatal(code, err)
+	}
+	if code, err := atlas(root, t.TempDir()); code != 1 || !strings.Contains(err, "workspace.yaml") {
+		t.Fatal(code, err)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	var errb bytes.Buffer
+	if cli.Run([]string{"scan"}, &errb) != 1 || !strings.Contains(errb.String(), "usage") {
+		t.Fatal(errb.String())
+	}
+}
