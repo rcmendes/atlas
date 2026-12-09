@@ -33,6 +33,17 @@ type MapUnit struct {
 	Interfaces   []domain.Interface        `json:"interfaces"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
+	// PinnedContracts are used Interfaces fixed by a Pin (Extracted, from Convention rules).
+	PinnedContracts []PinnedContract `json:"pinnedContracts"`
+}
+
+// PinnedContract links to the provider's HTTP Interface (To, Interface) when the provider is in the Workspace.
+type PinnedContract struct {
+	Provider  domain.RepositoryName `json:"provider"`
+	Asset     string                `json:"asset"`
+	Pin       string                `json:"pin"`
+	To        domain.UnitKey        `json:"to,omitempty"`
+	Interface string                `json:"interface,omitempty"`
 }
 
 // Call is matched by contract (Extracted: the use names a host the provider's contract declares) or by name heuristics (Inferred).
@@ -148,7 +159,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -220,10 +231,16 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	}
 	for i := range units {
 		u := &units[i]
-		calls, unresUses := map[Call]bool{}, map[string]bool{}
+		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
 		for _, f := range u.Facts {
 			u.Interfaces = append(u.Interfaces, f.Provides...)
 			for _, use := range f.Uses {
+				if use.Kind == domain.ContractUse {
+					pc := PinnedContract{Provider: use.Provider, Asset: use.Name, Pin: use.Pin}
+					pc.To, pc.Interface = contractProvider(units, use)
+					pinned[pc] = true
+					continue
+				}
 				to, prov, ok := domain.UnitKey(""), domain.Inferred, false
 				if use.Kind == domain.HostUse {
 					to, ok = hostProv[domain.Host(use.Name)]
@@ -247,6 +264,13 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				}
 			}
 		}
+		for pc := range pinned {
+			u.PinnedContracts = append(u.PinnedContracts, pc)
+		}
+		sort.Slice(u.PinnedContracts, func(i, j int) bool {
+			a, b := u.PinnedContracts[i], u.PinnedContracts[j]
+			return string(a.Provider)+"/"+a.Asset+"@"+a.Pin < string(b.Provider)+"/"+b.Asset+"@"+b.Pin
+		})
 		for c := range calls {
 			u.Calls = append(u.Calls, c)
 		}
@@ -317,4 +341,18 @@ func appendNew(dst []string, vs ...string) []string {
 		}
 	}
 	return dst
+}
+
+// contractProvider finds the HTTP Interface a pinned contract asset names: a document of that file name in the provider Repository.
+func contractProvider(units []MapUnit, use domain.InterfaceUse) (domain.UnitKey, string) {
+	for _, u := range units {
+		for _, f := range u.Facts {
+			for _, in := range f.Provides {
+				if in.Kind == domain.HTTP && in.Source.Repository == use.Provider && path.Base(in.Source.Location) == path.Base(use.Name) {
+					return u.Key, in.Name
+				}
+			}
+		}
+	}
+	return "", ""
 }

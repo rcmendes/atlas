@@ -534,3 +534,52 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 }
+
+func TestPinnedContractConventionLinksToProviderOpenAPI(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	for name, files := range map[string]map[string]string{
+		"billing": {"Cargo.toml": "[package]\nname = \"billing\"\nversion = \"0.1.0\"\n", "openapi.yaml": "openapi: 3.0.0\ninfo:\n  title: Billing API\n"},
+		"web":     {"Cargo.toml": "[package]\nname = \"web\"\nversion = \"0.1.0\"\n", "contract.pin.json": `{"provider":"acme/billing","tag":"billing-contract-v1.4.0","asset":"openapi.yaml"}`},
+	} {
+		repo := filepath.Join(root, name)
+		git(t, root, "init", "-q", "-b", "main", repo)
+		for f, c := range files {
+			write(t, filepath.Join(repo, f), c)
+		}
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", "init")
+	}
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/web.git\n"+
+		"conventions:\n  - name: pinned-contract\n    file: contract.pin.json\n    fields: {provider: provider, tag: tag, asset: asset}\n")
+	if code, msg := atlas(root, ws); code != 0 {
+		t.Fatal(code, msg)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key             string
+			PinnedContracts []struct{ Provider, Asset, Pin, To, Interface string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range m.Units {
+		if u.Key == "acme/web" {
+			if len(u.PinnedContracts) != 1 || u.PinnedContracts[0] != (struct{ Provider, Asset, Pin, To, Interface string }{"acme/billing", "openapi.yaml", "billing-contract-v1.4.0", "acme/billing", "Billing API"}) {
+				t.Fatalf("%+v", u)
+			}
+			return
+		}
+	}
+	t.Fatal("web unit missing", string(raw))
+}
+
+func TestInvalidConventionRuleFailsConfigValidation(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nconventions:\n  - name: pin\n    file: x.json\n    fields: {provider: p}\n")
+	code, msg := atlas(root, ws)
+	if code != 1 || !strings.Contains(msg, "conventions[0]: fields.tag") {
+		t.Fatal(code, msg)
+	}
+}

@@ -19,6 +19,7 @@ type Workspace struct {
 	InternalPrefixes, InternalOrgs []string
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
 	RequirementPattern *regexp.Regexp
+	Conventions        []domain.ConventionRule
 }
 
 // Load reads and validates <dir>/workspace.yaml; errors are user-readable.
@@ -39,6 +40,15 @@ func Load(dir string) (Workspace, error) {
 		Requirements struct {
 			Pattern string `yaml:"pattern"`
 		} `yaml:"requirements"`
+		Conventions []struct {
+			Name   string `yaml:"name"`
+			File   string `yaml:"file"`
+			Fields struct {
+				Provider string `yaml:"provider"`
+				Tag      string `yaml:"tag"`
+				Asset    string `yaml:"asset"`
+			} `yaml:"fields"`
+		} `yaml:"conventions"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
@@ -53,6 +63,13 @@ func Load(dir string) (Workspace, error) {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.pattern: %w", err)
 		}
 		w.RequirementPattern = re
+	}
+	for i, c := range doc.Conventions {
+		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: conventions[%d]: %w", i, err)
+		}
+		w.Conventions = append(w.Conventions, r)
 	}
 	for i, u := range doc.Repositories {
 		n, err := domain.RepositoryNameOfRemote(u)

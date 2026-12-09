@@ -126,6 +126,8 @@ type UseKind string
 const (
 	EnvVarUse UseKind = "env-var"
 	HostUse   UseKind = "host"
+	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
+	ContractUse UseKind = "pinned-contract"
 )
 
 // InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host.
@@ -134,4 +136,7 @@ type InterfaceUse struct {
 	Kind   UseKind `json:"kind"`
 	Name   string  `json:"name"`
 	Source Source  `json:"source"`
+	// Provider and Pin are set on ContractUse only; Name is then the contract asset.
+	Provider RepositoryName `json:"provider,omitempty"`
+	Pin      string         `json:"pin,omitempty"`
 }
