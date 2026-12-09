@@ -56,6 +56,38 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 	}
 }
 
+func TestInstallHarnessFlagSelectsAndCodexPathIsVerified(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{".claude", ".codex", ".config/devin"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", "work", "--harness", "claude,codex")
+	if code != 0 {
+		t.Fatal(out)
+	}
+	for _, want := range []string{
+		".claude/skills/atlas/SKILL.md",
+		".claude/commands/atlas-enrich.md",
+		".agents/skills/atlas/SKILL.md",
+		".agents/skills/atlas-enrich/SKILL.md",
+	} {
+		if _, err := os.Stat(filepath.Join(home, want)); err != nil {
+			t.Errorf("missing %s: %v", want, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config/devin/skills")); err == nil {
+		t.Error("wrote devin though --harness excluded it")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex/skills")); err == nil {
+		t.Error("wrote to the deprecated .codex/skills path")
+	}
+	for _, bad := range []string{"bogus", "claude,bogus"} {
+		if code, _ := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", "work", "--harness", bad); code == 0 {
+			t.Errorf("--harness %q should fail", bad)
+		}
+	}
+}
+
 func TestInstallRejectsBadInputAndNoHarness(t *testing.T) {
 	home := t.TempDir()
 	if code, _ := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", "work"); code == 0 {
