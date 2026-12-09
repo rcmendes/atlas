@@ -80,3 +80,60 @@ func TestDeploymentsRenderedOnUnitAndRepositoryPages(t *testing.T) {
 		}
 	}
 }
+
+func TestScanDescriptorDeploymentsShareTopicAndDataStore(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	dir := filepath.Join(root, "suite")
+	git(t, root, "init", "-q", "-b", "main", dir)
+	for _, unit := range []string{"api", "worker"} {
+		write(t, filepath.Join(dir, unit, "Cargo.toml"), "[package]\nname = \""+unit+"\"\n")
+	}
+	// One Descriptor file states both Units' Deployments, so its shared names link them.
+	write(t, filepath.Join(dir, ".atlas.yaml"), `
+units:
+  - path: api
+    deployments:
+      - tool: kubernetes
+        topics: [orders.events]
+        data_stores: [orders-db]
+  - path: worker
+    deployments:
+      - tool: kubernetes
+        topics: [orders.events]
+        data_stores: [orders-db]
+`)
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key               string
+			PublishesConsumes []struct {
+				Name       string
+				Provenance string
+			}
+			SharesDataStore []struct {
+				Name string
+				With []string
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	for _, u := range m.Units {
+		other := "acme/suite/worker"
+		if u.Key == "acme/suite/worker" {
+			other = "acme/suite/api"
+		}
+		if len(u.PublishesConsumes) != 1 || u.PublishesConsumes[0].Name != "orders.events" ||
+			len(u.SharesDataStore) != 1 || u.SharesDataStore[0].Name != "orders-db" ||
+			len(u.SharesDataStore[0].With) != 1 || u.SharesDataStore[0].With[0] != other {
+			t.Fatalf("%+v", u)
+		}
+	}
+}

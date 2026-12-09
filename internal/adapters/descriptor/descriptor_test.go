@@ -1,6 +1,7 @@
 package descriptor_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -86,5 +87,27 @@ units:
 `}))
 	if err == nil || !strings.Contains(err.Error(), "secret") {
 		t.Fatalf("want secret rejection, got %v", err)
+	}
+}
+
+func TestAtlasYamlStatesDeploymentsWithSharedNames(t *testing.T) {
+	d, err := descriptor.Read(tree(map[string]string{".atlas.yaml": `
+units:
+  - path: services/api
+    deployments:
+      - tool: kubernetes
+        topics: [orders.events, orders.commands]
+        data_stores: [orders-db]
+      - topics: [audit.events]
+`}))
+	if err != nil || len(d.Facts) != 1 {
+		t.Fatal(err, d)
+	}
+	deps := d.Facts[0].Deployments
+	if len(deps) != 2 || deps[0].Tool != "kubernetes" || deps[0].Unit != "acme/orders/services/api" ||
+		!reflect.DeepEqual(deps[0].Topics, []string{"orders.events", "orders.commands"}) ||
+		!reflect.DeepEqual(deps[0].DataStores, []string{"orders-db"}) ||
+		deps[1].Tool != "" || !reflect.DeepEqual(deps[1].Topics, []string{"audit.events"}) {
+		t.Fatalf("%+v", deps)
 	}
 }

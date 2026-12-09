@@ -57,6 +57,12 @@ func fingerprint(u MapUnit) string {
 	}
 	for _, d := range u.Deployments {
 		add("deployment", d.Tool)
+		for _, n := range d.Topics {
+			add("deployment-topic", n)
+		}
+		for _, n := range d.DataStores {
+			add("deployment-store", n)
+		}
 	}
 	for _, e := range u.EntryPoints {
 		add("entrypoint", string(e.Component)+" "+string(e.Kind)+" "+e.Name)
