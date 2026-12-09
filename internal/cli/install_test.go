@@ -56,6 +56,20 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 	}
 }
 
+func TestInstallLogsStructuredCompletion(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", "work")
+	if code != 0 {
+		t.Fatal(out)
+	}
+	for _, want := range []string{"level=INFO", `msg="install completed"`, "map=git@github.com:acme/map.git", "workspace=work"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestInstallHarnessFlagSelectsAndCodexPathIsVerified(t *testing.T) {
 	home := t.TempDir()
 	for _, d := range []string{".claude", ".codex", ".config/devin"} {

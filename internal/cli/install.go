@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 )
 
 // install writes the atlas skill and /atlas-enrich command into each harness found under the home folder.
-func install(args []string, stdout io.Writer) error {
+func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	mapArg := fs.String("map", "", "Map repository URL")
@@ -49,5 +50,6 @@ func install(args []string, stdout io.Writer) error {
 	for _, f := range written {
 		fmt.Fprintln(stdout, "wrote", f)
 	}
+	log.Info("install completed", "map", mapURL, "workspace", ws, "files", len(written))
 	return nil
 }
