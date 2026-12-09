@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,6 +169,30 @@ func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	}
 	if code, err := atlas(root, t.TempDir()); code != 1 || !strings.Contains(err, "workspace.yaml") {
 		t.Fatal(code, err)
+	}
+}
+
+func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
+	_, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"),
+		"repositories:\n"+
+			"  - git@github.com:acme/orders.git\n"+
+			"  - https://gitlab.com/acme/billing\n"+
+			"  - ssh://git@git.acme.dev/team/tools.git\n")
+	var out, errb bytes.Buffer
+	if code := cli.RunIO([]string{"repos", "--workspace", ws}, strings.NewReader(""), &out, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	want := []string{"git@github.com:acme/orders.git", "https://gitlab.com/acme/billing", "ssh://git@git.acme.dev/team/tools.git"}
+	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestReposRejectsMissingWorkspaceYaml(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := cli.RunIO([]string{"repos", "--workspace", t.TempDir()}, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "workspace.yaml") {
+		t.Fatal(code, errb.String())
 	}
 }
 

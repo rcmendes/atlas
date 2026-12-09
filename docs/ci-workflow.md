@@ -1,6 +1,6 @@
 # CI workflow template
 
-Atlas ships as one static binary (`CGO_ENABLED=0 go build ./cmd/atlas`). `templates/atlas-map.yml` is a GitHub Actions workflow that builds it and keeps a Map current.
+Atlas ships as one static binary (`CGO_ENABLED=0 go build ./cmd/atlas`). `templates/atlas-map.yml` is a GitHub Actions workflow that installs a pinned Atlas release and keeps a Map current.
 
 ## Map repository layout
 
@@ -13,7 +13,7 @@ map-repo/
   work/workspace.yaml
 ```
 
-Each `workspace.yaml` lists its Repositories by remote URL. The workflow clones each one (default branch only) and runs `atlas scan` per Workspace folder, which writes the Map into that folder.
+Each `workspace.yaml` lists its Repositories by remote URL. The workflow asks Atlas for the list (`atlas repos --workspace <dir>` parses `workspace.yaml`, so any git host and URL form works) and clones each one (default branch only), then runs `atlas scan` per Workspace folder, which writes the Map into that folder.
 
 ## Behaviour
 
@@ -23,6 +23,6 @@ Each `workspace.yaml` lists its Repositories by remote URL. The workflow clones 
 
 ## Setup
 
-1. Copy the template into the Map repository's `.github/workflows/`.
+1. Copy the template into the Map repository's `.github/workflows/` and set `ATLAS_VERSION` to the Atlas release to install (a pinned tag, never `@latest`).
 2. Add secret `ATLAS_CLONE_TOKEN` (read access to every listed Repository) if any are private.
 3. Optionally add `ANTHROPIC_API_KEY`; if `enrichment.api_key_env` names another variable, rename it in the template's `env`.
