@@ -63,3 +63,23 @@ func (r *Repository) Read(p string) ([]byte, bool) {
 	out, err := exec.Command("git", "-C", r.dir, "show", r.sha+":"+p).Output()
 	return out, err == nil
 }
+
+// Commits lists the default branch's commits with the paths each changed (merge commits list none).
+func (r *Repository) Commits() ([]domain.Commit, error) {
+	out, err := exec.Command("git", "-C", r.dir, "log", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.sha).Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s: git log: %w", r.dir, err)
+	}
+	var cs []domain.Commit
+	for _, rec := range strings.Split(string(out), "\x1e")[1:] {
+		p := strings.SplitN(rec, "\x1f", 3)
+		c := domain.Commit{SHA: p[0], Message: p[1]}
+		for _, f := range strings.Split(p[2], "\n") {
+			if f != "" {
+				c.Files = append(c.Files, f)
+			}
+		}
+		cs = append(cs, c)
+	}
+	return cs, nil
+}

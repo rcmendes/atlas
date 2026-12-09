@@ -100,3 +100,14 @@ func EnvVarNameFrom(s string) (EnvVarName, error) {
 	}
 	return EnvVarName(s), nil
 }
+
+// RequirementID is an ID such as REQ-12 matched by the workspace's ID pattern.
+type RequirementID string
+
+// RequirementIDFrom validates a matched ID.
+func RequirementIDFrom(s string) (RequirementID, error) {
+	if s == "" || strings.ContainsAny(s, " \t\n") {
+		return "", fmt.Errorf("invalid requirement ID %q", s)
+	}
+	return RequirementID(s), nil
+}

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/apoema/atlas/internal/cli"
+	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/ports"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -173,6 +175,112 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 	}
 }
 
+type fakeExtractor struct{}
+
+func (fakeExtractor) Name() string       { return "fake" }
+func (fakeExtractor) Stage() ports.Stage { return ports.Structure }
+func (fakeExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	return []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "orders-api", Kind: domain.Service, Provenance: domain.Extracted,
+		Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "fake", Location: "fake.txt"}}}, nil
+}
+
+func commit(t *testing.T, repo string) {
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "more")
+}
+
+func readMap(t *testing.T, ws string) (m struct {
+	Repositories []struct {
+		Name      string
+		Knowledge bool
+	}
+	Units []struct {
+		Key, DisplayName, Kind, Owner string
+		Domains                       []string
+		Conflicts                     []struct{ Field, Chosen string }
+		Components                    []struct{ Key, DisplayName string }
+	}
+}, page string) {
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err, string(raw))
+	}
+	p, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	return m, string(p)
+}
+
+func TestDescriptorCorrectsUnitsAndDeclaresKnowledgeRepository(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\nunits:\n  - path: \"\"\n    name: Orders\n    kind: Service\n    domains: [Sales]\n"+
+		"    components:\n      - {path: src, name: Core}\n  - path: tools/gen\n    name: Generator\n    kind: Tool\n")
+	write(t, filepath.Join(repo, "CODEOWNERS"), "* @team-sales\n")
+	commit(t, repo)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	m, page := readMap(t, ws)
+	if !m.Repositories[0].Knowledge || len(m.Units) != 2 {
+		t.Fatalf("%+v", m)
+	}
+	gen, orders := m.Units[1], m.Units[0]
+	if orders.Key != "acme/orders" {
+		gen, orders = orders, gen
+	}
+	if orders.DisplayName != "Orders" || orders.Kind != "Service" || orders.Owner != "team-sales" || orders.Domains[0] != "Sales" ||
+		len(orders.Components) != 1 || orders.Components[0].DisplayName != "Core" || gen.Key != "acme/orders/tools/gen" || gen.Kind != "Tool" {
+		t.Fatalf("%+v", m.Units)
+	}
+	if !strings.Contains(page, "Owner: team-sales") {
+		t.Fatal(page)
+	}
+	// The Descriptor can also remove the Unit Cargo found.
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - {path: \"\", remove: true}\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if m, _ := readMap(t, ws); len(m.Units) != 0 || m.Repositories[0].Knowledge {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestOwnerIsBlankWithoutDescriptorOrCodeowners(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	if m, _ := readMap(t, ws); m.Units[0].Owner != "" {
+		t.Fatalf("%+v", m.Units)
+	}
+}
+
+func TestConflictingExtractorsAreFlaggedInMapAndUnitPageUntilADescriptorSettlesThem(t *testing.T) {
+	defer cli.WithExtractors(fakeExtractor{})()
+	root, ws, _ := fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	m, page := readMap(t, ws)
+	if c := m.Units[0].Conflicts; len(c) != 1 || c[0].Field != "kind" || !strings.Contains(page, "## Conflicts") || !strings.Contains(page, "per fake") {
+		t.Fatalf("%+v\n%s", m.Units[0], page)
+	}
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - {path: \"\", kind: App}\n")
+	commit(t, repo)
+	atlas(root, ws)
+	m, page = readMap(t, ws)
+	if m.Units[0].Kind != "App" || len(m.Units[0].Conflicts) != 0 || strings.Contains(page, "## Conflicts") {
+		t.Fatalf("%+v\n%s", m.Units[0], page)
+	}
+}
+
+func TestInvalidDescriptorFailsTheScanNamingTheFile(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - kind: Nope\n")
+	commit(t, repo)
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, ".atlas.yaml") {
+		t.Fatal(code, err)
+	}
+}
+
 func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	mk := func(name string, files map[string]string) {
@@ -210,6 +318,175 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 		len(s.DependsOn) != 1 || s.DependsOn[0].To != "acme/core" || s.DependsOn[0].Pin != "v2.0.0" ||
 		len(s.ExternalLibraries) != 1 || s.ExternalLibraries[0].Name != "http" {
 		t.Fatalf("%+v", m.Units)
+	}
+}
+
+func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	web, ui := filepath.Join(root, "web"), filepath.Join(root, "ui")
+	git(t, root, "init", "-q", "-b", "main", web)
+	write(t, filepath.Join(web, "package.json"), `{"name":"web","workspaces":["apps/*"]}`)
+	write(t, filepath.Join(web, "apps/site/package.json"), `{"name":"@acme/site","dependencies":{
+		"@acme/ui":"github:acme/ui#v1.4.0","@acme/ghost":"^1","react":"^18"}}`)
+	git(t, web, "add", ".")
+	git(t, web, "commit", "-q", "-m", "init")
+	git(t, root, "init", "-q", "-b", "main", ui)
+	write(t, filepath.Join(ui, "bun.lock"), "")
+	write(t, filepath.Join(ui, "package.json"), `{"name":"@acme/ui"}`)
+	git(t, ui, "add", ".")
+	git(t, ui, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/web.git\n  - git@github.com:acme/ui.git\n"+
+		"internal:\n  prefixes: [\"@acme/\"]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key               string
+			Components        []struct{ Key string }
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+			UnresolvedUses    []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	u, w := m.Units[0], m.Units[1]
+	if u.Key != "acme/ui" || w.Key != "acme/web" || len(w.Components) != 1 || w.Components[0].Key != "acme/web/apps/site" ||
+		len(w.DependsOn) != 1 || w.DependsOn[0].To != "acme/ui" || w.DependsOn[0].Pin != "v1.4.0" ||
+		len(w.ExternalLibraries) != 1 || w.ExternalLibraries[0].Name != "react" ||
+		len(w.UnresolvedUses) != 1 || w.UnresolvedUses[0].Name != "@acme/ghost" {
+		t.Fatalf("%+v", m.Units)
+	}
+}
+
+func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	mk := func(name string, files map[string]string) {
+		dir := filepath.Join(root, name)
+		git(t, root, "init", "-q", "-b", "main", dir)
+		for p, c := range files {
+			write(t, filepath.Join(dir, p), c)
+		}
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-q", "-m", "init")
+	}
+	mk("orders", map[string]string{
+		"go.mod":  "module github.com/acme/orders\n\nrequire (\n\tgithub.com/acme/billing v1.2.0\n\tgithub.com/acme/shared v0.3.0\n\tgithub.com/acme/ghost v0.1.0\n\tgithub.com/spf13/cobra v1.8.0\n)\n\nreplace github.com/acme/shared => ../shared\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	})
+	mk("billing", map[string]string{"go.mod": "module github.com/acme/billing\n"})
+	mk("shared", map[string]string{"go.mod": "module github.com/acme/shared\n"})
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/shared.git\ninternal:\n  git_orgs: [acme]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key, Kind         string
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+			UnresolvedUses    []struct{ Name, Pin string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 3 {
+		t.Fatal(err, string(raw))
+	}
+	o := m.Units[1]
+	if o.Key != "acme/orders" || o.Kind != "Tool" ||
+		len(o.DependsOn) != 2 || o.DependsOn[0].To != "acme/billing" || o.DependsOn[0].Pin != "v1.2.0" ||
+		o.DependsOn[1].To != "acme/shared" || o.DependsOn[1].Pin != "v0.3.0" ||
+		len(o.ExternalLibraries) != 1 || o.ExternalLibraries[0].Name != "github.com/spf13/cobra" ||
+		len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "github.com/acme/ghost" {
+		t.Fatalf("%+v", o)
+	}
+}
+
+func TestRequirementHistoryFromCommitMessages(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n")
+	write(t, filepath.Join(repo, "crates/billing/Cargo.toml"), "[package]\nname = \"billing\"\n")
+	write(t, filepath.Join(repo, "crates/ledger/Cargo.toml"), "[package]\nname = \"ledger\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "REQ-1 workspace")
+	write(t, filepath.Join(repo, "crates/billing/src.rs"), "x")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "Add invoices", "-m", "Implements REQ-7 and REQ-8.")
+	write(t, filepath.Join(repo, "crates/ledger/src.rs"), "x")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "no id here")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		RequirementHistory struct {
+			Source  string
+			Partial bool
+		}
+		Units []struct {
+			Requirements []struct {
+				ID, Source string
+				Commits    []string
+			}
+			Components []struct {
+				Key          string
+				Requirements []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	if m.RequirementHistory.Source != "commit" || !m.RequirementHistory.Partial {
+		t.Fatalf("%+v", m.RequirementHistory)
+	}
+	u := m.Units[0]
+	ids := ""
+	for _, r := range u.Requirements {
+		if r.Source != "commit" || len(r.Commits) != 1 {
+			t.Fatalf("%+v", r)
+		}
+		ids += r.ID + " "
+	}
+	if ids != "REQ-1 REQ-7 REQ-8 " {
+		t.Fatal(ids)
+	}
+	for _, c := range u.Components {
+		got := ""
+		for _, r := range c.Requirements {
+			got += r.ID + " "
+		}
+		want := map[string]string{"acme/orders/crates/billing": "REQ-1 REQ-7 REQ-8 ", "acme/orders/crates/ledger": "REQ-1 "}[c.Key]
+		if got != want {
+			t.Fatalf("%s: %q want %q", c.Key, got, want)
+		}
+	}
+	page, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if !strings.Contains(string(page), "Requirement history") {
+		t.Fatal(string(page))
+	}
+}
+
+func TestNoPatternMeansNoRequirementHistory(t *testing.T) {
+	root, ws, _ := fixture(t)
+	atlas(root, ws)
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if !strings.Contains(string(raw), `"requirementHistory": null`) {
+		t.Fatal(string(raw))
+	}
+}
+
+func TestInvalidRequirementPatternIsReported(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: '['\n")
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "requirements.pattern") {
+		t.Fatal(code, err)
 	}
 }
 

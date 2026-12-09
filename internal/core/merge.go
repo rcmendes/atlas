@@ -3,6 +3,7 @@ package core
 import (
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,7 +16,12 @@ type MapUnit struct {
 	Kind        domain.UnitKind       `json:"kind"`
 	Repository  domain.RepositoryName `json:"repository"`
 	Path        string                `json:"path"`
-	Facts       []domain.UnitFact     `json:"facts"`
+	// Owner comes from the Descriptor, then CODEOWNERS, else stays blank.
+	Owner   string   `json:"owner,omitempty"`
+	Domains []string `json:"domains,omitempty"`
+	// Conflicts are disagreements between Extractors that no Descriptor settles.
+	Conflicts []Conflict        `json:"conflicts"`
+	Facts     []domain.UnitFact `json:"facts"`
 
 	Components []domain.Component `json:"components"`
 	// DependsOn are Depends on Relationships to Units that provide the dependency inside the Workspace.
@@ -23,7 +29,8 @@ type MapUnit struct {
 	ExternalLibraries []ExternalLibrary `json:"externalLibraries"`
 	UnresolvedUses    []UnresolvedUse   `json:"unresolvedUses"`
 
-	Interfaces []domain.Interface `json:"interfaces"`
+	Requirements []domain.RequirementEntry `json:"requirements"`
+	Interfaces   []domain.Interface        `json:"interfaces"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
 }
@@ -34,6 +41,19 @@ type Call struct {
 	To         domain.UnitKey    `json:"to"`
 	Via        string            `json:"via"`
 	Provenance domain.Provenance `json:"provenance"`
+}
+
+// Conflict flags that two Extractors of the same tier state different values for a field; Chosen is what the Map shows.
+type Conflict struct {
+	Field  string  `json:"field"`
+	Chosen string  `json:"chosen"`
+	Claims []Claim `json:"claims"`
+}
+
+type Claim struct {
+	Value     string `json:"value"`
+	Extractor string `json:"extractor"`
+	Location  string `json:"location"`
 }
 
 type DependsOn struct {
@@ -77,10 +97,34 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 	return false
 }
 
-// MergeFacts merges facts by Unit key; Extracted beats Inferred for name and kind. Output order is deterministic.
-// Dependencies are classified with c, and Internal ones are resolved to the Unit providing the package by name
-// (a Unit's display name or one of its Components' names).
-// shortcut: no Descriptor tier and no conflict flagging yet; add with the Descriptor reader.
+var rank = map[domain.Provenance]int{domain.Descriptor: 0, domain.Extracted: 1, domain.Inferred: 2}
+
+// pick takes a field from the highest-precedence fact that states it (fs is sorted by precedence). Different values
+// in that tier, with no Descriptor above them, are flagged as a Conflict.
+func pick(fs []domain.UnitFact, field string, get func(domain.UnitFact) string) (string, *Conflict) {
+	var claims []Claim
+	vals := map[string]bool{}
+	tier := -1
+	for _, f := range fs {
+		if v := get(f); v != "" && (tier < 0 || rank[f.Provenance] == tier) {
+			tier = rank[f.Provenance]
+			claims = append(claims, Claim{v, f.Source.Extractor, f.Source.Location})
+			vals[v] = true
+		}
+	}
+	if len(claims) == 0 {
+		return "", nil
+	}
+	if tier == rank[domain.Descriptor] || len(vals) < 2 {
+		return claims[0].Value, nil
+	}
+	return claims[0].Value, &Conflict{Field: field, Chosen: claims[0].Value, Claims: claims}
+}
+
+// MergeFacts merges facts by Unit key. For every field the precedence is Descriptor, then Extracted, then Inferred;
+// a Descriptor can also remove Units and Components. Dependencies are classified with c, and Internal ones are
+// resolved to the Unit providing the package by name (a Unit's display name or one of its Components' names).
+// Output order is deterministic.
 func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	byKey := map[domain.UnitKey][]domain.UnitFact{}
 	for _, f := range facts {
@@ -94,22 +138,61 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		}
 	}
 	for key, fs := range byKey {
-		sort.SliceStable(fs, func(i, j int) bool {
-			return fs[i].Provenance == domain.Extracted && fs[j].Provenance != domain.Extracted
-		})
-		b := fs[0]
-		u := MapUnit{Key: key, DisplayName: b.DisplayName, Kind: b.Kind, Repository: b.Source.Repository, Path: b.Path, Facts: fs,
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Interfaces: []domain.Interface{}, Calls: []Call{}}
-		provide(b.DisplayName, key)
-		seen := map[domain.ComponentKey]bool{}
+		removed := false
 		for _, f := range fs {
+			removed = removed || f.Removed
+		}
+		if removed {
+			continue
+		}
+		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
+		b := fs[0]
+		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}}
+		for _, p := range []struct {
+			field string
+			get   func(domain.UnitFact) string
+			set   func(string)
+		}{
+			{"displayName", func(f domain.UnitFact) string { return f.DisplayName }, func(v string) { u.DisplayName = v }},
+			{"kind", func(f domain.UnitFact) string { return string(f.Kind) }, func(v string) { u.Kind = domain.UnitKind(v) }},
+			{"owner", func(f domain.UnitFact) string { return f.Owner }, func(v string) { u.Owner = v }},
+		} {
+			v, conflict := pick(fs, p.field, p.get)
+			p.set(v)
+			if conflict != nil {
+				u.Conflicts = append(u.Conflicts, *conflict)
+			}
+		}
+		provide(u.DisplayName, key)
+		comps := map[domain.ComponentKey]*domain.Component{}
+		gone := map[domain.ComponentKey]bool{}
+		for _, f := range fs {
+			u.Domains = appendNew(u.Domains, f.Domains...)
 			for _, comp := range f.Components {
-				if !seen[comp.Key] {
-					seen[comp.Key] = true
-					u.Components = append(u.Components, comp)
-					provide(comp.DisplayName, key)
+				gone[comp.Key] = gone[comp.Key] || comp.Removed
+				if cur := comps[comp.Key]; cur == nil {
+					comp := comp
+					comps[comp.Key] = &comp
+				} else {
+					if cur.DisplayName == "" {
+						cur.DisplayName = comp.DisplayName
+					}
+					cur.Domains = appendNew(cur.Domains, comp.Domains...)
 				}
 			}
+		}
+		sort.Strings(u.Domains)
+		for k, comp := range comps {
+			if gone[k] {
+				continue
+			}
+			if comp.DisplayName == "" {
+				comp.DisplayName = path.Base(comp.Path)
+			}
+			sort.Strings(comp.Domains)
+			u.Components = append(u.Components, *comp)
+			provide(comp.DisplayName, key)
 		}
 		sort.Slice(u.Components, func(i, j int) bool { return u.Components[i].Key < u.Components[j].Key })
 		units = append(units, u)
@@ -225,4 +308,13 @@ func stem(name string) string {
 func internalHost(h string) bool {
 	return !strings.Contains(h, ".") || strings.HasSuffix(h, ".svc") || strings.HasSuffix(h, ".local") ||
 		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".svc.cluster.local")
+}
+
+func appendNew(dst []string, vs ...string) []string {
+	for _, v := range vs {
+		if !slices.Contains(dst, v) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
 }

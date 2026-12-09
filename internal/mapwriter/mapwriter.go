@@ -15,13 +15,20 @@ type Repository struct {
 	Name          domain.RepositoryName `json:"name"`
 	DefaultBranch string                `json:"defaultBranch"`
 	SHA           string                `json:"sha"`
+	Knowledge     bool                  `json:"knowledge,omitempty"`
+}
+
+// History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
+type History struct {
+	Source  domain.RequirementSource `json:"source"`
+	Partial bool                     `json:"partial"`
 }
 
 // UnitFile is the page name of a Unit: its key with / replaced by __.
 func UnitFile(k domain.UnitKey) string { return strings.ReplaceAll(string(k), "/", "__") + ".md" }
 
 // Write puts map.json, INDEX.md and units/<unit>.md into dir. Output is deterministic (no timestamps).
-func Write(dir string, repos []Repository, units []core.MapUnit) error {
+func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) error {
 	if err := os.MkdirAll(filepath.Join(dir, "units"), 0o755); err != nil {
 		return err
 	}
@@ -31,7 +38,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 	if units == nil {
 		units = []core.MapUnit{}
 	}
-	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units}, "", "  ")
+	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units, "requirementHistory": hist}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -48,9 +55,29 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 	}
 	for _, u := range units {
 		var b strings.Builder
-		fmt.Fprintf(&b, "# %s\n\n- Key: `%s`\n- Kind: %s\n- Repository: %s\n\n## Facts\n\n", u.DisplayName, u.Key, u.Kind, u.Repository)
+		fmt.Fprintf(&b, "# %s\n\n- Key: `%s`\n- Kind: %s\n- Repository: %s\n", u.DisplayName, u.Key, u.Kind, u.Repository)
+		if u.Owner != "" {
+			fmt.Fprintf(&b, "- Owner: %s\n", u.Owner)
+		}
+		if len(u.Domains) > 0 {
+			fmt.Fprintf(&b, "- Domains: %s\n", strings.Join(u.Domains, ", "))
+		}
+		if len(u.Conflicts) > 0 {
+			b.WriteString("\n## Conflicts\n\n")
+			for _, c := range u.Conflicts {
+				fmt.Fprintf(&b, "- **%s** is disputed, showing `%s`; fix it with a Descriptor:\n", c.Field, c.Chosen)
+				for _, cl := range c.Claims {
+					fmt.Fprintf(&b, "  - `%s` per %s (%s)\n", cl.Value, cl.Extractor, cl.Location)
+				}
+			}
+		}
+		b.WriteString("\n## Facts\n\n")
 		for _, f := range u.Facts {
-			fmt.Fprintf(&b, "- %s: unit `%s` from %s (%s) at %s@%s\n", f.Provenance, f.DisplayName, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
+			what := "unit `" + f.DisplayName + "`"
+			if f.DisplayName == "" {
+				what = "owner `" + f.Owner + "`"
+			}
+			fmt.Fprintf(&b, "- %s: %s from %s (%s) at %s@%s\n", f.Provenance, what, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
 		}
 		section := func(title string, n int, line func(i int) string) {
 			if n == 0 {
@@ -62,7 +89,8 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 			}
 		}
 		section("Components", len(u.Components), func(i int) string {
-			return fmt.Sprintf("`%s` (%s)", u.Components[i].Key, u.Components[i].DisplayName)
+			c := u.Components[i]
+			return fmt.Sprintf("`%s` (%s)%s", c.Key, c.DisplayName, reqList(c.Requirements))
 		})
 		section("Interfaces", len(u.Interfaces), func(i int) string {
 			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
@@ -70,6 +98,11 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 		section("Calls", len(u.Calls), func(i int) string {
 			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
 		})
+		if hist != nil {
+			section("Requirement history", len(u.Requirements), func(i int) string {
+				return reqList(u.Requirements[i : i+1])[2:]
+			})
+		}
 		section("Depends on", len(u.DependsOn), func(i int) string {
 			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
 		})
@@ -84,4 +117,15 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 		}
 	}
 	return nil
+}
+
+func reqList(rs []domain.RequirementEntry) string {
+	var parts []string
+	for _, r := range rs {
+		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, strings.Join(r.Commits, ", ")))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(parts, "; ")
 }

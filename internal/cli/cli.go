@@ -11,8 +11,12 @@ import (
 	"strings"
 
 	"github.com/apoema/atlas/internal/adapters/cargo"
+	"github.com/apoema/atlas/internal/adapters/codeowners"
+	"github.com/apoema/atlas/internal/adapters/descriptor"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
+	"github.com/apoema/atlas/internal/adapters/gomod"
 	"github.com/apoema/atlas/internal/adapters/httpuse"
+	"github.com/apoema/atlas/internal/adapters/npm"
 	"github.com/apoema/atlas/internal/adapters/openapi"
 	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/config"
@@ -22,8 +26,9 @@ import (
 	"github.com/apoema/atlas/internal/ports"
 )
 
-func extractors() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, pub.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
+// extractors is a variable so tests can add a second Extractor.
+var extractors = func() []ports.Extractor {
+	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
@@ -63,6 +68,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	var facts []domain.UnitFact
 	var repos []mapwriter.Repository
 	var missing []string
+	commits := map[domain.RepositoryName][]domain.Commit{}
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
@@ -74,7 +80,19 @@ func scan(root, wsDir string, stderr io.Writer) error {
 			missing = append(missing, string(name))
 			continue
 		}
-		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA()})
+		desc, err := descriptor.Read(view)
+		if err != nil {
+			return err
+		}
+		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge})
+		facts = append(facts, desc.Facts...)
+		if cfg.RequirementPattern != nil {
+			cs, err := view.Commits()
+			if err != nil {
+				return err
+			}
+			commits[name] = cs
+		}
 		for _, x := range extractors() {
 			fx, err := x.Extract(view, facts)
 			if err != nil {
@@ -84,7 +102,14 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		}
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
-	if err := mapwriter.Write(wsDir, repos, core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})); err != nil {
+	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	var hist *mapwriter.History
+	if cfg.RequirementPattern != nil {
+		core.AttachRequirements(units, commits, cfg.RequirementPattern)
+		// shortcut: commit messages only; pull request descriptions arrive with the gh reader, which makes this false.
+		hist = &mapwriter.History{Source: domain.CommitSource, Partial: true}
+	}
+	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
 	}
 	if len(missing) > 0 {
