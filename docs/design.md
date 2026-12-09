@@ -80,7 +80,7 @@ Ecosystem order:
 
 ## 10. How agents use it
 
-- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds, with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
+- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds (`--harness claude|codex|devin` limits which), with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
 - **Discovery**: read the Map index, pick candidate Units and Components, open their Unit profiles; end with the Repositories involved.
 - **Impact analysis**: direct users, plus indirect users up to two hops marked as such, plus Pins. Client libraries are see-through: their users count as direct users of the API they wrap ("via `orders-client` 2.3").
 - **Scope definition**: produces a Scope brief with five sections: Units and Components touched (modify, extend or new), Interfaces changed or added with their users, Entry points to start from, Repositories involved, and Unknowns (Unresolved uses, Stale unit profiles, Inferred facts relied on).
@@ -101,5 +101,5 @@ Go, shipped as one static binary (`go build`), tree-sitter (go-tree-sitter) for 
 ## 14. Unknowns
 
 - Where the reference Workspace deploys (no deploy workflow found); its Deployments stay unknown.
-- The skill folder each harness reads: Devin Desktop's docs list `~/.config/devin/skills/`, `.devin/skills/` and `.agents/skills/`; Codex's folder was not checked.
+- The skill folder each harness reads: Devin Desktop's docs list `~/.config/devin/skills/`, `.devin/skills/` and `.agents/skills/`; Codex reads personal skills from `~/.agents/skills/` (`~/.codex/skills/` is the deprecated legacy path, still read for backwards compatibility).
 - The work scenario has not been tested against real Repositories.

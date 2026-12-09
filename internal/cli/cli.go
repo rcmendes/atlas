@@ -61,7 +61,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name>")
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name>")
 	errNoMap = errors.New("no Map found: run atlas scan first")
 )
 
@@ -80,6 +80,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		rootAbs, _ := filepath.Abs(*root)
 		wsAbs, _ := filepath.Abs(*ws)
 		return scan(rootAbs, wsAbs, stderr)
+	case len(args) > 0 && args[0] == "repos":
+		fs := flag.NewFlagSet("repos", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		ws := fs.String("workspace", ".", "Workspace folder holding workspace.yaml")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return errUsage
+		}
+		wsAbs, _ := filepath.Abs(*ws)
+		return listRepos(wsAbs, stdout)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
 	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
@@ -107,6 +116,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return enrichApply(wsAbs, domain.UnitKey(unit), stdin)
 	}
 	return errUsage
+}
+
+// listRepos prints the remote URL of each Repository in the Workspace, one per line, for scripts that clone them.
+func listRepos(ws string, stdout io.Writer) error {
+	cfg, err := config.Load(ws)
+	if err != nil {
+		return err
+	}
+	for _, u := range cfg.RemoteURLs {
+		fmt.Fprintln(stdout, u)
+	}
+	return nil
 }
 
 type pendingUnit struct {
