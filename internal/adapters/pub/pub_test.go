@@ -35,6 +35,11 @@ func TestFlutterAppIsAppAndPackageIsLibrary(t *testing.T) {
 	if got[1].Source != (domain.Source{Repository: "acme/mobile", SHA: "abc", Extractor: "pub", Location: "pubspec.yaml"}) {
 		t.Fatalf("%+v", got[1].Source)
 	}
+	for i, want := range []string{"shop_ui", "shop_app"} {
+		if got[i].Provides[0].Kind != domain.Package || got[i].Provides[0].Name != want {
+			t.Fatalf("%+v", got[i].Provides)
+		}
+	}
 }
 
 func TestGitPathAndRegistryDependencies(t *testing.T) {

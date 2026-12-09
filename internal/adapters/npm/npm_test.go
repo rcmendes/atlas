@@ -1,6 +1,7 @@
 package npm_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/apoema/atlas/internal/adapters/npm"
@@ -37,6 +38,10 @@ func TestSinglePackageIsOneUnit(t *testing.T) {
 	if d := deps(got[0])["react"]; d.Kind != domain.RegistryDependency || d.Pin != "^18" {
 		t.Fatalf("%+v", d)
 	}
+	if len(got[0].Provides) != 1 || got[0].Provides[0].Kind != domain.Package || got[0].Provides[0].Name != "web" ||
+		got[0].Provides[0].Provenance != domain.Extracted || got[0].Provides[0].Source.Extractor != "npm" {
+		t.Fatalf("%+v", got[0].Provides)
+	}
 }
 
 func TestBinMakesTool(t *testing.T) {
@@ -66,6 +71,14 @@ func TestNodeWorkspaceArrayMembersBecomeComponents(t *testing.T) {
 	d := deps(u)
 	if d["@acme/billing"].Kind != domain.PathDependency || d["@acme/billing"].Component != "acme/web/packages/api" || d["zod"].Pin != "3" {
 		t.Fatalf("%+v", d)
+	}
+	var provided []string
+	for _, in := range u.Provides {
+		provided = append(provided, in.Name)
+	}
+	// The root package and each named workspace member are provided packages; the nameless one is not.
+	if !reflect.DeepEqual(provided, []string{"root", "@acme/api", "@acme/billing"}) {
+		t.Fatalf("%+v", u.Provides)
 	}
 }
 
