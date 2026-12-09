@@ -1,0 +1,51 @@
+package gitrepo
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func commit(t *testing.T, dir, file, msg string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(msg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, "add", ".")
+	run(t, dir, "commit", "-q", "-m", msg)
+}
+
+func TestOpenDoesNotFallBackToCurrentBranch(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "feature")
+	commit(t, dir, "a.txt", "init")
+	if _, err := Open(dir, "acme/orders"); err == nil || !strings.Contains(err.Error(), "acme/orders") {
+		t.Fatal("expected error naming the Repository, got", err)
+	}
+}
+
+func TestOpenUsesLocalMainEvenWhenAnotherBranchIsCheckedOut(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	commit(t, dir, "a.txt", "init")
+	run(t, dir, "checkout", "-q", "-b", "feature")
+	commit(t, dir, "b.txt", "feat")
+	r, err := Open(dir, "acme/orders")
+	if err != nil || r.DefaultBranch != "main" || len(r.Files()) != 1 {
+		t.Fatal(err, r)
+	}
+}

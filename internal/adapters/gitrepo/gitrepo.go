@@ -26,12 +26,20 @@ func git(dir string, args ...string) (string, error) {
 
 var envRe = regexp.MustCompile(`(^|/)\.env(\.|$)`)
 
-// Open reads dir's default branch (origin/HEAD, else the current branch). It never lists .env files.
+// Open reads dir's default branch: origin/HEAD, else a local main or master; never the current branch.
+// It never lists .env files.
 func Open(dir string, name domain.RepositoryName) (*Repository, error) {
 	branch, err := git(dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
-		if branch, err = git(dir, "symbolic-ref", "--short", "HEAD"); err != nil {
-			return nil, fmt.Errorf("%s: cannot determine default branch: %w", dir, err)
+		branch = ""
+		for _, b := range []string{"main", "master"} {
+			if _, err := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+b); err == nil {
+				branch = b
+				break
+			}
+		}
+		if branch == "" {
+			return nil, fmt.Errorf("%s: cannot determine default branch (no origin/HEAD, local main or master)", name)
 		}
 	}
 	sha, err := git(dir, "rev-parse", branch)

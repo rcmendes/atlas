@@ -44,8 +44,8 @@ var extractors = func() []ports.Extractor {
 }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
-var pullRequests = func(name domain.RepositoryName) ([]ports.PullRequest, error) {
-	return ghpr.Reader{}.MergedPullRequests(name)
+var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRequest, error) {
+	return ghpr.Reader{}.MergedPullRequests(name, base)
 }
 
 // Run executes the CLI on the process's stdin and stdout and returns the exit code.
@@ -301,7 +301,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		repos = append(repos, repo)
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
-			if prs, err := pullRequests(name); err == nil {
+			if prs, err := pullRequests(name, view.DefaultBranch); err == nil {
 				for _, pr := range prs {
 					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Body, Files: pr.Files, PR: pr.Number})
 				}
