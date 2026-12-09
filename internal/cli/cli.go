@@ -322,20 +322,22 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		repos = append(repos, repo)
 		facts = append(facts, desc.Facts...)
 		if cfg.RequirementPattern != nil {
+			// Pull request titles and bodies are read when GitHub access works; default-branch commit
+			// messages are always read too, so IDs cited only by direct pushes are not lost.
 			if prs, err := pullRequests(name, view.DefaultBranch); err == nil {
 				for _, pr := range prs {
-					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Body, Files: pr.Files, PR: pr.Number})
+					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
 				}
 				viaPR++
 			} else {
 				fmt.Fprintf(stderr, "%s: pull request history unavailable (%v); using commit messages, so its Requirement history is partial\n", name, err)
-				cs, err := view.Commits()
-				if err != nil {
-					return err
-				}
-				commits[name] = cs
 				viaCommit++
 			}
+			cs, err := view.Commits()
+			if err != nil {
+				return err
+			}
+			commits[name] = append(commits[name], cs...)
 		}
 		xs := append(extractors(), conventions.Extractor{Rules: cfg.Conventions})
 		sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
@@ -367,18 +369,43 @@ func scan(root, wsDir string, stderr io.Writer) error {
 	var hist *mapwriter.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		hist = &mapwriter.History{Source: domain.CommitSource, Partial: viaCommit > 0}
-		switch {
-		case viaCommit == 0 && viaPR > 0:
-			hist.Source = domain.PullRequestSource
-		case viaPR > 0:
-			hist.Source = domain.MixedSource
-		}
+		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0}
 	}
 	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
 		return err
 	}
 	return nil
+}
+
+// requirementSource reports where the attached Requirement entries came from. Pull request and commit
+// citations now mix inside one Repository, so mixed means both kinds appear; with no citations it falls
+// back to which readers ran (pull request access adds commit messages on top of pull requests).
+func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.RequirementSource {
+	sawCommit, sawPR := false, false
+	for _, u := range units {
+		for _, r := range u.Requirements {
+			sawCommit = sawCommit || r.Source == domain.CommitSource
+			sawPR = sawPR || r.Source == domain.PullRequestSource
+		}
+		for _, c := range u.Components {
+			for _, r := range c.Requirements {
+				sawCommit = sawCommit || r.Source == domain.CommitSource
+				sawPR = sawPR || r.Source == domain.PullRequestSource
+			}
+		}
+	}
+	switch {
+	case sawCommit && sawPR:
+		return domain.MixedSource
+	case sawPR:
+		return domain.PullRequestSource
+	case sawCommit:
+		return domain.CommitSource
+	case viaCommit > 0:
+		return domain.CommitSource
+	default:
+		return domain.MixedSource
+	}
 }
 
 func rootDocs(v ports.RepositoryView) []string {
