@@ -51,3 +51,80 @@ func TestMergeResolvesExternalAndUnresolvedAndComponentProviders(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 }
+
+func fact(key domain.UnitKey, p domain.Provenance, extractor, name string, kind domain.UnitKind) domain.UnitFact {
+	return domain.UnitFact{UnitKey: key, DisplayName: name, Kind: kind, Provenance: p, Source: domain.Source{Repository: "acme/r", Extractor: extractor}}
+}
+
+func only(t *testing.T, us []core.MapUnit) core.MapUnit {
+	t.Helper()
+	if len(us) != 1 {
+		t.Fatalf("%+v", us)
+	}
+	return us[0]
+}
+
+func TestPrecedenceHoldsPerFieldDescriptorThenExtractedThenInferred(t *testing.T) {
+	desc := fact("acme/r", domain.Descriptor, "descriptor", "Nice name", "")
+	desc.Owner = "team-d"
+	ext := fact("acme/r", domain.Extracted, "cargo", "crate", domain.Library)
+	ext.Owner = "team-c"
+	inf := fact("acme/r", domain.Inferred, "heur", "guess", domain.Tool)
+	inf.Owner = "team-i"
+	u := only(t, core.MergeFacts([]domain.UnitFact{inf, ext, desc}, core.Classifier{}))
+	if u.DisplayName != "Nice name" || u.Kind != domain.Library || u.Owner != "team-d" || len(u.Conflicts) != 0 {
+		t.Fatalf("%+v", u)
+	}
+	ext.Owner = ""
+	if u := only(t, core.MergeFacts([]domain.UnitFact{inf, ext}, core.Classifier{})); u.Kind != domain.Library || u.Owner != "team-i" {
+		t.Fatalf("%+v", u)
+	}
+	if u := only(t, core.MergeFacts([]domain.UnitFact{fact("acme/r", domain.Extracted, "cargo", "crate", domain.Library)}, core.Classifier{})); u.Owner != "" {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestExtractorsDisagreeingIsFlaggedUnlessDescriptorSettlesIt(t *testing.T) {
+	a := fact("acme/r", domain.Extracted, "cargo", "crate", domain.Library)
+	b := fact("acme/r", domain.Extracted, "docker", "crate", domain.Service)
+	u := only(t, core.MergeFacts([]domain.UnitFact{a, b}, core.Classifier{}))
+	want := core.Conflict{Field: "kind", Chosen: "Library", Claims: []core.Claim{{Value: "Library", Extractor: "cargo"}, {Value: "Service", Extractor: "docker"}}}
+	if !reflect.DeepEqual(u.Conflicts, []core.Conflict{want}) {
+		t.Fatalf("%+v", u.Conflicts)
+	}
+	d := fact("acme/r", domain.Descriptor, "descriptor", "", domain.Service)
+	if u := only(t, core.MergeFacts([]domain.UnitFact{a, b, d}, core.Classifier{})); u.Kind != domain.Service || len(u.Conflicts) != 0 {
+		t.Fatalf("%+v", u)
+	}
+	// An Inferred value never conflicts with an Extracted one: precedence settles it.
+	i := fact("acme/r", domain.Inferred, "heur", "crate", domain.Tool)
+	if u := only(t, core.MergeFacts([]domain.UnitFact{a, i}, core.Classifier{})); len(u.Conflicts) != 0 {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestDescriptorAddsRenamesAndRemovesUnitsAndComponents(t *testing.T) {
+	comp := func(p domain.Provenance, k, name string, removed bool) domain.Component {
+		return domain.Component{Key: domain.ComponentKey("acme/r/" + k), Path: k, DisplayName: name, Provenance: p, Removed: removed}
+	}
+	ext := fact("acme/r", domain.Extracted, "cargo", "crate", domain.Library)
+	ext.Components = []domain.Component{comp(domain.Extracted, "a", "a", false), comp(domain.Extracted, "b", "b", false)}
+	d := fact("acme/r", domain.Descriptor, "descriptor", "", "")
+	d.Components = []domain.Component{comp(domain.Descriptor, "a", "Alpha", false), comp(domain.Descriptor, "b", "", true), comp(domain.Descriptor, "c", "", false)}
+	d.Components[0].Domains = []string{"Payments"}
+	gone := fact("acme/gone", domain.Extracted, "cargo", "gone", domain.Library)
+	gone2 := fact("acme/gone", domain.Descriptor, "descriptor", "", "")
+	gone2.Removed = true
+	added := fact("acme/new", domain.Descriptor, "descriptor", "New", domain.App)
+	us := core.MergeFacts([]domain.UnitFact{ext, d, gone, gone2, added}, core.Classifier{})
+	if len(us) != 2 || us[0].Key != "acme/new" || us[0].Kind != domain.App {
+		t.Fatalf("%+v", us)
+	}
+	var names []string
+	for _, c := range us[1].Components {
+		names = append(names, c.DisplayName)
+	}
+	if !reflect.DeepEqual(names, []string{"Alpha", "c"}) || !reflect.DeepEqual(us[1].Components[0].Domains, []string{"Payments"}) {
+		t.Fatalf("%+v", us[1].Components)
+	}
+}

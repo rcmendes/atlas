@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/apoema/atlas/internal/adapters/cargo"
+	"github.com/apoema/atlas/internal/adapters/codeowners"
+	"github.com/apoema/atlas/internal/adapters/descriptor"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
 	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/config"
@@ -20,8 +22,9 @@ import (
 	"github.com/apoema/atlas/internal/ports"
 )
 
-func extractors() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, pub.Extractor{}}
+// extractors is a variable so tests can add a second Extractor.
+var extractors = func() []ports.Extractor {
+	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, pub.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
@@ -72,7 +75,12 @@ func scan(root, wsDir string, stderr io.Writer) error {
 			missing = append(missing, string(name))
 			continue
 		}
-		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA()})
+		desc, err := descriptor.Read(view)
+		if err != nil {
+			return err
+		}
+		repos = append(repos, mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: desc.Knowledge})
+		facts = append(facts, desc.Facts...)
 		for _, x := range extractors() {
 			fx, err := x.Extract(view, facts)
 			if err != nil {
