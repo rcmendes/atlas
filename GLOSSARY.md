@@ -18,6 +18,14 @@ _Avoid_: Repo (in prose), project, codebase
 A deployable or consumable piece of software at the level of a service or application: the thing a Repository's code *is*. A Repository holds one or more Units, and one Unit can span several Repositories (for example, its code in one and its Deployment in another). Short form: **Unit**.
 _Avoid_: Component (reserved for a part *inside* a Unit, as in C4), module, project, system, app (as a generic term)
 
+**Unit key**:
+What identifies a Unit across the Workspace: its Repository's remote name plus the path inside that Repository, such as `acme/platform/libs/billing-client`. When a Unit moves, its old key is kept as an alias.
+_Avoid_: ID, slug, name (as an identifier)
+
+**Display name**:
+The human-friendly name of a Unit, such as its package name. It need not be unique.
+_Avoid_: Title, label
+
 **Unit kind**:
 The category of a Unit: Service, Library, Tool or App.
 _Avoid_: Type, flavor
