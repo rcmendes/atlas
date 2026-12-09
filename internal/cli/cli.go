@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/codeowners"
 	"github.com/apoema/atlas/internal/adapters/descriptor"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
+	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -23,7 +24,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor.
 var extractors = func() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}}
+	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, pub.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
