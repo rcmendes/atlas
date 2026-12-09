@@ -113,3 +113,9 @@ func IsOpenAPIDoc(file string) bool {
 	}
 	return false
 }
+
+// IsDockerfile says whether a path is named like a Dockerfile.
+func IsDockerfile(file string) bool {
+	b := path.Base(file)
+	return b == "Dockerfile" || strings.HasPrefix(b, "Dockerfile.") || strings.HasSuffix(b, ".Dockerfile")
+}

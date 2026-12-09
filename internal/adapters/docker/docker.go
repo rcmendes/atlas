@@ -1,9 +1,6 @@
 package docker
 
 import (
-	"path"
-	"strings"
-
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/ports"
 )
@@ -14,16 +11,11 @@ type Extractor struct{}
 func (Extractor) Name() string       { return "dockerfile" }
 func (Extractor) Stage() ports.Stage { return ports.Deployment }
 
-func isDockerfile(file string) bool {
-	b := path.Base(file)
-	return b == "Dockerfile" || strings.HasPrefix(b, "Dockerfile.") || strings.HasSuffix(b, ".Dockerfile")
-}
-
 func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
 	var out []domain.UnitFact
 	seen := map[domain.UnitKey]bool{}
 	for _, file := range v.Files() {
-		if !isDockerfile(file) {
+		if !ports.IsDockerfile(file) {
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)
