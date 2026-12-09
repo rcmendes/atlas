@@ -12,6 +12,7 @@ import (
 
 	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/adapters/gitrepo"
+	"github.com/apoema/atlas/internal/adapters/gomod"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -20,7 +21,7 @@ import (
 )
 
 func extractors() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}}
+	xs := []ports.Extractor{cargo.Extractor{}, gomod.Extractor{}}
 	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 	return xs
 }
