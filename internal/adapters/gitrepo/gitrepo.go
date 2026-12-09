@@ -86,6 +86,9 @@ func (r *Repository) Commits() ([]domain.Commit, error) {
 	var cs []domain.Commit
 	for _, rec := range strings.Split(string(out), "\x1e")[1:] {
 		p := strings.SplitN(rec, "\x1f", 3)
+		if len(p) < 3 {
+			continue
+		}
 		c := domain.Commit{SHA: p[0], Message: p[1]}
 		for _, f := range strings.Split(p[2], "\n") {
 			if f != "" {
