@@ -2,6 +2,7 @@ package ports
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/apoema/atlas/internal/domain"
 )
@@ -52,4 +53,17 @@ func (t FileTree) Files() []string {
 func (t FileTree) Read(p string) ([]byte, bool) {
 	s, ok := t.Tree[p]
 	return []byte(s), ok
+}
+
+// UnitOf finds the Unit of repo in prior whose folder holds file: the one with the longest path.
+func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (domain.UnitFact, bool) {
+	var best domain.UnitFact
+	found := false
+	for _, u := range prior {
+		in := u.Source.Repository == repo && (u.Path == "" || strings.HasPrefix(file, u.Path+"/"))
+		if in && (!found || len(u.Path) > len(best.Path)) {
+			best, found = u, true
+		}
+	}
+	return best, found
 }

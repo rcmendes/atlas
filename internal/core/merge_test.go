@@ -51,3 +51,25 @@ func TestMergeResolvesExternalAndUnresolvedAndComponentProviders(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 }
+
+func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
+	src := func(r domain.RepositoryName) domain.Source { return domain.Source{Repository: r} }
+	billing := domain.UnitFact{UnitKey: "acme/billing", DisplayName: "billing-core", Provenance: domain.Extracted, Source: src("acme/billing"),
+		Provides: []domain.Interface{{Kind: domain.HTTP, Name: "Billing API", BaseHosts: []domain.Host{"pay.acme.io"}}}}
+	orders := domain.UnitFact{UnitKey: "acme/orders", DisplayName: "orders", Provenance: domain.Extracted, Source: src("acme/orders"),
+		Uses: []domain.InterfaceUse{
+			{Kind: domain.HostUse, Name: "pay.acme.io"},
+			{Kind: domain.EnvVarUse, Name: "BILLING_SERVICE_URL"},
+			{Kind: domain.EnvVarUse, Name: "SHIPPING_URL"},
+			{Kind: domain.HostUse, Name: "api.stripe.com"},
+		}}
+	got := core.MergeFacts([]domain.UnitFact{billing, orders}, core.Classifier{})
+	o := got[1]
+	want := []core.Call{
+		{To: "acme/billing", Via: "BILLING_SERVICE_URL", Provenance: domain.Inferred},
+		{To: "acme/billing", Via: "pay.acme.io", Provenance: domain.Extracted},
+	}
+	if !reflect.DeepEqual(o.Calls, want) || len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "SHIPPING_URL" || len(got[0].Interfaces) != 1 {
+		t.Fatalf("%+v", o)
+	}
+}

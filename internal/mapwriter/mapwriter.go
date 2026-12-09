@@ -64,6 +64,12 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 		section("Components", len(u.Components), func(i int) string {
 			return fmt.Sprintf("`%s` (%s)", u.Components[i].Key, u.Components[i].DisplayName)
 		})
+		section("Interfaces", len(u.Interfaces), func(i int) string {
+			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
+		})
+		section("Calls", len(u.Calls), func(i int) string {
+			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
+		})
 		section("Depends on", len(u.DependsOn), func(i int) string {
 			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
 		})

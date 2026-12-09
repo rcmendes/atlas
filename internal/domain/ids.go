@@ -73,3 +73,30 @@ func ComponentKeyOf(unit UnitKey, path string) (ComponentKey, error) {
 	k, err := UnitKeyFrom(string(unit) + "/" + path)
 	return ComponentKey(k), err
 }
+
+// Host is a lower-case host name without scheme, port, credentials or path.
+type Host string
+
+var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$`)
+
+// HostFrom validates and lower-cases a host name.
+func HostFrom(s string) (Host, error) {
+	h := strings.ToLower(s)
+	if !hostRe.MatchString(h) {
+		return "", fmt.Errorf("invalid host %q", s)
+	}
+	return Host(h), nil
+}
+
+// EnvVarName is an environment variable name such as BILLING_SERVICE_URL.
+type EnvVarName string
+
+var envVarRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`)
+
+// EnvVarNameFrom validates an env var name.
+func EnvVarNameFrom(s string) (EnvVarName, error) {
+	if !envVarRe.MatchString(s) {
+		return "", fmt.Errorf("invalid env var name %q", s)
+	}
+	return EnvVarName(s), nil
+}
