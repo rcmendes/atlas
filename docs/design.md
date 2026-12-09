@@ -97,7 +97,7 @@ Ecosystem order:
 
 ## 13. Implementation
 
-Go, shipped as one static binary (`go build`), tree-sitter (go-tree-sitter) for source, distinct defined types with validating constructors for identifiers, ports and adapters with one adapter per Extractor.
+Go, shipped as one static binary (`go build`), tree-sitter (go-tree-sitter, per ADR-0005; not used yet) as the planned source parser, distinct defined types with validating constructors for identifiers, ports and adapters with one adapter per Extractor.
 
 ## 14. Unknowns
 
