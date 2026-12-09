@@ -163,6 +163,14 @@ _Avoid_: Guess, AI fact
 **Enrichment**:
 The pass that adds Inferred facts, such as Unit profiles, on top of the Extracted facts.
 
+**Extractor**:
+Atlas's support for one build system, framework or deployment tool: what turns that ecosystem's files into facts.
+_Avoid_: Parser, scanner, plugin, language support
+
+**Convention rule**:
+A declarative rule in a Workspace's configuration that turns a house file convention into facts, without writing an Extractor.
+_Avoid_: Custom rule, mapping
+
 ### Jobs
 
 **Discovery**:
