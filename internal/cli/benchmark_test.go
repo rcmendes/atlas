@@ -100,6 +100,86 @@ func TestBenchmarkHidesScoredRequirementFromHistory(t *testing.T) {
 	}
 }
 
+// prefixWorkspace writes a Map whose history mixes ID prefixes: PAY-9 and PAY-11 are neighbours of REQ-1.
+func prefixWorkspace(t *testing.T) string {
+	ws := t.TempDir()
+	req := func(ids ...domain.RequirementID) []domain.RequirementEntry {
+		es := []domain.RequirementEntry{}
+		for _, id := range ids {
+			es = append(es, domain.RequirementEntry{ID: id, Source: domain.CommitSource, Commits: []string{"c"}})
+		}
+		return es
+	}
+	units := []core.MapUnit{
+		{Key: "acme/pay", Repository: "acme/pay", Requirements: req("PAY-9", "PAY-11", "OTHER-1"),
+			Components: []domain.Component{{Key: "acme/pay:src", Path: "src", Requirements: req("PAY-9")}}},
+		{Key: "acme/req", Repository: "acme/req", Requirements: req("REQ-1")},
+	}
+	if err := mapwriter.Write(ws, nil, units, &mapwriter.History{Source: domain.CommitSource}); err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+func hiddenIDs(t *testing.T, ws, out string, args ...string) string {
+	t.Helper()
+	argv := append([]string{"hide"}, args...)
+	argv = append(argv, "--out", out, "--workspace", ws)
+	if code, _, e := bench(t, argv...); code != 0 {
+		t.Fatal(e)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestBenchmarkHidesPrefixAndMultipleIDs(t *testing.T) {
+	ws, out := prefixWorkspace(t), t.TempDir()
+	raw := hiddenIDs(t, ws, out, "REQ-1", "PAY-9", "--prefix", "PAY-")
+	for _, leaked := range []string{"REQ-1", "PAY-9", "PAY-11"} {
+		if strings.Contains(raw, leaked) {
+			t.Fatalf("%s still in hidden Map:\n%s", leaked, raw)
+		}
+	}
+	if !strings.Contains(raw, "OTHER-1") {
+		t.Fatal("unrelated Requirement was hidden")
+	}
+}
+
+func TestBenchmarkHideNeedsASselector(t *testing.T) {
+	ws := benchWorkspace(t)
+	if code, _, _ := bench(t, "hide", "--out", t.TempDir(), "--workspace", ws); code == 0 {
+		t.Fatal("expected usage error: no ID or prefix")
+	}
+}
+
+func TestBenchmarkSampleListsIDsOnly(t *testing.T) {
+	ws := benchWorkspace(t)
+	code, out, e := bench(t, "sample", "--workspace", ws)
+	if code != 0 {
+		t.Fatal(e)
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(out), &ids); err != nil || len(ids) != 2 || ids[0] != "REQ-1" || ids[1] != "REQ-2" {
+		t.Fatal(err, out)
+	}
+	code, out, e = bench(t, "sample", "--n", "1", "--workspace", ws)
+	if code != 0 {
+		t.Fatal(e)
+	}
+	ids = nil
+	if err := json.Unmarshal([]byte(out), &ids); err != nil || len(ids) != 1 {
+		t.Fatal(err, out)
+	}
+	// The sample is deterministic: the same n picks the same IDs.
+	_, again, _ := bench(t, "sample", "--n", "1", "--workspace", ws)
+	if again != out {
+		t.Fatal("sample is not deterministic")
+	}
+}
+
 func TestBenchmarkNeedsMapAndHistory(t *testing.T) {
 	if code, _, e := bench(t, "cases", "--workspace", t.TempDir()); code == 0 || !strings.Contains(e, "no Map") {
 		t.Fatal(code, e)
