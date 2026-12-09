@@ -31,7 +31,7 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 		Units []struct {
 			Key         string
 			Kind        string
-			Conflicts   []any
+			Conflicts   []map[string]any
 			Deployments []map[string]any
 			Bundles     []struct{ To string }
 			AffectedBy  []string
@@ -41,11 +41,14 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 	api, desktop, web := m.Units[0], m.Units[1], m.Units[2]
-	if api.Kind != "Service" || len(api.Conflicts) != 0 || len(api.Deployments) != 1 ||
+	// The Dockerfile settles the kind, but cargo-vs-dockerfile stays flagged as a kind Conflict.
+	if api.Kind != "Service" || len(api.Conflicts) != 1 || api.Conflicts[0]["field"] != "kind" ||
+		len(api.Deployments) != 1 ||
 		api.Deployments[0]["tool"] != "Docker" || api.Deployments[0]["unit"] != "acme/suite/api" {
 		t.Fatalf("%+v", api)
 	}
-	if desktop.Kind != "App" || len(desktop.Conflicts) != 0 || len(desktop.Bundles) != 1 || desktop.Bundles[0].To != "acme/suite/web" ||
+	if desktop.Kind != "App" || len(desktop.Conflicts) != 1 || desktop.Conflicts[0]["field"] != "kind" ||
+		len(desktop.Bundles) != 1 || desktop.Bundles[0].To != "acme/suite/web" ||
 		len(desktop.AffectedBy) != 1 || desktop.AffectedBy[0] != "acme/suite/web" || len(web.AffectedBy) != 0 {
 		t.Fatalf("%+v %+v", desktop, web)
 	}

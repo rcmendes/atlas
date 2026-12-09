@@ -44,6 +44,11 @@ func mergeDeploySignals(u *MapUnit, fs []domain.UnitFact) {
 		for k := range signalled {
 			u.Kind = k
 		}
-		u.Conflicts = slices.DeleteFunc(u.Conflicts, func(c Conflict) bool { return c.Field == "kind" })
+		// The signal settles the kind, but an Extractor-vs-Extractor dispute stays flagged; Chosen is what the Map shows.
+		for i := range u.Conflicts {
+			if u.Conflicts[i].Field == "kind" {
+				u.Conflicts[i].Chosen = string(u.Kind)
+			}
+		}
 	}
 }

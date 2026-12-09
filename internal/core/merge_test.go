@@ -103,6 +103,21 @@ func TestExtractorsDisagreeingIsFlaggedUnlessDescriptorSettlesIt(t *testing.T) {
 	}
 }
 
+func TestDeploySignalSettlesKindButKeepsExtractorConflict(t *testing.T) {
+	lib := fact("acme/r", domain.Extracted, "cargo", "crate", domain.Library)
+	svc := fact("acme/r", domain.Extracted, "dockerfile", "crate", domain.Service)
+	u := only(t, core.MergeFacts([]domain.UnitFact{lib, svc}, core.Classifier{}))
+	if u.Kind != domain.Service {
+		t.Fatalf("kind %s", u.Kind)
+	}
+	// The Dockerfile settles the kind, but cargo-vs-dockerfile stays flagged as a Conflict.
+	want := core.Conflict{Field: "kind", Chosen: "Service", Claims: []core.Claim{
+		{Value: "Library", Extractor: "cargo"}, {Value: "Service", Extractor: "dockerfile"}}}
+	if !reflect.DeepEqual(u.Conflicts, []core.Conflict{want}) {
+		t.Fatalf("%+v", u.Conflicts)
+	}
+}
+
 func TestDescriptorAddsRenamesAndRemovesUnitsAndComponents(t *testing.T) {
 	comp := func(p domain.Provenance, k, name string, removed bool) domain.Component {
 		return domain.Component{Key: domain.ComponentKey("acme/r/" + k), Path: k, DisplayName: name, Provenance: p, Removed: removed}
