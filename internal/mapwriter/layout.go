@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/apoema/atlas/internal/core"
+	"github.com/apoema/atlas/internal/domain"
 )
 
 // Map is what map.json holds.
@@ -33,8 +34,6 @@ func ReadPrevious(dir string) []core.MapUnit {
 	m, _ := Read(dir)
 	return m.Units
 }
-
-func pageName(s string) string { return strings.ReplaceAll(s, "/", "__") + ".md" }
 
 // writeLayout puts repositories/<name>.md and domains/<domain>.md into dir.
 func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
@@ -75,7 +74,7 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 			fmt.Fprintf(&b, "- [%s](../units/%s) (%s)\n", u.DisplayName, UnitFile(u.Key), u.Kind)
 		}
 		// Deployments held for Units elsewhere arrive with the Deployment Extractors.
-		if err := os.WriteFile(filepath.Join(dir, "repositories", pageName(string(r.Name))), []byte(b.String()), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "repositories", UnitFile(domain.UnitKey(r.Name))), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
 	}
@@ -118,7 +117,7 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 				b.WriteString("- " + it + "\n")
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, "domains", pageName(d)), []byte(b.String()), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "domains", UnitFile(domain.UnitKey(d))), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
 	}
