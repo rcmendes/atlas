@@ -53,7 +53,7 @@ func (r parsed) hasMember(dir string) bool {
 func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
 	var all []parsed
 	for _, file := range v.Files() {
-		if path.Base(file) != "Cargo.toml" {
+		if path.Base(file) != "Cargo.toml" || ports.Vendored(file) {
 			continue
 		}
 		raw, _ := v.Read(file)

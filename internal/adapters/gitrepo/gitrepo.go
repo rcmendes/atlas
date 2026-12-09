@@ -4,6 +4,7 @@ package gitrepo
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -29,6 +30,9 @@ var envRe = regexp.MustCompile(`(^|/)\.env(\.|$)`)
 // Open reads dir's default branch: origin/HEAD, else a local main or master; never the current branch.
 // It never lists .env files.
 func Open(dir string, name domain.RepositoryName) (*Repository, error) {
+	if !isTopLevel(dir) {
+		return nil, fmt.Errorf("%s: %s is not the top level of a git repository", name, dir)
+	}
 	branch, err := git(dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		branch = ""
@@ -100,4 +104,15 @@ func (r *Repository) TreeHash(path string) string {
 	}
 	h, _ := git(r.dir, "rev-parse", rev)
 	return h
+}
+
+// isTopLevel guards against a plain folder that sits inside some other git repository.
+func isTopLevel(dir string) bool {
+	top, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false
+	}
+	a, err1 := filepath.EvalSymlinks(top)
+	b, err2 := filepath.EvalSymlinks(dir)
+	return err1 == nil && err2 == nil && a == b
 }

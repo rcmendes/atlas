@@ -32,7 +32,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 	var dirs []string
 	mods := map[string]*modfile.File{}
 	for _, file := range v.Files() {
-		if path.Base(file) != "go.mod" {
+		if path.Base(file) != "go.mod" || ports.Vendored(file) {
 			continue
 		}
 		raw, _ := v.Read(file)

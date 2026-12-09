@@ -28,7 +28,7 @@ type pubspec struct {
 func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
 	var facts []domain.UnitFact
 	for _, file := range v.Files() {
-		if path.Base(file) != "pubspec.yaml" {
+		if path.Base(file) != "pubspec.yaml" || ports.Vendored(file) {
 			continue
 		}
 		raw, _ := v.Read(file)

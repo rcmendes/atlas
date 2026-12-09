@@ -49,3 +49,12 @@ func TestOpenUsesLocalMainEvenWhenAnotherBranchIsCheckedOut(t *testing.T) {
 		t.Fatal(err, r)
 	}
 }
+
+func TestOpenRejectsSubfolderOfAnotherRepository(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	commit(t, dir, "sub/a.txt", "init")
+	if _, err := Open(filepath.Join(dir, "sub"), "acme/sub"); err == nil {
+		t.Fatal("subfolder of another repository must not open")
+	}
+}
