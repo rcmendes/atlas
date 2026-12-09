@@ -130,3 +130,45 @@ func TestUsage(t *testing.T) {
 		t.Fatal(errb.String())
 	}
 }
+
+func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n[dependencies]\n"+
+		"billing-client = { git = \"git@github.com:acme/billing.git\", tag = \"v1.2.0\" }\n"+
+		"acme-ghost = \"0.3\"\nserde = \"1.0\"\n")
+	git(t, repo, "commit", "-qam", "deps")
+	bill := filepath.Join(root, "billing")
+	git(t, root, "init", "-q", "-b", "main", bill)
+	write(t, filepath.Join(bill, "Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n")
+	write(t, filepath.Join(bill, "crates/billing-client/Cargo.toml"), "[package]\nname = \"billing-client\"\n")
+	git(t, bill, "add", ".")
+	git(t, bill, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"+
+		"internal:\n  prefixes: [acme-]\n  git_orgs: [acme]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key               string
+			Components        []struct{ Key string }
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+			UnresolvedUses    []struct{ Name, Pin string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	b, o := m.Units[0], m.Units[1]
+	if b.Key != "acme/billing" || len(b.Components) != 1 || b.Components[0].Key != "acme/billing/crates/billing-client" {
+		t.Fatalf("%+v", b)
+	}
+	if len(o.DependsOn) != 1 || o.DependsOn[0].To != "acme/billing" || o.DependsOn[0].Pin != "v1.2.0" ||
+		len(o.ExternalLibraries) != 1 || o.ExternalLibraries[0].Name != "serde" ||
+		len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "acme-ghost" {
+		t.Fatalf("%+v", o)
+	}
+}

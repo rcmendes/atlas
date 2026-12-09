@@ -24,7 +24,35 @@ type Source struct {
 	Location   string         `json:"location"`
 }
 
-// UnitFact reports that a Unit exists. Later tickets add Component, Interface, Pin facts.
+// Component is a named part inside a Unit, keyed by the Unit key plus its path inside the Unit.
+type Component struct {
+	Key         ComponentKey `json:"key"`
+	Path        string       `json:"path"`
+	DisplayName string       `json:"displayName"`
+	Provenance  Provenance   `json:"provenance"`
+	Source      Source       `json:"source"`
+}
+
+type DependencyKind string
+
+const (
+	PathDependency     DependencyKind = "path"
+	GitDependency      DependencyKind = "git"
+	RegistryDependency DependencyKind = "registry"
+)
+
+// Dependency is a raw use of a package, before the core decides whether it is Internal or an External library.
+// Component is empty when the Unit itself declares it.
+type Dependency struct {
+	Component ComponentKey   `json:"component,omitempty"`
+	Name      string         `json:"name"`
+	Kind      DependencyKind `json:"kind"`
+	GitURL    string         `json:"gitUrl,omitempty"`
+	Pin       string         `json:"pin,omitempty"`
+	Source    Source         `json:"source"`
+}
+
+// UnitFact reports that a Unit exists, with its Components and the dependencies its manifests declare.
 type UnitFact struct {
 	UnitKey     UnitKey    `json:"unitKey"`
 	Path        string     `json:"path"`
@@ -32,4 +60,7 @@ type UnitFact struct {
 	Kind        UnitKind   `json:"kind"`
 	Provenance  Provenance `json:"provenance"`
 	Source      Source     `json:"source"`
+
+	Components   []Component  `json:"components,omitempty"`
+	Dependencies []Dependency `json:"dependencies,omitempty"`
 }

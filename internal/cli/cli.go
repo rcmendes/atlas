@@ -81,7 +81,7 @@ func scan(root, wsDir string, stderr io.Writer) error {
 		}
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
-	if err := mapwriter.Write(wsDir, repos, core.MergeFacts(facts)); err != nil {
+	if err := mapwriter.Write(wsDir, repos, core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})); err != nil {
 		return err
 	}
 	if len(missing) > 0 {

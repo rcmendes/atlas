@@ -14,6 +14,8 @@ import (
 
 type Workspace struct {
 	Repositories []domain.RepositoryName
+	// Internal says what makes a dependency Internal: a name prefix or a git organisation.
+	InternalPrefixes, InternalOrgs []string
 }
 
 // Load reads and validates <dir>/workspace.yaml; errors are user-readable.
@@ -27,6 +29,10 @@ func Load(dir string) (Workspace, error) {
 	}
 	var doc struct {
 		Repositories []string `yaml:"repositories"`
+		Internal     struct {
+			Prefixes []string `yaml:"prefixes"`
+			GitOrgs  []string `yaml:"git_orgs"`
+		} `yaml:"internal"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
@@ -34,7 +40,7 @@ func Load(dir string) (Workspace, error) {
 	if len(doc.Repositories) == 0 {
 		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
 	}
-	var w Workspace
+	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
 	for i, u := range doc.Repositories {
 		n, err := domain.RepositoryNameOfRemote(u)
 		if err != nil {

@@ -56,3 +56,54 @@ func TestInvalidTomlIsAnError(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+const wsRoot = "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/skip\"]\n[workspace.dependencies]\nserde = \"1.0\"\n"
+
+func TestWorkspaceMembersBecomeComponentsOfOneUnit(t *testing.T) {
+	got, err := cargo.Extractor{}.Extract(view(map[string]string{
+		"Cargo.toml":                wsRoot,
+		"crates/billing/Cargo.toml": "[package]\nname = \"billing\"\n[dependencies]\nserde = { workspace = true }\n",
+		"crates/api/Cargo.toml":     "[package]\nname = \"api\"\n[dependencies]\nbilling = { path = \"../billing\" }\n",
+		"crates/skip/Cargo.toml":    "[package]\nname = \"skip\"\n",
+	}), nil)
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	var unit, skip domain.UnitFact
+	for _, f := range got {
+		if f.UnitKey == "acme/orders" {
+			unit = f
+		} else {
+			skip = f
+		}
+	}
+	if unit.DisplayName != "orders" || skip.UnitKey != "acme/orders/crates/skip" {
+		t.Fatalf("%+v %+v", unit, skip)
+	}
+	if len(unit.Components) != 2 || unit.Components[0].Key != "acme/orders/crates/api" ||
+		unit.Components[1].Key != "acme/orders/crates/billing" || unit.Components[1].Path != "crates/billing" {
+		t.Fatalf("%+v", unit.Components)
+	}
+	var serde, path domain.Dependency
+	for _, d := range unit.Dependencies {
+		if d.Name == "serde" {
+			serde = d
+		} else {
+			path = d
+		}
+	}
+	if serde.Pin != "1.0" || serde.Component != "acme/orders/crates/billing" || path.Kind != domain.PathDependency || path.Name != "billing" {
+		t.Fatalf("%+v", unit.Dependencies)
+	}
+}
+
+func TestGitDependencyKeepsURLTagAndRenamedPackage(t *testing.T) {
+	got, _ := cargo.Extractor{}.Extract(view(map[string]string{
+		"Cargo.toml": "[package]\nname = \"a\"\n[dependencies]\nbc = { git = \"git@github.com:acme/billing.git\", tag = \"v1.2.0\", package = \"billing-client\" }\n",
+	}), nil)
+	want := domain.Dependency{Name: "billing-client", Kind: domain.GitDependency, GitURL: "git@github.com:acme/billing.git", Pin: "v1.2.0",
+		Source: domain.Source{Repository: "acme/orders", SHA: "abc123", Extractor: "cargo", Location: "Cargo.toml"}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Dependencies, []domain.Dependency{want}) {
+		t.Fatalf("%+v", got)
+	}
+}
