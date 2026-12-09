@@ -54,13 +54,19 @@ type Component struct {
 // RequirementSource says where a Requirement history entry came from.
 type RequirementSource string
 
-const CommitSource RequirementSource = "commit"
+const (
+	CommitSource      RequirementSource = "commit"
+	PullRequestSource RequirementSource = "pull_request"
+	MixedSource       RequirementSource = "mixed" // history-level only: some Repositories used pull requests, others commits
+)
 
 // RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
 type RequirementEntry struct {
 	ID      RequirementID     `json:"id"`
 	Source  RequirementSource `json:"source"`
 	Commits []string          `json:"commits"`
+	// PullRequests are the numbers of the citing pull requests when Source is PullRequestSource (Commits then holds merge commits).
+	PullRequests []int `json:"pullRequests,omitempty"`
 }
 
 // Commit is one default-branch commit: its full message and the repository paths it changed.
@@ -68,6 +74,8 @@ type Commit struct {
 	SHA     string
 	Message string
 	Files   []string
+	// PR is the pull request number when this change is a merged pull request's description (0 for a plain commit).
+	PR int
 }
 
 type DependencyKind string

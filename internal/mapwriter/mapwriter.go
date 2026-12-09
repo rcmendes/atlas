@@ -122,7 +122,11 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 func reqList(rs []domain.RequirementEntry) string {
 	var parts []string
 	for _, r := range rs {
-		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, strings.Join(r.Commits, ", ")))
+		refs := strings.Join(r.Commits, ", ")
+		for _, n := range r.PullRequests {
+			refs = fmt.Sprintf("#%d ", n) + refs
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, refs))
 	}
 	if len(parts) == 0 {
 		return ""
