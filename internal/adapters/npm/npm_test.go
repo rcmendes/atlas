@@ -106,3 +106,14 @@ func TestInvalidJSONIsAnError(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestTauriWrapperPackageIsNotAUnit(t *testing.T) {
+	for _, tree := range []map[string]string{
+		{"desktop/package.json": `{"name":"desktop"}`, "desktop/tauri.conf.json": `{}`},
+		{"desktop/package.json": `{"name":"desktop"}`, "desktop/src-tauri/tauri.conf.json": `{}`},
+	} {
+		if got := extract(t, tree); len(got) != 0 {
+			t.Fatalf("%v: %+v", tree, got)
+		}
+	}
+}

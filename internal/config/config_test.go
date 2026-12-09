@@ -34,3 +34,19 @@ func TestRepositoriesSharingAFolderNameAreRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExcludePathsAreValidated(t *testing.T) {
+	w, err := load(t, "repositories:\n  - git@github.com:acme/orders.git\nexclude:\n  - spikes\n  - docs/legacy/\n  - labs/*\n")
+	if err != nil || len(w.Exclude) != 3 || w.Exclude[0] != "spikes" || w.Exclude[1] != "docs/legacy" || w.Exclude[2] != "labs/*" {
+		t.Fatal(w.Exclude, err)
+	}
+	for _, bad := range []string{"/abs", "a/../b", "", "  "} {
+		_, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\nexclude:\n  - \""+bad+"\"\n")
+		if bad != "" && bad != "  " {
+			// "" and whitespace normalize to empty and are rejected too
+		}
+		if err == nil {
+			t.Fatalf("%q should fail", bad)
+		}
+	}
+}

@@ -42,3 +42,28 @@ func TestFrontendInOwnUnitOrUrlIsNotBundled(t *testing.T) {
 		}
 	}
 }
+
+func TestConfWithoutAPriorUnitStatesTheAppItself(t *testing.T) {
+	v := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
+		"desktop/package.json":               `{"name":"@acme/desktop"}`,
+		"desktop/src-tauri/tauri.conf.json":  `{"build":{"frontendDist":"../dist"}}`,
+		"spikes/x/src-tauri/tauri.conf.json": `{}`,
+	}}
+	got, err := tauri.Extractor{}.Extract(v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	app := got[0]
+	if app.UnitKey != "acme/r/desktop" || app.Path != "desktop" || app.DisplayName != "@acme/desktop" || app.Kind != domain.App {
+		t.Fatalf("%+v", app)
+	}
+	// A conf at the Repository root becomes the root Unit.
+	root := ports.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{"src-tauri/tauri.conf.json": `{}`}}
+	got, err = tauri.Extractor{}.Extract(root, nil)
+	if err != nil || len(got) != 1 || got[0].UnitKey != "acme/r" || got[0].Path != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
