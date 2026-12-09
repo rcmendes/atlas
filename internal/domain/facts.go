@@ -106,6 +106,21 @@ type UnitFact struct {
 	Dependencies []Dependency   `json:"dependencies,omitempty"`
 	Provides     []Interface    `json:"provides,omitempty"`
 	Uses         []InterfaceUse `json:"uses,omitempty"`
+	Deployments  []Deployment   `json:"deployments,omitempty"`
+	Bundles      []Bundle       `json:"bundles,omitempty"`
+}
+
+// Deployment is shallow (ADR-0004): only the tool and the Unit it deploys.
+type Deployment struct {
+	Tool   string  `json:"tool"`
+	Unit   UnitKey `json:"unit"`
+	Source Source  `json:"source"`
+}
+
+// Bundle says the Unit packages the build output of another Unit.
+type Bundle struct {
+	To     UnitKey `json:"to"`
+	Source Source  `json:"source"`
 }
 
 type InterfaceKind string

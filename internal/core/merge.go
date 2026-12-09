@@ -33,6 +33,12 @@ type MapUnit struct {
 	Interfaces   []domain.Interface        `json:"interfaces"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
+
+	Deployments []domain.Deployment `json:"deployments"`
+	// Bundles are Bundles Relationships to Units whose build output this Unit packages.
+	Bundles []Bundle `json:"bundles"`
+	// AffectedBy lists the Units whose change affects this one (impact analysis).
+	AffectedBy []domain.UnitKey `json:"affectedBy"`
 }
 
 // Call is matched by contract (Extracted: the use names a host the provider's contract declares) or by name heuristics (Inferred).
@@ -164,6 +170,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				u.Conflicts = append(u.Conflicts, *conflict)
 			}
 		}
+		mergeDeploySignals(&u, fs)
 		provide(u.DisplayName, key)
 		comps := map[domain.ComponentKey]*domain.Component{}
 		gone := map[domain.ComponentKey]bool{}
