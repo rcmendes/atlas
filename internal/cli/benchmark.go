@@ -19,7 +19,8 @@ const benchmarkUsage = "usage: atlas benchmark cases [--workspace <dir>]\n" +
 	"       atlas benchmark hide <id> [<id>...] [--prefix <id-prefix>]... --out <dir> [--workspace <dir>]\n" +
 	"       atlas benchmark score --answers <file> [--workspace <dir>]"
 
-// benchmark dispatches `atlas benchmark cases|sample|hide|score`.
+// benchmark dispatches `atlas benchmark cases|sample|hide|score`. `cases` prints the ground truth, so it is
+// operator-side; `sample` is the agent-safe path that lists case IDs without it.
 func benchmark(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%s", benchmarkUsage)
