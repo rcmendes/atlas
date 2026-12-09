@@ -57,12 +57,14 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json")
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas install --map <url> --workspace <name>")
 	errNoMap = errors.New("no Map found: run atlas scan first")
 )
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	switch {
+	case len(args) > 0 && args[0] == "install":
+		return install(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
