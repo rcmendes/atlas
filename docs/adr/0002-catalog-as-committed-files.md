@@ -1,3 +1,0 @@
-# The Catalog is plain files committed to a catalog repository
-
-Atlas writes the Catalog as Markdown and JSON files committed to a dedicated catalog repository, rebuilt by a scheduled CI job, instead of each developer building a local index served over MCP. Agents run in different harnesses (Claude Code, Codex, Devin), and every one of them can read files, while MCP setup differs per harness. A shared, versioned Catalog means it is built once rather than on every machine, Profiles written by one person's agent reach everyone, and changes are reviewable in git history. A CLI or MCP server, if added, reads these files and never replaces them.

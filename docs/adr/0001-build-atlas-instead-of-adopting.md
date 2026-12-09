@@ -1,6 +1,6 @@
 # Build Atlas instead of adopting GitNexus, graphify or codegraph
 
-Atlas is for company use, and what it must produce is a map of Software units, their Profiles and the Interfaces linking them across Repositories. We are building our own tool rather than adopting an existing one: none of the three candidates models a service, library or tool as a node, and only GitNexus links Repositories, but its PolyForm Noncommercial license rules it out without a paid license.
+Atlas is for company use, and what it must produce is a map of Software units, their Unit profiles and the Interfaces linking them across Repositories. We are building our own tool rather than adopting an existing one: none of the three candidates models a service, library or tool as a node, and only GitNexus links Repositories, but its PolyForm Noncommercial license rules it out without a paid license.
 
 ## Considered Options
 
@@ -10,4 +10,4 @@ Atlas is for company use, and what it must produce is a map of Software units, t
 
 ## Consequences
 
-Atlas works at the Unit and Interface level. For symbol-level detail inside a Repository, agents use that Repository's own tooling (codegraph, LSP, grep); Atlas does not rebuild it. If a commercial GitNexus license becomes available, revisit this: a thin Atlas layer on top of GitNexus's graph would then be an option.
+Atlas works at the Unit, Component and Interface level. For symbol-level detail inside a Repository, agents use that Repository's own tooling (codegraph, LSP, grep); Atlas does not rebuild it. If a commercial GitNexus license becomes available, revisit this: a thin Atlas layer on top of GitNexus's graph would then be an option.
