@@ -320,3 +320,44 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 		t.Fatalf("%+v", m.Units)
 	}
 }
+
+func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	web, ui := filepath.Join(root, "web"), filepath.Join(root, "ui")
+	git(t, root, "init", "-q", "-b", "main", web)
+	write(t, filepath.Join(web, "package.json"), `{"name":"web","workspaces":["apps/*"]}`)
+	write(t, filepath.Join(web, "apps/site/package.json"), `{"name":"@acme/site","dependencies":{
+		"@acme/ui":"github:acme/ui#v1.4.0","@acme/ghost":"^1","react":"^18"}}`)
+	git(t, web, "add", ".")
+	git(t, web, "commit", "-q", "-m", "init")
+	git(t, root, "init", "-q", "-b", "main", ui)
+	write(t, filepath.Join(ui, "bun.lock"), "")
+	write(t, filepath.Join(ui, "package.json"), `{"name":"@acme/ui"}`)
+	git(t, ui, "add", ".")
+	git(t, ui, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/web.git\n  - git@github.com:acme/ui.git\n"+
+		"internal:\n  prefixes: [\"@acme/\"]\n")
+	if code, err := atlas(root, ws); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key               string
+			Components        []struct{ Key string }
+			DependsOn         []struct{ To, Pin string }
+			ExternalLibraries []struct{ Name, Pin string }
+			UnresolvedUses    []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 2 {
+		t.Fatal(err, string(raw))
+	}
+	u, w := m.Units[0], m.Units[1]
+	if u.Key != "acme/ui" || w.Key != "acme/web" || len(w.Components) != 1 || w.Components[0].Key != "acme/web/apps/site" ||
+		len(w.DependsOn) != 1 || w.DependsOn[0].To != "acme/ui" || w.DependsOn[0].Pin != "v1.4.0" ||
+		len(w.ExternalLibraries) != 1 || w.ExternalLibraries[0].Name != "react" ||
+		len(w.UnresolvedUses) != 1 || w.UnresolvedUses[0].Name != "@acme/ghost" {
+		t.Fatalf("%+v", m.Units)
+	}
+}
