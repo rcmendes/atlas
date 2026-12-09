@@ -63,7 +63,7 @@ Ecosystem order:
 ## 8. Requirement history
 
 - Requirement IDs (matching an ID pattern set in `workspace.yaml`) are attached to the Units and Components whose files the citing change touched.
-- Source: merged pull request descriptions, mapped to the files their merge commit changed, when GitHub access is available (the `gh` CLI signed in locally, or a token in CI). Otherwise, git commit messages (subject and body) on default branches, and the Map says the history is partial. Each entry records which source it came from.
+- Source: merged pull request titles and descriptions, mapped to the files their merge commit changed, when GitHub access is available (the `gh` CLI signed in locally, or a token in CI), unioned with git commit messages (subject and body) on default branches, which are always read so IDs cited only by direct pushes are not lost. When GitHub access is unavailable a Repository falls back to commit messages only and the Map says the history is partial. Each entry records which source it came from, and the history-level source is `mixed` when both kinds of citation appear.
 - Why both: measured on the reference Workspace (valid PRD IDs only, default branches), commits citing a Requirement are about 1–21% per Repository; 65 Requirements touch at least one code Repository, but only 6 touch two or more. CI enforces IDs on pull request descriptions, not commits.
 
 ## 9. The Map
