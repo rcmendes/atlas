@@ -15,8 +15,8 @@ type Reader struct{}
 var _ ports.PullRequestSource = Reader{}
 
 // shortcut: first 1000 merged pull requests only; page when a Repository exceeds that.
-func (Reader) MergedPullRequests(repo domain.RepositoryName) ([]ports.PullRequest, error) {
-	out, err := exec.Command("gh", "pr", "list", "-R", string(repo), "--state", "merged", "--limit", "1000",
+func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]ports.PullRequest, error) {
+	out, err := exec.Command("gh", "pr", "list", "-R", string(repo), "--state", "merged", "--base", base, "--limit", "1000",
 		"--json", "number,body,mergeCommit,files").Output()
 	if err != nil {
 		return nil, fmt.Errorf("gh: %w", err)

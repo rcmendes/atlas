@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"net/url"
-	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -29,23 +28,10 @@ type doc struct {
 	} `yaml:"servers"`
 }
 
-// IsDocFile says whether a path is named like an OpenAPI document.
-func IsDocFile(file string) bool {
-	b := strings.ToLower(path.Base(file))
-	for _, stem := range []string{"openapi", "swagger"} {
-		for _, ext := range []string{".yaml", ".yml", ".json"} {
-			if b == stem+ext {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
 	var out []domain.UnitFact
 	for _, file := range v.Files() {
-		if !IsDocFile(file) {
+		if !ports.IsOpenAPIDoc(file) {
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)

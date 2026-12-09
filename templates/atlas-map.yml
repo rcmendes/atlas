@@ -18,6 +18,8 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     env:
+      # Lets `gh` read merged pull requests (Requirement history); without it scan falls back to commit messages.
+      GH_TOKEN: ${{ github.token }}
       # Optional: read access to every Repository listed in the workspace.yaml files.
       CLONE_TOKEN: ${{ secrets.ATLAS_CLONE_TOKEN }}
       # Optional: API-mode Enrichment runs only when this is set (match enrichment.api_key_env).

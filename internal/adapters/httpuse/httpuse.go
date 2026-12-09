@@ -4,9 +4,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strings"
 
-	"github.com/apoema/atlas/internal/adapters/openapi"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/ports"
 )
@@ -36,8 +34,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 	byUnit := map[domain.UnitKey]*domain.UnitFact{}
 	var order []domain.UnitKey
 	for _, file := range v.Files() {
-		if !textExt[path.Ext(file)] || openapi.IsDocFile(file) || strings.Contains("/"+file, "/node_modules/") ||
-			strings.Contains("/"+file, "/target/") || strings.Contains("/"+file, "/vendor/") {
+		if !textExt[path.Ext(file)] || ports.IsOpenAPIDoc(file) || ports.Vendored(file) {
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)

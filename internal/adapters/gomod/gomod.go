@@ -32,7 +32,7 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 	var dirs []string
 	mods := map[string]*modfile.File{}
 	for _, file := range v.Files() {
-		if path.Base(file) != "go.mod" {
+		if path.Base(file) != "go.mod" || ports.Vendored(file) {
 			continue
 		}
 		raw, _ := v.Read(file)
@@ -56,29 +56,26 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		}
 		file := path.Join(dir, "go.mod")
 		s := domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "gomod", Location: file}
-		u := domain.UnitFact{UnitKey: key, Path: dir, DisplayName: f.Module.Mod.Path, Kind: kind(v, dir, dirs), Provenance: domain.Extracted, Source: s}
+		u := domain.UnitFact{UnitKey: key, Path: dir, DisplayName: f.Module.Mod.Path, Provenance: domain.Extracted, Source: s}
 		for _, r := range f.Require {
 			u.Dependencies = append(u.Dependencies, dependency(r.Mod, f.Replace, s))
 		}
 		facts = append(facts, u)
 	}
+	for i := range facts {
+		facts[i].Kind = kind(v, facts, facts[i])
+	}
 	return facts, nil
 }
 
 // kind is Tool or Service when a package main lives in the module (not in a nested module), else Library.
-func kind(v ports.RepositoryView, dir string, all []string) domain.UnitKind {
+func kind(v ports.RepositoryView, all []domain.UnitFact, u domain.UnitFact) domain.UnitKind {
 	k, isMain := domain.Library, false
 	for _, file := range v.Files() {
-		if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || !within(file, dir) {
+		if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		owner := ""
-		for _, d := range all {
-			if within(file, d) && len(d) > len(owner) {
-				owner = d
-			}
-		}
-		if owner != dir {
+		if owner, ok := ports.UnitOf(all, v.Name(), file); !ok || owner.Path != u.Path {
 			continue
 		}
 		raw, _ := v.Read(file)
@@ -116,6 +113,3 @@ func dependency(m module.Version, replaces []*modfile.Replace, s domain.Source) 
 	}
 	return d
 }
-
-// within reports whether file lives under dir ("" is the Repository root).
-func within(file, dir string) bool { return dir == "" || strings.HasPrefix(file, dir+"/") }

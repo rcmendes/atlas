@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"path"
 	"sort"
 	"strings"
 
@@ -81,13 +82,32 @@ type PullRequest struct {
 	Files    []string
 }
 
-// PullRequestSource is the port to GitHub access; it errors when access is unavailable.
+// PullRequestSource is the port to GitHub access; it lists pull requests merged into base (the default branch); it errors when access is unavailable.
 type PullRequestSource interface {
-	MergedPullRequests(repo domain.RepositoryName) ([]PullRequest, error)
+	MergedPullRequests(repo domain.RepositoryName, base string) ([]PullRequest, error)
 }
 
 // TreeHasher is implemented by views that can fingerprint the files under a path (empty for the whole Repository);
 // it returns "" when unknown.
 type TreeHasher interface {
 	TreeHash(path string) string
+}
+
+// Vendored says whether a path lies inside a dependency or build-output folder, which Extractors must skip.
+func Vendored(file string) bool {
+	p := "/" + file
+	return strings.Contains(p, "/node_modules/") || strings.Contains(p, "/vendor/") || strings.Contains(p, "/target/")
+}
+
+// IsOpenAPIDoc says whether a path is named like an OpenAPI document.
+func IsOpenAPIDoc(file string) bool {
+	b := strings.ToLower(path.Base(file))
+	for _, stem := range []string{"openapi", "swagger"} {
+		for _, ext := range []string{".yaml", ".yml", ".json"} {
+			if b == stem+ext {
+				return true
+			}
+		}
+	}
+	return false
 }

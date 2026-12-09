@@ -104,6 +104,11 @@ func Load(dir string) (Workspace, error) {
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
 		}
+		for _, o := range w.Repositories {
+			if o.Folder() == n.Folder() {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s and %s map to the same folder %q under --root", i, o, n, n.Folder())
+			}
+		}
 		w.Repositories = append(w.Repositories, n)
 	}
 	for i, u := range doc.Knowledge {
