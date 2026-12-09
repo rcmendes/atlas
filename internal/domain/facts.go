@@ -59,7 +59,7 @@ type RequirementSource string
 const (
 	CommitSource      RequirementSource = "commit"
 	PullRequestSource RequirementSource = "pull_request"
-	MixedSource       RequirementSource = "mixed" // history-level only: some Repositories used pull requests, others commits
+	MixedSource       RequirementSource = "mixed" // history-level only: entries cite both pull requests and commits
 )
 
 // RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
