@@ -27,6 +27,8 @@ type MapUnit struct {
 	DependsOn         []DependsOn       `json:"dependsOn"`
 	ExternalLibraries []ExternalLibrary `json:"externalLibraries"`
 	UnresolvedUses    []UnresolvedUse   `json:"unresolvedUses"`
+
+	Requirements []domain.RequirementEntry `json:"requirements"`
 }
 
 // Conflict flags that two Extractors of the same tier state different values for a field; Chosen is what the Map shows.
@@ -134,7 +136,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, Requirements: []domain.RequirementEntry{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string

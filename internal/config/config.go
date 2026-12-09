@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,8 @@ type Workspace struct {
 	Repositories []domain.RepositoryName
 	// Internal says what makes a dependency Internal: a name prefix or a git organisation.
 	InternalPrefixes, InternalOrgs []string
+	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
+	RequirementPattern *regexp.Regexp
 }
 
 // Load reads and validates <dir>/workspace.yaml; errors are user-readable.
@@ -33,6 +36,9 @@ func Load(dir string) (Workspace, error) {
 			Prefixes []string `yaml:"prefixes"`
 			GitOrgs  []string `yaml:"git_orgs"`
 		} `yaml:"internal"`
+		Requirements struct {
+			Pattern string `yaml:"pattern"`
+		} `yaml:"requirements"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
@@ -41,6 +47,13 @@ func Load(dir string) (Workspace, error) {
 		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
 	}
 	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
+	if p := doc.Requirements.Pattern; p != "" {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.pattern: %w", err)
+		}
+		w.RequirementPattern = re
+	}
 	for i, u := range doc.Repositories {
 		n, err := domain.RepositoryNameOfRemote(u)
 		if err != nil {

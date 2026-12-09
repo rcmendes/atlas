@@ -73,3 +73,14 @@ func ComponentKeyOf(unit UnitKey, path string) (ComponentKey, error) {
 	k, err := UnitKeyFrom(string(unit) + "/" + path)
 	return ComponentKey(k), err
 }
+
+// RequirementID is an ID such as REQ-12 matched by the workspace's ID pattern.
+type RequirementID string
+
+// RequirementIDFrom validates a matched ID.
+func RequirementIDFrom(s string) (RequirementID, error) {
+	if s == "" || strings.ContainsAny(s, " \t\n") {
+		return "", fmt.Errorf("invalid requirement ID %q", s)
+	}
+	return RequirementID(s), nil
+}

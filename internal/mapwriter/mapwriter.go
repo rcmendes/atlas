@@ -18,11 +18,17 @@ type Repository struct {
 	Knowledge     bool                  `json:"knowledge,omitempty"`
 }
 
+// History says where Requirement history came from and whether it is partial; nil when no ID pattern is configured.
+type History struct {
+	Source  domain.RequirementSource `json:"source"`
+	Partial bool                     `json:"partial"`
+}
+
 // UnitFile is the page name of a Unit: its key with / replaced by __.
 func UnitFile(k domain.UnitKey) string { return strings.ReplaceAll(string(k), "/", "__") + ".md" }
 
 // Write puts map.json, INDEX.md and units/<unit>.md into dir. Output is deterministic (no timestamps).
-func Write(dir string, repos []Repository, units []core.MapUnit) error {
+func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) error {
 	if err := os.MkdirAll(filepath.Join(dir, "units"), 0o755); err != nil {
 		return err
 	}
@@ -32,7 +38,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 	if units == nil {
 		units = []core.MapUnit{}
 	}
-	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units}, "", "  ")
+	js, err := json.MarshalIndent(map[string]any{"repositories": repos, "units": units, "requirementHistory": hist}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -83,8 +89,14 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 			}
 		}
 		section("Components", len(u.Components), func(i int) string {
-			return fmt.Sprintf("`%s` (%s)", u.Components[i].Key, u.Components[i].DisplayName)
+			c := u.Components[i]
+			return fmt.Sprintf("`%s` (%s)%s", c.Key, c.DisplayName, reqList(c.Requirements))
 		})
+		if hist != nil {
+			section("Requirement history", len(u.Requirements), func(i int) string {
+				return reqList(u.Requirements[i : i+1])[2:]
+			})
+		}
 		section("Depends on", len(u.DependsOn), func(i int) string {
 			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
 		})
@@ -99,4 +111,15 @@ func Write(dir string, repos []Repository, units []core.MapUnit) error {
 		}
 	}
 	return nil
+}
+
+func reqList(rs []domain.RequirementEntry) string {
+	var parts []string
+	for _, r := range rs {
+		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, strings.Join(r.Commits, ", ")))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(parts, "; ")
 }

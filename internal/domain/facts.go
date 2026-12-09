@@ -47,6 +47,27 @@ type Component struct {
 	Domains     []string     `json:"domains,omitempty"`
 	// Removed is set by a Descriptor fact that deletes the Component.
 	Removed bool `json:"removed,omitempty"`
+
+	Requirements []RequirementEntry `json:"requirements,omitempty"`
+}
+
+// RequirementSource says where a Requirement history entry came from.
+type RequirementSource string
+
+const CommitSource RequirementSource = "commit"
+
+// RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
+type RequirementEntry struct {
+	ID      RequirementID     `json:"id"`
+	Source  RequirementSource `json:"source"`
+	Commits []string          `json:"commits"`
+}
+
+// Commit is one default-branch commit: its full message and the repository paths it changed.
+type Commit struct {
+	SHA     string
+	Message string
+	Files   []string
 }
 
 type DependencyKind string
