@@ -11,43 +11,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
-	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/adapters/anthropic"
-	"github.com/apoema/atlas/internal/adapters/cargo"
-	"github.com/apoema/atlas/internal/adapters/codeowners"
-	"github.com/apoema/atlas/internal/adapters/conventions"
-	"github.com/apoema/atlas/internal/adapters/descriptor"
-	"github.com/apoema/atlas/internal/adapters/docker"
-	"github.com/apoema/atlas/internal/adapters/ghpr"
-	"github.com/apoema/atlas/internal/adapters/gitrepo"
-	"github.com/apoema/atlas/internal/adapters/glossary"
-	"github.com/apoema/atlas/internal/adapters/gomod"
-	"github.com/apoema/atlas/internal/adapters/httpuse"
-	"github.com/apoema/atlas/internal/adapters/npm"
-	"github.com/apoema/atlas/internal/adapters/openapi"
-	"github.com/apoema/atlas/internal/adapters/pub"
-	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/mapwriter"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/apoema/atlas/internal/scan"
 )
-
-// extractors is a variable so tests can add a second Extractor.
-var extractors = func() []ports.Extractor {
-	xs := []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, tauri.Extractor{}}
-	sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
-	return xs
-}
-
-// pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
-var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRequest, error) {
-	return ghpr.Reader{}.MergedPullRequests(name, base)
-}
 
 // Run executes the CLI on the process's stdin and stdout and returns the exit code.
 func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.Stdout, stderr) }
@@ -81,7 +52,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		}
 		rootAbs, _ := filepath.Abs(*root)
 		wsAbs, _ := filepath.Abs(*ws)
-		return scan(rootAbs, wsAbs, log)
+		return scan.Run(rootAbs, wsAbs, log, scanDeps())
 	case len(args) > 0 && args[0] == "repos":
 		fs := flag.NewFlagSet("repos", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -158,19 +129,11 @@ func enrichPending(ws string, stdout io.Writer, log *slog.Logger) error {
 	out := struct {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
-	}{Units: pendingUnits(m), Glossary: glossaryOf(m)}
+	}{Units: pendingUnits(m), Glossary: m.Glossary()}
 	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
-}
-
-func glossaryOf(m mapwriter.Map) []domain.GlossaryTerm {
-	terms := []domain.GlossaryTerm{}
-	for _, r := range m.Repositories {
-		terms = append(terms, r.Glossary...)
-	}
-	return terms
 }
 
 // pendingUnits lists the Units whose Unit profile is missing or stale.
@@ -234,18 +197,6 @@ func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
 	return nil
 }
 
-// newProvider is a variable so tests can supply a fake provider; the API key comes from the environment.
-var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
-	if e.Provider == "" {
-		return nil, errors.New("no enrichment provider: set enrichment.provider and enrichment.model in workspace.yaml")
-	}
-	key := os.Getenv(e.APIKeyEnv)
-	if key == "" {
-		return nil, fmt.Errorf("environment variable %s is not set", e.APIKeyEnv)
-	}
-	return anthropic.Of(e.Model, key, "")
-}
-
 // enrichRun writes missing and stale Unit profiles through the configured provider, one Unit at a time.
 func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
@@ -260,7 +211,7 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logge
 	if !ok {
 		return errNoMap
 	}
-	glossary := glossaryOf(m)
+	glossary := m.Glossary()
 	pending := pendingUnits(m)
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
@@ -297,138 +248,4 @@ func enrichRun(ctx context.Context, ws string, stdout io.Writer, log *slog.Logge
 		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 	}
 	return nil
-}
-
-func scan(root, wsDir string, log *slog.Logger) error {
-	cfg, err := config.Load(wsDir)
-	if err != nil {
-		return err
-	}
-	log.Info("scan started", "root", root, "workspace", wsDir)
-	var facts []domain.UnitFact
-	var repos []mapwriter.Repository
-	var problems []string
-	commits := map[domain.RepositoryName][]domain.Commit{}
-	views := map[domain.RepositoryName]ports.RepositoryView{}
-	viaPR, viaCommit := 0, 0
-	for _, name := range cfg.Repositories {
-		dir := filepath.Join(root, name.Folder())
-		if _, err := os.Stat(dir); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
-			continue
-		}
-		view, err := gitrepo.Open(dir, name)
-		if err != nil {
-			problems = append(problems, err.Error())
-			continue
-		}
-		desc, err := descriptor.Read(view)
-		if err != nil {
-			return err
-		}
-		views[name] = view
-		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := mapwriter.Repository{Name: name, DefaultBranch: view.DefaultBranch, SHA: view.SHA(), Knowledge: knowledge, Docs: rootDocs(view)}
-		if knowledge {
-			repo.Glossary = glossary.Read(view)
-		}
-		repos = append(repos, repo)
-		facts = append(facts, desc.Facts...)
-		if cfg.RequirementPattern != nil {
-			// Pull request titles and bodies are read when GitHub access works; default-branch commit
-			// messages are always read too, so IDs cited only by direct pushes are not lost.
-			if prs, err := pullRequests(name, view.DefaultBranch); err == nil {
-				for _, pr := range prs {
-					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
-				}
-				viaPR++
-			} else {
-				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
-				viaCommit++
-			}
-			cs, err := view.Commits()
-			if err != nil {
-				return err
-			}
-			commits[name] = append(commits[name], cs...)
-		}
-		xs := append(extractors(), conventions.Extractor{Rules: cfg.Conventions})
-		sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
-		filtered := ports.Filtered(view, cfg.Exclude)
-		for _, x := range xs {
-			fx, err := x.Extract(filtered, facts)
-			if err != nil {
-				return fmt.Errorf("%s: %s: %w", name, x.Name(), err)
-			}
-			facts = append(facts, fx...)
-		}
-	}
-	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
-	if len(problems) > 0 {
-		for _, p := range problems {
-			log.Warn("repository could not be opened", "problem", p)
-		}
-		return fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
-	}
-	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
-	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
-	prev := mapwriter.ReadPrevious(wsDir)
-	core.ApplyAliases(prev, units)
-	for i := range units {
-		if th, ok := views[units[i].Repository].(ports.TreeHasher); ok {
-			units[i].TreeHash = th.TreeHash(units[i].Path)
-		}
-	}
-	core.CarryProfiles(prev, units)
-	var hist *mapwriter.History
-	if cfg.RequirementPattern != nil {
-		core.AttachRequirements(units, commits, cfg.RequirementPattern)
-		hist = &mapwriter.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0}
-	}
-	if err := mapwriter.Write(wsDir, repos, units, hist); err != nil {
-		return err
-	}
-	log.Info("scan completed", "repositories", len(repos), "units", len(units))
-	return nil
-}
-
-// requirementSource reports where the attached Requirement entries came from. Pull request and commit
-// citations now mix inside one Repository, so mixed means both kinds appear; with no citations it falls
-// back to which readers ran (pull request access adds commit messages on top of pull requests).
-func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.RequirementSource {
-	sawCommit, sawPR := false, false
-	for _, u := range units {
-		for _, r := range u.Requirements {
-			sawCommit = sawCommit || r.Source == domain.CommitSource
-			sawPR = sawPR || r.Source == domain.PullRequestSource
-		}
-		for _, c := range u.Components {
-			for _, r := range c.Requirements {
-				sawCommit = sawCommit || r.Source == domain.CommitSource
-				sawPR = sawPR || r.Source == domain.PullRequestSource
-			}
-		}
-	}
-	switch {
-	case sawCommit && sawPR:
-		return domain.MixedSource
-	case sawPR:
-		return domain.PullRequestSource
-	case sawCommit:
-		return domain.CommitSource
-	case viaCommit > 0:
-		return domain.CommitSource
-	default:
-		return domain.MixedSource
-	}
-}
-
-func rootDocs(v ports.RepositoryView) []string {
-	var docs []string
-	for _, f := range []string{"AGENTS.md", "README.md"} {
-		if _, ok := v.Read(f); ok {
-			docs = append(docs, f)
-		}
-	}
-	return docs
 }

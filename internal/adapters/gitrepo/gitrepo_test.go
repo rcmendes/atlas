@@ -45,7 +45,7 @@ func TestOpenUsesLocalMainEvenWhenAnotherBranchIsCheckedOut(t *testing.T) {
 	run(t, dir, "checkout", "-q", "-b", "feature")
 	commit(t, dir, "b.txt", "feat")
 	r, err := Open(dir, "acme/orders")
-	if err != nil || r.DefaultBranch != "main" || len(r.Files()) != 1 {
+	if err != nil || r.DefaultBranch() != "main" || len(r.Files()) != 1 {
 		t.Fatal(err, r)
 	}
 }
