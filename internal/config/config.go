@@ -20,6 +20,13 @@ type Workspace struct {
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
 	RequirementPattern *regexp.Regexp
 	Conventions        []domain.ConventionRule
+	// Enrichment configures API-mode Enrichment; zero when not configured. The API key is never stored here.
+	Enrichment Enrichment
+}
+
+// Enrichment names the provider and model, and the environment variable that holds the API key.
+type Enrichment struct {
+	Provider, Model, APIKeyEnv string
 }
 
 // Load reads and validates <dir>/workspace.yaml; errors are user-readable.
@@ -40,6 +47,11 @@ func Load(dir string) (Workspace, error) {
 		Requirements struct {
 			Pattern string `yaml:"pattern"`
 		} `yaml:"requirements"`
+		Enrichment struct {
+			Provider  string `yaml:"provider"`
+			Model     string `yaml:"model"`
+			APIKeyEnv string `yaml:"api_key_env"`
+		} `yaml:"enrichment"`
 		Conventions []struct {
 			Name   string `yaml:"name"`
 			File   string `yaml:"file"`
@@ -63,6 +75,18 @@ func Load(dir string) (Workspace, error) {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.pattern: %w", err)
 		}
 		w.RequirementPattern = re
+	}
+	if e := doc.Enrichment; e.Provider != "" || e.Model != "" || e.APIKeyEnv != "" {
+		if e.Provider != "anthropic" {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: enrichment.provider: %q is not supported (use anthropic)", e.Provider)
+		}
+		if strings.TrimSpace(e.Model) == "" {
+			return Workspace{}, errors.New("invalid workspace.yaml: enrichment.model: required")
+		}
+		if e.APIKeyEnv == "" {
+			e.APIKeyEnv = "ANTHROPIC_API_KEY"
+		}
+		w.Enrichment = Enrichment{Provider: e.Provider, Model: e.Model, APIKeyEnv: e.APIKeyEnv}
 	}
 	for i, c := range doc.Conventions {
 		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
