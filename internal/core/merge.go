@@ -33,6 +33,9 @@ type MapUnit struct {
 	// InfraUses are env vars that point at infrastructure or data stores; they are kept apart from
 	// service-to-service uses so UnresolvedUses stays actionable.
 	InfraUses []string `json:"infraUses"`
+	// ExternalSystems are the names of third-party services (payment, auth, storage providers and the
+	// like) this Unit calls: unmatched hosts and non-Internal env vars, recorded by name only.
+	ExternalSystems []string `json:"externalSystems"`
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
@@ -44,6 +47,8 @@ type MapUnit struct {
 	Deployments []domain.Deployment `json:"deployments"`
 	// Bundles are Bundles Relationships to Units whose build output this Unit packages.
 	Bundles []Bundle `json:"bundles"`
+	// EntryPoints are the places where control or data enters the Unit or one of its Components.
+	EntryPoints []domain.EntryPoint `json:"entryPoints"`
 	// AffectedBy lists the Units whose change affects this one (impact analysis).
 	AffectedBy []domain.UnitKey `json:"affectedBy"`
 
@@ -194,7 +199,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -279,9 +284,22 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
-		infra := map[string]bool{}
+		infra, extSystems := map[string]bool{}, map[string]bool{}
+		type epID struct {
+			component domain.ComponentKey
+			kind      domain.EntryPointKind
+			name      string
+		}
+		eps := map[epID]domain.EntryPoint{}
 		for _, f := range u.Facts {
 			u.Interfaces = append(u.Interfaces, f.Provides...)
+			for _, e := range f.EntryPoints {
+				// Facts are sorted by precedence, so the first claim of an entry point wins.
+				id := epID{e.Component, e.Kind, e.Name}
+				if _, ok := eps[id]; !ok {
+					eps[id] = e
+				}
+			}
 			for _, use := range f.Uses {
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
@@ -313,10 +331,16 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 					calls[Call{to, use.Name, prov}] = true
 				// Unresolved uses are scoped to dependencies that look Internal: env vars only when their
 				// name carries an internal prefix or org, hosts only when they use an internal host pattern.
+				// Everything else unmatched is an External system (a payment, auth or storage provider
+				// and the like), recorded by name so integration work can find who talks to it.
 				case !ok && use.Kind == domain.EnvVarUse && c.InternalName(use.Name):
 					unresUses[use.Name] = true
+				case !ok && use.Kind == domain.EnvVarUse:
+					extSystems[use.Name] = true
 				case !ok && use.Kind == domain.HostUse && internalHost(use.Name):
 					unresUses[use.Name] = true
+				case !ok && use.Kind == domain.HostUse:
+					extSystems[use.Name] = true
 				}
 			}
 		}
@@ -330,6 +354,13 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for c := range calls {
 			u.Calls = append(u.Calls, c)
 		}
+		for _, e := range eps {
+			u.EntryPoints = append(u.EntryPoints, e)
+		}
+		sort.Slice(u.EntryPoints, func(i, j int) bool {
+			a, b := u.EntryPoints[i], u.EntryPoints[j]
+			return string(a.Component)+"/"+string(a.Kind)+"/"+a.Name < string(b.Component)+"/"+string(b.Kind)+"/"+b.Name
+		})
 		sort.Slice(u.Calls, func(i, j int) bool {
 			return u.Calls[i].To+"/"+domain.UnitKey(u.Calls[i].Via) < u.Calls[j].To+"/"+domain.UnitKey(u.Calls[j].Via)
 		})
@@ -361,7 +392,11 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for n := range infra {
 			u.InfraUses = append(u.InfraUses, n)
 		}
+		for n := range extSystems {
+			u.ExternalSystems = append(u.ExternalSystems, n)
+		}
 		sort.Strings(u.InfraUses)
+		sort.Strings(u.ExternalSystems)
 		sort.Slice(u.DependsOn, func(i, j int) bool {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})

@@ -119,6 +119,14 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Interfaces", len(u.Interfaces), func(i int) string {
 			return fmt.Sprintf("%s %s (%s)", u.Interfaces[i].Kind, u.Interfaces[i].Name, u.Interfaces[i].Source.Location)
 		})
+		section("Entry points", len(u.EntryPoints), func(i int) string {
+			e := u.EntryPoints[i]
+			s := fmt.Sprintf("%s `%s`", e.Kind, e.Name)
+			if e.Component != "" {
+				s = fmt.Sprintf("`%s` %s", e.Component, s)
+			}
+			return s + fmt.Sprintf(" (%s)", e.Source.Location)
+		})
 		section("Calls", len(u.Calls), func(i int) string {
 			return fmt.Sprintf("`%s` via `%s` (%s)", u.Calls[i].To, u.Calls[i].Via, u.Calls[i].Provenance)
 		})
@@ -146,6 +154,13 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		})
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
 			return u.InfraUses[i]
+		})
+		section("Deployments", len(u.Deployments), func(i int) string {
+			d := u.Deployments[i]
+			return fmt.Sprintf("%s (%s at %s in %s@%s)", d.Tool, d.Source.Extractor, d.Source.Location, d.Source.Repository, d.Source.SHA)
+		})
+		section("External systems", len(u.ExternalSystems), func(i int) string {
+			return u.ExternalSystems[i]
 		})
 		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
 			return err

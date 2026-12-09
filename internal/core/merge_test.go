@@ -165,11 +165,14 @@ func TestHTTPUsesMatchedByContractThenNameElseUnresolved(t *testing.T) {
 		{To: "acme/billing", Via: "BILLING_SERVICE_URL", Provenance: domain.Inferred},
 		{To: "acme/billing", Via: "pay.acme.io", Provenance: domain.Extracted},
 	}
-	// Only uses that look Internal stay Unresolved: ACME_SHIPPING_URL by prefix, warehouse.svc by host pattern;
-	// STRIPE_API_URL and api.stripe.com are External and dropped.
+	// Only uses that look Internal stay Unresolved: ACME_SHIPPING_URL by prefix, warehouse.svc by host pattern.
+	// STRIPE_API_URL and api.stripe.com match nothing and are External systems, recorded by name.
 	unresolved := []core.UnresolvedUse{{Name: "ACME_SHIPPING_URL"}, {Name: "warehouse.svc"}}
 	if !reflect.DeepEqual(o.Calls, want) || !reflect.DeepEqual(o.UnresolvedUses, unresolved) || len(got[0].Interfaces) != 1 {
 		t.Fatalf("%+v", o)
+	}
+	if !reflect.DeepEqual(o.ExternalSystems, []string{"STRIPE_API_URL", "api.stripe.com"}) {
+		t.Fatalf("%+v", o.ExternalSystems)
 	}
 	// Infra and data-store env vars are kept apart from service-to-service uses.
 	if !reflect.DeepEqual(o.InfraUses, []string{"DATABASE_URL", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}) {
@@ -209,5 +212,29 @@ func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
 		if got := c.InternalName(tc.name); got != tc.want {
 			t.Errorf("%s: got %v", tc.name, got)
 		}
+	}
+}
+
+func TestEntryPointsMergeDedupesAndSorts(t *testing.T) {
+	ep := func(component domain.ComponentKey, kind domain.EntryPointKind, name, extractor, loc string) domain.EntryPoint {
+		return domain.EntryPoint{Component: component, Kind: kind, Name: name,
+			Source: domain.Source{Repository: "acme/r", Extractor: extractor, Location: loc}}
+	}
+	desc := fact("acme/r", domain.Descriptor, "descriptor", "svc", domain.Service)
+	desc.EntryPoints = []domain.EntryPoint{ep("", domain.RouteEntry, "GET /orders", "descriptor", ".atlas.yaml")}
+	ext := fact("acme/r", domain.Extracted, "openapi", "svc", domain.Service)
+	ext.EntryPoints = []domain.EntryPoint{
+		ep("", domain.RouteEntry, "GET /orders", "openapi", "openapi.yaml"), // same entry point, lower precedence: dropped
+		ep("", domain.CommandEntry, "orders sync", "cargo", "Cargo.toml"),
+		ep("acme/r/crates/orders", domain.HandlerEntry, "OrderHandler", "cargo", "crates/orders/src/lib.rs"),
+	}
+	u := only(t, core.MergeFacts([]domain.UnitFact{ext, desc}, core.Classifier{}))
+	want := []domain.EntryPoint{
+		ep("", domain.CommandEntry, "orders sync", "cargo", "Cargo.toml"),
+		ep("", domain.RouteEntry, "GET /orders", "descriptor", ".atlas.yaml"),
+		ep("acme/r/crates/orders", domain.HandlerEntry, "OrderHandler", "cargo", "crates/orders/src/lib.rs"),
+	}
+	if !reflect.DeepEqual(u.EntryPoints, want) {
+		t.Fatalf("%+v", u.EntryPoints)
 	}
 }

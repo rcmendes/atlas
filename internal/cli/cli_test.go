@@ -687,3 +687,47 @@ func TestInvalidConventionRuleFailsConfigValidation(t *testing.T) {
 		t.Fatal(code, msg)
 	}
 }
+
+type entryPointExtractor struct{}
+
+func (entryPointExtractor) Name() string       { return "entrypoints" }
+func (entryPointExtractor) Stage() ports.Stage { return ports.Surface }
+func (entryPointExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	return []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "orders-api", Kind: domain.Service, Provenance: domain.Extracted,
+		Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "entrypoints", Location: "routes.go"},
+		EntryPoints: []domain.EntryPoint{
+			{Kind: domain.RouteEntry, Name: "GET /orders", Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "entrypoints", Location: "routes.go"}},
+			{Component: "acme/orders/crates/billing", Kind: domain.HandlerEntry, Name: "BillingHandler", Source: domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "entrypoints", Location: "billing/handler.go"}},
+		}}}, nil
+}
+
+func TestEntryPointsRenderOnUnitPageAndInMapJSON(t *testing.T) {
+	defer cli.WithExtractors(entryPointExtractor{})()
+	root, ws, _ := fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key         string
+			EntryPoints []struct {
+				Component, Kind, Name string
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	eps := m.Units[0].EntryPoints
+	if len(eps) != 2 || eps[0].Kind != "route" || eps[0].Name != "GET /orders" || eps[0].Component != "" ||
+		eps[1].Kind != "handler" || eps[1].Component != "acme/orders/crates/billing" {
+		t.Fatalf("%+v", eps)
+	}
+	page, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if !strings.Contains(string(page), "## Entry points") ||
+		!strings.Contains(string(page), "route `GET /orders`") ||
+		!strings.Contains(string(page), "handler `BillingHandler`") {
+		t.Fatal(string(page))
+	}
+}
