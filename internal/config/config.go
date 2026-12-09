@@ -1,0 +1,127 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/apoema/atlas/internal/core"
+	"github.com/apoema/atlas/internal/domain"
+)
+
+// Workspace and Enrichment live in core so use cases can depend on them without importing this adapter.
+type (
+	Workspace  = core.Workspace
+	Enrichment = core.Enrichment
+)
+
+// Load reads and validates <dir>/workspace.yaml; errors are user-readable.
+func Load(dir string) (Workspace, error) {
+	file := filepath.Join(dir, "workspace.yaml")
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return Workspace{}, fmt.Errorf("workspace.yaml not found in %s", dir)
+	} else if err != nil {
+		return Workspace{}, err
+	}
+	var doc struct {
+		Repositories []string `yaml:"repositories"`
+		Knowledge    []string `yaml:"knowledge"`
+		Internal     struct {
+			Prefixes []string `yaml:"prefixes"`
+			GitOrgs  []string `yaml:"git_orgs"`
+		} `yaml:"internal"`
+		Requirements struct {
+			Pattern string `yaml:"pattern"`
+		} `yaml:"requirements"`
+		Enrichment struct {
+			Provider  string `yaml:"provider"`
+			Model     string `yaml:"model"`
+			APIKeyEnv string `yaml:"api_key_env"`
+		} `yaml:"enrichment"`
+		Exclude     []string `yaml:"exclude"`
+		Conventions []struct {
+			Name   string `yaml:"name"`
+			File   string `yaml:"file"`
+			Fields struct {
+				Provider string `yaml:"provider"`
+				Tag      string `yaml:"tag"`
+				Asset    string `yaml:"asset"`
+			} `yaml:"fields"`
+		} `yaml:"conventions"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
+	}
+	if len(doc.Repositories) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+	}
+	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
+	if p := doc.Requirements.Pattern; p != "" {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.pattern: %w", err)
+		}
+		w.RequirementPattern = re
+	}
+	if e := doc.Enrichment; e.Provider != "" || e.Model != "" || e.APIKeyEnv != "" {
+		if e.Provider != "anthropic" {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: enrichment.provider: %q is not supported (use anthropic)", e.Provider)
+		}
+		if strings.TrimSpace(e.Model) == "" {
+			return Workspace{}, errors.New("invalid workspace.yaml: enrichment.model: required")
+		}
+		if e.APIKeyEnv == "" {
+			e.APIKeyEnv = "ANTHROPIC_API_KEY"
+		}
+		w.Enrichment = Enrichment{Provider: e.Provider, Model: e.Model, APIKeyEnv: e.APIKeyEnv}
+	}
+	for i, p := range doc.Exclude {
+		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
+		if p == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: exclude[%d]: %q is not a Repository-relative path", i, doc.Exclude[i])
+		}
+		if _, err := path.Match(p, ""); err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: exclude[%d]: %w", i, err)
+		}
+		w.Exclude = append(w.Exclude, p)
+	}
+	for i, c := range doc.Conventions {
+		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: conventions[%d]: %w", i, err)
+		}
+		w.Conventions = append(w.Conventions, r)
+	}
+	for i, u := range doc.Repositories {
+		n, err := domain.RepositoryNameOfRemote(u)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+		}
+		for _, o := range w.Repositories {
+			if o.Folder() == n.Folder() {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s and %s map to the same folder %q under --root", i, o, n, n.Folder())
+			}
+		}
+		w.Repositories = append(w.Repositories, n)
+		w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(u))
+	}
+	for i, u := range doc.Knowledge {
+		n, err := domain.RepositoryNameOfRemote(u)
+		if err != nil {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+		}
+		if !slices.Contains(w.Repositories, n) {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s is not listed under repositories", i, u)
+		}
+		w.Knowledge = append(w.Knowledge, n)
+	}
+	return w, nil
+}

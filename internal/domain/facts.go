@@ -1,0 +1,204 @@
+package domain
+
+import "fmt"
+
+type Provenance string
+
+const (
+	// Descriptor facts are stated by people and win over Extracted, which win over Inferred.
+	Descriptor Provenance = "Descriptor"
+	Extracted  Provenance = "Extracted"
+	Inferred   Provenance = "Inferred"
+)
+
+type UnitKind string
+
+const (
+	Service UnitKind = "Service"
+	Library UnitKind = "Library"
+	Tool    UnitKind = "Tool"
+	App     UnitKind = "App"
+)
+
+// UnitKindFrom validates a kind name.
+func UnitKindFrom(s string) (UnitKind, error) {
+	switch k := UnitKind(s); k {
+	case Service, Library, Tool, App:
+		return k, nil
+	}
+	return "", fmt.Errorf("invalid unit kind %q: expected Service, Library, Tool or App", s)
+}
+
+// Source stamps a fact with the Repository and commit it came from.
+type Source struct {
+	Repository RepositoryName `json:"repository"`
+	SHA        string         `json:"sha"`
+	Extractor  string         `json:"extractor"`
+	Location   string         `json:"location"`
+}
+
+// Component is a named part inside a Unit, keyed by the Unit key plus its path inside the Unit.
+type Component struct {
+	Key         ComponentKey `json:"key"`
+	Path        string       `json:"path"`
+	DisplayName string       `json:"displayName"`
+	Provenance  Provenance   `json:"provenance"`
+	Source      Source       `json:"source"`
+	Domains     []string     `json:"domains,omitempty"`
+	// Aliases are the keys this Component had before it moved.
+	Aliases []ComponentKey `json:"aliases,omitempty"`
+	// Removed is set by a Descriptor fact that deletes the Component.
+	Removed bool `json:"removed,omitempty"`
+
+	Requirements []RequirementEntry `json:"requirements,omitempty"`
+}
+
+// RequirementSource says where a Requirement history entry came from.
+type RequirementSource string
+
+const (
+	CommitSource      RequirementSource = "commit"
+	PullRequestSource RequirementSource = "pull_request"
+	MixedSource       RequirementSource = "mixed" // both pull requests and commits cite it: per entry, or across the history
+)
+
+// RequirementEntry records a Requirement cited by changes that touched a Unit or Component.
+type RequirementEntry struct {
+	ID      RequirementID     `json:"id"`
+	Source  RequirementSource `json:"source"`
+	Commits []string          `json:"commits"`
+	// PullRequests are the numbers of the citing pull requests (Commits then holds their merge commits alongside any direct commits).
+	PullRequests []int `json:"pullRequests,omitempty"`
+}
+
+// Commit is one default-branch commit: its full message and the repository paths it changed.
+type Commit struct {
+	SHA     string
+	Message string
+	Files   []string
+	// PR is the pull request number when this change is a merged pull request's description (0 for a plain commit).
+	PR int
+}
+
+type DependencyKind string
+
+const (
+	PathDependency     DependencyKind = "path"
+	GitDependency      DependencyKind = "git"
+	RegistryDependency DependencyKind = "registry"
+)
+
+// Dependency is a raw use of a package, before the core decides whether it is Internal or an External library.
+// Component is empty when the Unit itself declares it.
+type Dependency struct {
+	Component ComponentKey   `json:"component,omitempty"`
+	Name      string         `json:"name"`
+	Kind      DependencyKind `json:"kind"`
+	GitURL    string         `json:"gitUrl,omitempty"`
+	Pin       string         `json:"pin,omitempty"`
+	Source    Source         `json:"source"`
+}
+
+// UnitFact reports that a Unit exists, with its Components and the dependencies its manifests declare.
+type UnitFact struct {
+	UnitKey     UnitKey    `json:"unitKey"`
+	Path        string     `json:"path"`
+	DisplayName string     `json:"displayName"`
+	Kind        UnitKind   `json:"kind"`
+	Provenance  Provenance `json:"provenance"`
+	Source      Source     `json:"source"`
+	Owner       string     `json:"owner,omitempty"`
+	Domains     []string   `json:"domains,omitempty"`
+	// Removed is set by a Descriptor fact that deletes the Unit.
+	Removed bool `json:"removed,omitempty"`
+
+	Components   []Component    `json:"components,omitempty"`
+	Dependencies []Dependency   `json:"dependencies,omitempty"`
+	Provides     []Interface    `json:"provides,omitempty"`
+	Uses         []InterfaceUse `json:"uses,omitempty"`
+	Deployments  []Deployment   `json:"deployments,omitempty"`
+	Bundles      []Bundle       `json:"bundles,omitempty"`
+	EntryPoints  []EntryPoint   `json:"entryPoints,omitempty"`
+	// Profile is a Unit profile stated in a Descriptor; it is never overwritten.
+	Profile *UnitProfile `json:"profile,omitempty"`
+}
+
+// Deployment is shallow (ADR-0004): the tool, the Unit it deploys, and the names of the Topics (message brokers)
+// and data stores it links the Unit to, where the deployment config makes that evident.
+type Deployment struct {
+	Tool       string   `json:"tool"`
+	Unit       UnitKey  `json:"unit"`
+	Topics     []string `json:"topics,omitempty"`
+	DataStores []string `json:"dataStores,omitempty"`
+	Source     Source   `json:"source"`
+}
+
+// Bundle says the Unit packages the build output of another Unit.
+type Bundle struct {
+	To     UnitKey `json:"to"`
+	Source Source  `json:"source"`
+}
+
+type InterfaceKind string
+
+const (
+	HTTP InterfaceKind = "HTTP"
+	// Package is a published package name (crate, module, npm or pub package) a Unit provides.
+	Package InterfaceKind = "package"
+)
+
+// Interface is something a Unit provides for others to use. BaseHosts are the host names of the servers its contract declares.
+type Interface struct {
+	Kind       InterfaceKind `json:"kind"`
+	Name       string        `json:"name"`
+	BaseHosts  []Host        `json:"baseHosts,omitempty"`
+	Provenance Provenance    `json:"provenance"`
+	Source     Source        `json:"source"`
+}
+
+type UseKind string
+
+const (
+	EnvVarUse UseKind = "env-var"
+	HostUse   UseKind = "host"
+	// InfraVarUse is an env var that points at infrastructure or a data store, not at another Unit's API.
+	InfraVarUse UseKind = "infra-var"
+	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
+	ContractUse UseKind = "pinned-contract"
+)
+
+type EntryPointKind string
+
+const (
+	// RouteEntry is an HTTP route a Unit or Component serves.
+	RouteEntry EntryPointKind = "route"
+	// HandlerEntry is a handler, consumer or listener that receives work from outside.
+	HandlerEntry EntryPointKind = "handler"
+	// ConsumerEntry is a queue or topic consumer.
+	ConsumerEntry EntryPointKind = "consumer"
+	// ExportedAPIEntry is an exported API a Library or Tool offers.
+	ExportedAPIEntry EntryPointKind = "exported-api"
+	// CommandEntry is a CLI command or subcommand.
+	CommandEntry EntryPointKind = "command"
+)
+
+// EntryPoint is a place where control or data enters a Unit or Component from outside
+// (GLOSSARY.md). Component is empty when the Unit itself holds it.
+type EntryPoint struct {
+	Component ComponentKey   `json:"component,omitempty"`
+	Kind      EntryPointKind `json:"kind"`
+	Name      string         `json:"name"`
+	Source    Source         `json:"source"`
+}
+
+// InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host; InfraVarUse records
+// an env var that points at infrastructure or a data store instead.
+// Only the name is recorded, never a config value.
+type InterfaceUse struct {
+	Kind   UseKind `json:"kind"`
+	Name   string  `json:"name"`
+	Source Source  `json:"source"`
+	// Provider and Pin are set on ContractUse only; Name is then the contract asset.
+	Provider RepositoryName `json:"provider,omitempty"`
+	Pin      string         `json:"pin,omitempty"`
+}

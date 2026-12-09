@@ -1,0 +1,121 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/apoema/atlas/internal/config"
+	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/enrich"
+	"github.com/apoema/atlas/internal/scan"
+)
+
+// Run executes the CLI on the process's stdin and stdout and returns the exit code.
+func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.Stdout, stderr) }
+
+// RunIO executes the CLI with explicit streams and returns the process exit code.
+func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if err := run(args, stdin, stdout, log); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+var (
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errNoMap = enrich.ErrNoMap
+)
+
+// parseFlags parses the --workspace flag (plus any extra the caller registers) and returns its absolute path.
+// Any parse error is reported as usage.
+func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.FlagSet, string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ws := fs.String("workspace", ".", "Workspace folder")
+	if extra != nil {
+		extra(fs)
+	}
+	if err := fs.Parse(args); err != nil {
+		return nil, "", errUsage
+	}
+	wsAbs, err := filepath.Abs(*ws)
+	return fs, wsAbs, err
+}
+
+func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+	switch {
+	case len(args) > 0 && args[0] == "install":
+		return install(args[1:], stdout, log)
+	case len(args) > 0 && args[0] == "scan":
+		var root *string
+		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
+			root = fs.String("root", "", "folder holding a clone of each Repository")
+		})
+		if err != nil || *root == "" {
+			return orUsage(err)
+		}
+		rootAbs, err := filepath.Abs(*root)
+		if err != nil {
+			return err
+		}
+		return scan.Run(rootAbs, wsAbs, log, scanDeps())
+	case len(args) > 0 && args[0] == "repos":
+		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
+		if err != nil || fs.NArg() > 0 {
+			return orUsage(err)
+		}
+		return listRepos(wsAbs, stdout)
+	case len(args) > 0 && args[0] == "benchmark":
+		return benchmark(args[1:], stdout)
+	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
+		rest := args[2:]
+		unit := ""
+		if args[1] == "apply" {
+			if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+				return errUsage
+			}
+			unit, rest = rest[0], rest[1:]
+		}
+		fs, wsAbs, err := parseFlags("enrich", rest, nil)
+		if err != nil || fs.NArg() > 0 {
+			return orUsage(err)
+		}
+		switch args[1] {
+		case "pending":
+			return enrich.Pending(wsAbs, stdout, log)
+		case "run":
+			return enrich.Run(context.Background(), wsAbs, newProvider, stdout, log)
+		}
+		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
+	}
+	return errUsage
+}
+
+// orUsage returns err, or errUsage when the arguments were fine but incomplete.
+func orUsage(err error) error {
+	if err != nil {
+		return err
+	}
+	return errUsage
+}
+
+// listRepos prints the remote URL of each Repository in the Workspace, one per line, for scripts that clone them.
+func listRepos(ws string, stdout io.Writer) error {
+	cfg, err := config.Load(ws)
+	if err != nil {
+		return err
+	}
+	for _, u := range cfg.RemoteURLs {
+		fmt.Fprintln(stdout, u)
+	}
+	return nil
+}

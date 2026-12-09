@@ -1,0 +1,63 @@
+# Atlas Map workflow template. Copy to .github/workflows/atlas-map.yml in the Map repository.
+# The Map repository holds one folder per Workspace, each with a workspace.yaml.
+name: atlas-map
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # nightly
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit the Map to the default branch
+
+concurrency:
+  group: atlas-map
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    env:
+      # Pinned Atlas release to install; bump deliberately, never @latest.
+      ATLAS_VERSION: v0.1.0
+      # Lets `gh` read merged pull requests (Requirement history); without it scan falls back to commit messages.
+      GH_TOKEN: ${{ github.token }}
+      # Optional: read access to every Repository listed in the workspace.yaml files.
+      CLONE_TOKEN: ${{ secrets.ATLAS_CLONE_TOKEN }}
+      # Optional: API-mode Enrichment runs only when this is set (match enrichment.api_key_env).
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install atlas
+        run: CGO_ENABLED=0 go install github.com/apoema/atlas/cmd/atlas@${ATLAS_VERSION}
+      - name: Scan each Workspace
+        run: |
+          set -euo pipefail
+          if [ -n "$CLONE_TOKEN" ]; then
+            git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
+            git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
+          fi
+          atlas="$(go env GOPATH)/bin/atlas"
+          map="$PWD"
+          for ws in "$map"/*/workspace.yaml; do
+            dir="$(dirname "$ws")"
+            root="$(mktemp -d)"
+            # Default branch only: a plain clone checks out the remote's default branch.
+            # atlas repos parses workspace.yaml, so any git host or URL form works.
+            "$atlas" repos --workspace "$dir" | while IFS= read -r url; do
+              git clone --quiet "$url" "$root/$(basename "$url" .git)"
+            done
+            "$atlas" scan --root "$root" --workspace "$dir"
+            if [ -n "$ANTHROPIC_API_KEY" ]; then
+              "$atlas" enrich run --workspace "$dir"
+            fi
+          done
+      - name: Commit the Map
+        run: |
+          git config user.name "atlas[bot]"
+          git config user.email "atlas@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || { git commit -m "Update Map"; git push; }
