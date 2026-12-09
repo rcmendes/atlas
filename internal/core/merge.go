@@ -38,6 +38,12 @@ type MapUnit struct {
 	Interfaces   []domain.Interface        `json:"interfaces"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
+	// PublishesConsumes are Publishes / Consumes Relationships to Units whose Deployment facts name
+	// the same Topic; direction (who publishes, who consumes) is not read, so the pair is symmetric.
+	PublishesConsumes []TopicLink `json:"publishesConsumes"`
+	// SharedDataStores are Shares data store Relationships to Units whose Deployment facts name the
+	// same data store.
+	SharedDataStores []DataStoreLink `json:"sharedDataStores"`
 	// PinnedContracts are used Interfaces fixed by a Pin (Extracted, from Convention rules).
 	PinnedContracts []PinnedContract `json:"pinnedContracts"`
 
@@ -68,6 +74,21 @@ type PinnedContract struct {
 type Call struct {
 	To         domain.UnitKey    `json:"to"`
 	Via        string            `json:"via"`
+	Provenance domain.Provenance `json:"provenance"`
+}
+
+// TopicLink is one side of a Publishes / Consumes Relationship: this Unit and To both name Topic in
+// their Deployment facts. Provenance is the weaker of the two sides' Deployment fact provenances.
+type TopicLink struct {
+	To         domain.UnitKey    `json:"to"`
+	Topic      string            `json:"topic"`
+	Provenance domain.Provenance `json:"provenance"`
+}
+
+// DataStoreLink is one side of a Shares data store Relationship over the data store both Units name.
+type DataStoreLink struct {
+	To         domain.UnitKey    `json:"to"`
+	Store      string            `json:"store"`
 	Provenance domain.Provenance `json:"provenance"`
 }
 
@@ -194,7 +215,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, PublishesConsumes: []TopicLink{}, SharedDataStores: []DataStoreLink{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -368,7 +389,90 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		})
 		u.Fingerprint = fingerprint(*u)
 	}
+	linkSharedNames(units)
 	return units
+}
+
+// linkSharedNames derives Publishes / Consumes and Shares data store Relationships: Units whose
+// Deployment facts name the same Topic or data store are linked, on both sides, with the weaker of the
+// two Deployment fact provenances. Units are already sorted by key, so output order is deterministic.
+func linkSharedNames(units []MapUnit) {
+	type side struct {
+		idx  int
+		prov domain.Provenance
+	}
+	collect := func(pick func(domain.Deployment) []string) []map[string]side {
+		out := make([]map[string]side, len(units))
+		for i := range units {
+			out[i] = map[string]side{}
+			for _, f := range units[i].Facts {
+				for _, d := range f.Deployments {
+					for _, n := range pick(d) {
+						if n == "" {
+							continue
+						}
+						if cur, ok := out[i][n]; !ok || rank[f.Provenance] < rank[cur.prov] {
+							out[i][n] = side{i, f.Provenance}
+						}
+					}
+				}
+			}
+		}
+		return out
+	}
+	weaker := func(a, b domain.Provenance) domain.Provenance {
+		if rank[a] > rank[b] {
+			return a
+		}
+		return b
+	}
+	topics, stores := collect(func(d domain.Deployment) []string { return d.Topics }),
+		collect(func(d domain.Deployment) []string { return d.DataStores })
+	byTopic, byStore := map[string][]side{}, map[string][]side{}
+	for i := range units {
+		for n, s := range topics[i] {
+			byTopic[n] = append(byTopic[n], s)
+		}
+		for n, s := range stores[i] {
+			byStore[n] = append(byStore[n], s)
+		}
+	}
+	for name, sides := range byTopic {
+		sort.Slice(sides, func(i, j int) bool { return units[sides[i].idx].Key < units[sides[j].idx].Key })
+		for i := 0; i < len(sides); i++ {
+			for j := i + 1; j < len(sides); j++ {
+				a, b := sides[i], sides[j]
+				prov := weaker(a.prov, b.prov)
+				units[a.idx].PublishesConsumes = append(units[a.idx].PublishesConsumes,
+					TopicLink{To: units[b.idx].Key, Topic: name, Provenance: prov})
+				units[b.idx].PublishesConsumes = append(units[b.idx].PublishesConsumes,
+					TopicLink{To: units[a.idx].Key, Topic: name, Provenance: prov})
+			}
+		}
+	}
+	for name, sides := range byStore {
+		sort.Slice(sides, func(i, j int) bool { return units[sides[i].idx].Key < units[sides[j].idx].Key })
+		for i := 0; i < len(sides); i++ {
+			for j := i + 1; j < len(sides); j++ {
+				a, b := sides[i], sides[j]
+				prov := weaker(a.prov, b.prov)
+				units[a.idx].SharedDataStores = append(units[a.idx].SharedDataStores,
+					DataStoreLink{To: units[b.idx].Key, Store: name, Provenance: prov})
+				units[b.idx].SharedDataStores = append(units[b.idx].SharedDataStores,
+					DataStoreLink{To: units[a.idx].Key, Store: name, Provenance: prov})
+			}
+		}
+	}
+	for i := range units {
+		sort.Slice(units[i].PublishesConsumes, func(a, b int) bool {
+			x, y := units[i].PublishesConsumes[a], units[i].PublishesConsumes[b]
+			return x.To+"/"+domain.UnitKey(x.Topic) < y.To+"/"+domain.UnitKey(y.Topic)
+		})
+		sort.Slice(units[i].SharedDataStores, func(a, b int) bool {
+			x, y := units[i].SharedDataStores[a], units[i].SharedDataStores[b]
+			return x.To+"/"+domain.UnitKey(x.Store) < y.To+"/"+domain.UnitKey(y.Store)
+		})
+	}
 }
 
 var (

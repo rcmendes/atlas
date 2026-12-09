@@ -30,15 +30,24 @@ type yamlComponent struct {
 	Remove  bool     `yaml:"remove"`
 }
 
+// yamlDeployment is a shallow Deployment a person states: the tool plus the names of shared Topics
+// and data stores (names only, ADR-0004).
+type yamlDeployment struct {
+	Tool       string   `yaml:"tool"`
+	Topics     []string `yaml:"topics"`
+	DataStores []string `yaml:"data_stores"`
+}
+
 type yamlUnit struct {
-	Path       string          `yaml:"path"`
-	Name       string          `yaml:"name"`
-	Kind       string          `yaml:"kind"`
-	Owner      string          `yaml:"owner"`
-	Domains    []string        `yaml:"domains"`
-	Remove     bool            `yaml:"remove"`
-	Components []yamlComponent `yaml:"components"`
-	Profile    *yamlProfile    `yaml:"profile"`
+	Path        string           `yaml:"path"`
+	Name        string           `yaml:"name"`
+	Kind        string           `yaml:"kind"`
+	Owner       string           `yaml:"owner"`
+	Domains     []string         `yaml:"domains"`
+	Remove      bool             `yaml:"remove"`
+	Components  []yamlComponent  `yaml:"components"`
+	Deployments []yamlDeployment `yaml:"deployments"`
+	Profile     *yamlProfile     `yaml:"profile"`
 }
 
 // yamlProfile is a Unit profile stated by people; it is never overwritten by Enrichment.
@@ -146,7 +155,24 @@ func unitFact(v ports.RepositoryView, u yamlUnit) (domain.UnitFact, error) {
 		f.Components = append(f.Components, domain.Component{Key: ck, Path: cp, DisplayName: c.Name, Domains: c.Domains,
 			Removed: c.Remove, Provenance: domain.Descriptor, Source: src})
 	}
+	for i, d := range u.Deployments {
+		dep := domain.Deployment{Tool: d.Tool, Unit: key, Topics: nonEmpty(d.Topics), DataStores: nonEmpty(d.DataStores), Source: src}
+		if dep.Tool == "" && len(dep.Topics) == 0 && len(dep.DataStores) == 0 {
+			return domain.UnitFact{}, fmt.Errorf("deployments[%d]: tool, topics or data_stores is required", i)
+		}
+		f.Deployments = append(f.Deployments, dep)
+	}
 	return f, nil
+}
+
+func nonEmpty(in []string) []string {
+	out := in[:0]
+	for _, s := range in {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // readBackstage maps each `kind: Component` entity to the Unit at the Repository root.

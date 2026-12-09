@@ -194,3 +194,54 @@ func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
 		}
 	}
 }
+
+func deployFact(key domain.UnitKey, p domain.Provenance, tool string, topics, stores []string) domain.UnitFact {
+	f := fact(key, p, "k8s", "svc-"+string(key), domain.Service)
+	f.Deployments = []domain.Deployment{{Tool: tool, Unit: key, Topics: topics, DataStores: stores,
+		Source: domain.Source{Repository: "acme/r", Extractor: "k8s"}}}
+	return f
+}
+
+func TestSharedTopicAndDataStoreBecomeSymmetricRelationships(t *testing.T) {
+	got := core.MergeFacts([]domain.UnitFact{
+		deployFact("acme/orders", domain.Extracted, "kubernetes", []string{"orders.events"}, []string{"orders-db"}),
+		deployFact("acme/notify", domain.Extracted, "kubernetes", []string{"orders.events"}, []string{"orders-db"}),
+		deployFact("acme/billing", domain.Extracted, "kubernetes", []string{"billing.events"}, []string{"billing-db"}),
+	}, core.Classifier{})
+	byKey := map[domain.UnitKey]core.MapUnit{}
+	for _, u := range got {
+		byKey[u.Key] = u
+	}
+	wantTopic := []core.TopicLink{{To: "acme/notify", Topic: "orders.events", Provenance: domain.Extracted}}
+	wantStore := []core.DataStoreLink{{To: "acme/notify", Store: "orders-db", Provenance: domain.Extracted}}
+	if o := byKey["acme/orders"]; !reflect.DeepEqual(o.PublishesConsumes, wantTopic) ||
+		!reflect.DeepEqual(o.SharedDataStores, wantStore) {
+		t.Fatalf("orders: %+v %+v", o.PublishesConsumes, o.SharedDataStores)
+	}
+	wantTopic[0].To = "acme/orders"
+	wantStore[0].To = "acme/orders"
+	if n := byKey["acme/notify"]; !reflect.DeepEqual(n.PublishesConsumes, wantTopic) ||
+		!reflect.DeepEqual(n.SharedDataStores, wantStore) {
+		t.Fatalf("notify: %+v %+v", n.PublishesConsumes, n.SharedDataStores)
+	}
+	if b := byKey["acme/billing"]; len(b.PublishesConsumes) != 0 || len(b.SharedDataStores) != 0 {
+		t.Fatalf("billing: %+v %+v", b.PublishesConsumes, b.SharedDataStores)
+	}
+}
+
+func TestSharedNameLinkKeepsTheWeakerProvenance(t *testing.T) {
+	got := core.MergeFacts([]domain.UnitFact{
+		deployFact("acme/orders", domain.Descriptor, "kubernetes", []string{"orders.events"}, nil),
+		deployFact("acme/notify", domain.Extracted, "kubernetes", []string{"orders.events"}, nil),
+	}, core.Classifier{})
+	var o core.MapUnit
+	for _, u := range got {
+		if u.Key == "acme/orders" {
+			o = u
+		}
+	}
+	want := []core.TopicLink{{To: "acme/notify", Topic: "orders.events", Provenance: domain.Extracted}}
+	if !reflect.DeepEqual(o.PublishesConsumes, want) {
+		t.Fatalf("%+v", o.PublishesConsumes)
+	}
+}
