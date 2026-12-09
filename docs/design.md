@@ -96,7 +96,7 @@ Ecosystem order:
 
 ## 13. Implementation
 
-TypeScript on Bun, shipped as one binary (`bun build --compile`), tree-sitter (web-tree-sitter) for source, Zod branded types for identifiers, ports and adapters with one adapter per Extractor. Hono only if an HTTP MCP server is ever needed.
+Go, shipped as one static binary (`go build`), tree-sitter (go-tree-sitter) for source, distinct defined types with validating constructors for identifiers, ports and adapters with one adapter per Extractor.
 
 ## 14. Unknowns
 
