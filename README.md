@@ -48,7 +48,12 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ## Commands
 
 ```text
-atlas scan --root <dir> [--workspace <dir>]       # scan a folder of clones, write the Map
+atlas scan --root <dir> [--workspace <dir>] [--commit]
+                                                  # scan a folder of clones, write the Map;
+                                                  # --commit records it in the Map repository
+atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]
+                                                  # turn the Workspace folder into the Map repository,
+                                                  # locally or published after an explicit yes
 atlas repos [--workspace <dir>]                   # list the Workspace's Repository remote URLs (for CI)
 atlas enrich pending [--workspace <dir>]          # JSON list of Units needing a Unit profile (Agent mode)
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
@@ -56,6 +61,8 @@ atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
 atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 ```
+
+`atlas map init` makes the Workspace folder a git repository and commits its contents. `--local` keeps the Map on this machine only — no sharing, no CI refresh — but still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit; adding a remote later is one command (`atlas map init --remote <url>`), which pushes the existing history and updates the installed skills. `--remote` and `--github` publish the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr.
 
