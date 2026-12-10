@@ -45,7 +45,7 @@ func (e scanFailureError) Error() string { return e.err.Error() }
 func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>] [--commit]\n       atlas init --root <dir> [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--name <name>] [--workspace <dir>] [--commit]\n       atlas init --root <dir> [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -65,6 +65,42 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 	return fs, wsAbs, err
 }
 
+// parseScanFlags parses scan's flags. --workspace can still be any folder; when it is
+// omitted the Workspace folder is ~/.atlas/<name>/<name>, with <name> from --name or the
+// root folder's name.
+func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err error) {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	root := fs.String("root", "", "folder holding a clone of each Repository")
+	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
+	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
+	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
+	if err := fs.Parse(args); err != nil || *root == "" || fs.NArg() > 0 {
+		return "", "", false, errUsage
+	}
+	rootAbs, err = filepath.Abs(*root)
+	if err != nil {
+		return "", "", false, err
+	}
+	if *wsArg != "" {
+		wsAbs, err = filepath.Abs(*wsArg)
+		return rootAbs, wsAbs, *commitArg, err
+	}
+	name := *nameArg
+	if name == "" {
+		name = filepath.Base(rootAbs)
+	}
+	ws, err := domain.WorkspaceNameFrom(name)
+	if err != nil {
+		return "", "", false, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", false, err
+	}
+	return rootAbs, domain.DefaultWorkspaceDir(home, ws), *commitArg, nil
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "version":
@@ -79,16 +115,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "init":
 		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
-		var root *string
-		var commit *bool
-		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
-			root = fs.String("root", "", "folder holding a clone of each Repository")
-			commit = fs.Bool("commit", false, "commit the scan output in the Map repository")
-		})
-		if err != nil || *root == "" {
-			return orUsage(err)
-		}
-		rootAbs, err := filepath.Abs(*root)
+		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
@@ -96,7 +123,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}
-		if *commit {
+		if commit {
 			if _, err := maprepo.CommitScanOutput(wsAbs); err != nil {
 				return err
 			}
