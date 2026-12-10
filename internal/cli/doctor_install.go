@@ -231,15 +231,17 @@ func workspaceChecks(dir string) []checkResult {
 }
 
 // repositoryClonesCheck verifies that every Repository in workspace.yaml has its own git clone
-// at the scan root. Atlas only knows that root when the Workspace is an in-Repository Map and
-// inferScanRoot can derive it; scan does not record an explicit --root, so every other layout
-// gets an explicit non-blocking warning rather than a misleading pass.
+// at the scan root. The root comes from inferScanRoot (in-Repository Map) or from the root a
+// local-only scan recorded; any other layout gets a non-blocking warning, not a misleading pass.
 func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 	res := checkResult{name: "Repository clones"}
 	root, err := inferScanRoot(wsDir)
+	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
+		root, err = recorded, nil
+	}
 	if err != nil {
 		res.warn = true
-		res.fix = fmt.Sprintf("scan root cannot be determined for %s (%s); Atlas does not record scan --root, so doctor cannot verify Repository clones. Run scans with `atlas scan --root <dir> --workspace %s`, or use an in-Repository Map whose host origin is listed in workspace.yaml", wsDir, err, wsDir)
+		res.fix = fmt.Sprintf("scan root cannot be determined for %s (%s); doctor cannot verify Repository clones without it; run a local-only scan with --root to record it. Run scans with `atlas scan --root <dir> --workspace %s`, or use an in-Repository Map whose host origin is listed in workspace.yaml", wsDir, err, wsDir)
 		return res
 	}
 	var missing []string

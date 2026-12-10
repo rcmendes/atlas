@@ -105,11 +105,28 @@ const scanTimeMarker = "scan time is this file's modification time\n"
 // WriteLocalScanTime marks when a local-only Map was last scanned. The marker's content is
 // constant so unchanged facts still produce no git diff; the file's modification time carries
 // the timestamp. A Map with an origin remote uses commit freshness instead, so CI does not gain it.
-func WriteLocalScanTime(dir string) error {
+func WriteLocalScanTime(dir, root string) error {
 	if RemoteURL(dir) != "" {
 		return nil
 	}
+	if err := os.WriteFile(filepath.Join(dir, scanRootFile), []byte(root+"\n"), 0o644); err != nil {
+		return err
+	}
 	return os.WriteFile(filepath.Join(dir, ".atlas-scan"), []byte(scanTimeMarker), 0o644)
+}
+
+// scanRootFile records the --root of the last scan of a local-only Map, so doctor can check
+// Repository clones without inferring it. A Map with a remote is shared, and a machine-local
+// path does not belong in it.
+const scanRootFile = ".atlas-scan-root"
+
+// ReadScanRoot returns the scan root recorded by the last local-only scan, or "" when none.
+func ReadScanRoot(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, scanRootFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // ErrNoRepo is returned when committing scan output outside a git repository.

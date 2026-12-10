@@ -292,6 +292,20 @@ func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferabl
 	}
 }
 
+func TestDoctorVerifiesClonesUnderTheRecordedScanRootOfALocalOnlyMap(t *testing.T) {
+	home, _ := healthy(t, "")
+	root := t.TempDir()
+	initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	if err := os.WriteFile(filepath.Join(ws, ".atlas-scan-root"), []byte(root+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t, "--workspace", ws)
+	if err != nil || !strings.Contains(out, "pass  Repository clones") || strings.Contains(out, "cannot be determined") {
+		t.Fatalf("want clones verified from the recorded root: %v\n%s", err, out)
+	}
+}
+
 func TestDoctorReportsExplicitlyWhenTheScanRootCannotBeDetermined(t *testing.T) {
 	home, _ := healthy(t, "")
 	ws := domain.DefaultWorkspaceDir(home, "acme")
