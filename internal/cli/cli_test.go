@@ -59,6 +59,48 @@ func cleanRun(errOut string) bool {
 	return !strings.Contains(errOut, "level=WARN") && !strings.Contains(errOut, "level=ERROR")
 }
 
+func TestScanDefaultsWorkspaceFromRootFolderName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "acme")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(ws, "map.json")); err != nil {
+		t.Fatal("scan did not write the default Workspace folder:", err)
+	}
+}
+
+func TestScanNameChoosesDefaultWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root, ws, _ := fixture(t)
+	_ = ws // the explicit fixture Workspace is not used; the named default must be
+	named := filepath.Join(home, ".atlas", "platform", "platform")
+	write(t, filepath.Join(named, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root, "--name", "platform"}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(named, "map.json")); err != nil {
+		t.Fatal("scan did not write the --name default Workspace folder:", err)
+	}
+}
+
 func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	root, ws, sha := fixture(t)
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {

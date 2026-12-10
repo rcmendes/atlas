@@ -31,7 +31,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--name <name>] [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -51,19 +51,47 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 	return fs, wsAbs, err
 }
 
+// parseScanFlags parses scan's flags. --workspace can still be any folder; when it is
+// omitted the Workspace folder is ~/.atlas/<name>/<name>, with <name> from --name or the
+// root folder's name.
+func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	root := fs.String("root", "", "folder holding a clone of each Repository")
+	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
+	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
+	if err := fs.Parse(args); err != nil || *root == "" || fs.NArg() > 0 {
+		return "", "", errUsage
+	}
+	rootAbs, err = filepath.Abs(*root)
+	if err != nil {
+		return "", "", err
+	}
+	if *wsArg != "" {
+		wsAbs, err = filepath.Abs(*wsArg)
+		return rootAbs, wsAbs, err
+	}
+	name := *nameArg
+	if name == "" {
+		name = filepath.Base(rootAbs)
+	}
+	ws, err := domain.WorkspaceNameFrom(name)
+	if err != nil {
+		return "", "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	return rootAbs, domain.DefaultWorkspaceDir(home, ws), nil
+}
+
 func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		var root *string
-		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
-			root = fs.String("root", "", "folder holding a clone of each Repository")
-		})
-		if err != nil || *root == "" {
-			return orUsage(err)
-		}
-		rootAbs, err := filepath.Abs(*root)
+		rootAbs, wsAbs, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
