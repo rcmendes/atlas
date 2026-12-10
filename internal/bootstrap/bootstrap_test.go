@@ -19,6 +19,20 @@ func TestKnowledgeIndicatorsIncludeAnExplicitDescriptorFlag(t *testing.T) {
 	}
 }
 
+func TestKnowledgeIndicatorsIgnoreANestedDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "components", "orders")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, ".atlas.yaml"), []byte("knowledge: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := knowledgeIndicators(dir); slices.Contains(got, "descriptor knowledge flag") {
+		t.Fatalf("a nested descriptor is not the Repository's Knowledge flag: %v", got)
+	}
+}
+
 func TestUnifiedDiffUsesUnifiedHeadersAndLineMarkers(t *testing.T) {
 	got := UnifiedDiff("before\nsame\n", "after\nsame\n", "existing", "proposed")
 	for _, want := range []string{"--- existing\n", "+++ proposed\n", "@@ -1,2 +1,2 @@\n", "-before\n", "+after\n", " same\n"} {

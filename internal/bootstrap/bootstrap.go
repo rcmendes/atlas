@@ -160,14 +160,15 @@ func knowledgeIndicators(dir string) []string {
 		if err != nil {
 			return nil
 		}
-		if path != dir {
-			rel, relErr := filepath.Rel(dir, path)
-			if relErr == nil && len(strings.Split(rel, string(filepath.Separator))) > 4 {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr != nil {
+			return nil
+		}
+		if path != dir && len(strings.Split(rel, string(filepath.Separator))) > 4 {
+			if entry.IsDir() {
+				return filepath.SkipDir
 			}
+			return nil
 		}
 		base := strings.ToLower(entry.Name())
 		if entry.IsDir() {
@@ -182,7 +183,7 @@ func knowledgeIndicators(dir string) []string {
 			return nil
 		}
 		switch {
-		case base == ".atlas.yaml":
+		case base == ".atlas.yaml" && rel == ".atlas.yaml":
 			if raw, readErr := os.ReadFile(path); readErr == nil {
 				var doc struct {
 					Knowledge bool `yaml:"knowledge"`
