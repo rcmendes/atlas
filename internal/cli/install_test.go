@@ -57,6 +57,48 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 	}
 }
 
+func TestInstallRemotePullsTheWorkspaceFolderItself(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", "work")
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	ws := filepath.Join(home, ".atlas", "work", "work")
+	for _, want := range []string{"[ -d '" + ws + "'/.git ]", "git -C '" + ws + "' pull --ff-only", "git clone 'git@github.com:acme/map.git' '" + ws + "'"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("remote skill pull command lacks %q:\n%s", want, skill)
+		}
+	}
+	if strings.Contains(skill, "Map checkout") {
+		t.Error("the Workspace folder itself is the Map repository root:\n" + skill)
+	}
+	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
+	if !strings.Contains(cmd, "in `~/.atlas/work/work`") || strings.Contains(cmd, "Checkout") {
+		t.Error("/atlas-enrich does not pull the Workspace folder itself:\n" + cmd)
+	}
+}
+
+func TestInstallRemotePullsACustomWorkspaceFolderItself(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	custom := filepath.Join(home, "maps", "work")
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", custom)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	for _, want := range []string{"[ -d '" + custom + "'/.git ]", "git -C '" + custom + "' pull --ff-only", "git clone 'git@github.com:acme/map.git' '" + custom + "'"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("remote skill pull command lacks %q:\n%s", want, skill)
+		}
+	}
+	if strings.Contains(skill, filepath.Dir(custom)+"'/.git") {
+		t.Error("skill pulls the parent of a custom Workspace folder:\n" + skill)
+	}
+}
+
 func TestInstallWithoutMapWritesALocalOnlySkill(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
@@ -265,6 +307,32 @@ func TestInstallMapRegistersAMapRepositoryWorkspaceAndRefreshes(t *testing.T) {
 	}
 	if !strings.Contains(read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")), "workspaces.yaml") {
 		t.Error("skill does not look the Workspace up in the list")
+	}
+}
+
+func TestInstallMapRegistersADedicatedMapAtItsRepositoryRoot(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	dir, url := gitRepoWith(t, map[string]string{"workspace.yaml": wsYAML})
+	if code, out := runInstall(t, home, "--map", url); code != 0 {
+		t.Fatal(out)
+	}
+	reg := read(t, filepath.Join(home, ".atlas/workspaces.yaml"))
+	for _, want := range []string{"name: maps", "home: " + url, "path: ."} {
+		if !strings.Contains(reg, want) {
+			t.Errorf("registry lacks %q:\n%s", want, reg)
+		}
+	}
+	// The clone root is the Workspace folder itself: workspace.yaml sits at its top.
+	read(t, filepath.Join(home, ".atlas/maps/workspace.yaml"))
+	// A refresh pull of the same root picks up new Repositories.
+	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(wsYAML+"  - git@github.com:acme/jobs.git\n"), 0o644)
+	gitRun(t, dir, "commit", "-qam", "more")
+	if code, out := runInstall(t, home, "--map", url); code != 0 {
+		t.Fatal(out)
+	}
+	if reg := read(t, filepath.Join(home, ".atlas/workspaces.yaml")); !strings.Contains(reg, "acme/jobs.git") {
+		t.Errorf("entry not refreshed:\n%s", reg)
 	}
 }
 

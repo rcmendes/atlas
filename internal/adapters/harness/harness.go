@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/template"
 
@@ -104,13 +105,7 @@ func Install(home string, cfg MapConfig, only []string) (written, kept []string,
 		if agnostic {
 			prefix = "assets/inrepo-"
 		}
-		files := map[string]string{skillPath: prefix + "skill.md"}
-		if h.Commands != "" {
-			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = prefix + "enrich-command.md"
-		} else {
-			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = prefix + "enrich-skill.md"
-		}
-		for path, asset := range files {
+		for path, asset := range h.files(home, prefix) {
 			body, err := render(asset, view)
 			if err != nil {
 				return written, kept, err
@@ -127,14 +122,50 @@ func Install(home string, cfg MapConfig, only []string) (written, kept []string,
 	return written, kept, nil
 }
 
+// files maps each file Install writes for h to the asset it is rendered from; prefix is
+// "assets/" for a Workspace install and "assets/inrepo-" for the Workspace-agnostic one.
+func (h harness) files(home, prefix string) map[string]string {
+	dir := filepath.Join(home, filepath.FromSlash(h.Dir))
+	files := map[string]string{
+		filepath.Join(dir, h.Skills, "atlas", "SKILL.md"): prefix + "skill.md",
+	}
+	if h.Commands != "" {
+		files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = prefix + "enrich-command.md"
+	} else {
+		files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = prefix + "enrich-skill.md"
+	}
+	return files
+}
+
+// Target is a harness found under home and the files Install writes for it, sorted.
+type Target struct {
+	Name  string
+	Files []string
+}
+
+// Targets lists every harness found under home, so a health check can look for what Install wrote.
+func Targets(home string) []Target {
+	var out []Target
+	for _, h := range harnesses {
+		if st, err := os.Stat(filepath.Join(home, filepath.FromSlash(h.Root))); err != nil || !st.IsDir() {
+			continue
+		}
+		t := Target{Name: h.Name}
+		for path := range h.files(home, "assets/") {
+			t.Files = append(t.Files, path)
+		}
+		sort.Strings(t.Files)
+		out = append(out, t)
+	}
+	return out
+}
+
 type assetView struct {
 	MapURL            string
 	Workspace         string
 	WorkspaceDir      string
-	CheckoutDir       string
 	MapURLShell       string
 	WorkspaceDirShell string
-	CheckoutDirShell  string
 }
 
 func newView(home string, cfg MapConfig) (assetView, error) {
@@ -148,15 +179,12 @@ func newView(home string, cfg MapConfig) (assetView, error) {
 	if err != nil {
 		return assetView{}, err
 	}
-	checkout := filepath.Dir(wsAbs)
 	return assetView{
 		MapURL:            string(cfg.MapURL),
 		Workspace:         string(cfg.Workspace),
 		WorkspaceDir:      displayPath(home, wsAbs),
-		CheckoutDir:       displayPath(home, checkout),
 		MapURLShell:       shellQuote(string(cfg.MapURL)),
 		WorkspaceDirShell: shellQuote(wsAbs),
-		CheckoutDirShell:  shellQuote(checkout),
 	}, nil
 }
 

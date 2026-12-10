@@ -84,6 +84,16 @@ The script downloads the release binary for your platform (darwin/linux, arm64/a
 
 ## Quickstart
 
+One command does everything below for a folder of sibling clones:
+
+```bash
+atlas setup ~/code/my-product [--name <workspace>] [--map <url> | --local] [--harness claude,codex] [--yes]
+```
+
+It shows the repositories found, then asks (Enter takes the default) where the Map lives (default: local, or the remote it already has) and which harnesses to install into, and then runs `init`, `scan`, `map init` and `install`, ending with a per-Repository summary and the next step (`/atlas-enrich`). `--yes` takes every default. Re-running updates `workspace.yaml` and the Map in place and keeps an existing remote. The steps below are the same pieces, run by hand.
+
+When the setup root is itself one git Repository — a mono-repo product root, or any folder inside one that does not itself hold clones — setup uses the in-Repository Map instead: `workspace.yaml` and the Map land in `<root>/.atlas`, the scan runs with the same root inference as `atlas scan --workspace <root>/.atlas`, and the installed skill is the Workspace-agnostic one that finds `.atlas/` from the checkout. There is no dedicated Workspace folder, no Map repository and nothing to publish — the Map is versioned and shared with the Repository itself, so `--map` and `--local` are refused and setup never commits into the product Repository; commit `.atlas/` yourself. Interactive mode asks before writing, `--yes` takes the default, and re-running converges on the same result.
+
 Generate `workspace.yaml` from a folder whose direct children are clones:
 
 ```bash
@@ -122,7 +132,7 @@ Install the agent skill into every harness found on the machine (or pick with `-
 atlas install --map https://github.com/you/maps.git --workspace my-workspace
 ```
 
-`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the parent `~/.atlas/<name>/` is the local clone of the Map repository and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
+`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the Workspace folder itself is the local clone of the Map repository — a dedicated Map repository has the Workspace folder as its git root — and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
 
 For a solo, local-only Map, omit `--map`:
 

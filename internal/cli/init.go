@@ -22,7 +22,6 @@ func initWorkspace(args []string, stdout io.Writer) error {
 	if err != nil || fs.NArg() != 0 {
 		return orUsage(err)
 	}
-	var result bootstrap.Result
 	if *root == "" {
 		// Without --root, init runs inside one Repository and writes its in-Repository Map.
 		top, gitErr := scanGit(".", "rev-parse", "--show-toplevel")
@@ -34,14 +33,27 @@ func initWorkspace(args []string, stdout io.Writer) error {
 		if !explicit {
 			wsAbs = filepath.Join(top, ".atlas")
 		}
-		result, err = bootstrap.WriteRepository(top, wsAbs, *force)
-	} else {
-		var rootAbs string
-		if rootAbs, err = filepath.Abs(*root); err != nil {
-			return err
-		}
-		result, err = bootstrap.Write(rootAbs, wsAbs, *force)
+		return writeRepositoryMap(top, wsAbs, *force, stdout)
 	}
+	rootAbs, err := filepath.Abs(*root)
+	if err != nil {
+		return err
+	}
+	result, err := bootstrap.Write(rootAbs, wsAbs, *force)
+	if result.Diff != "" {
+		fmt.Fprint(stdout, result.Diff)
+	}
+	if err != nil {
+		return err
+	}
+	printInitReport(stdout, result)
+	return nil
+}
+
+// writeRepositoryMap is the mono-repo half of atlas init, shared with atlas setup: it writes
+// workspace.yaml for the single Repository at dir and reports every inference on stdout.
+func writeRepositoryMap(dir, wsAbs string, force bool, stdout io.Writer) error {
+	result, err := bootstrap.WriteRepository(dir, wsAbs, force)
 	if result.Diff != "" {
 		fmt.Fprint(stdout, result.Diff)
 	}
