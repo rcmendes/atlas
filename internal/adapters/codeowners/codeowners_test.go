@@ -3,9 +3,9 @@ package codeowners_test
 import (
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/codeowners"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/codeowners"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func TestLastMatchingRuleWinsAndUncoveredStaysBlank(t *testing.T) {

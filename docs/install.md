@@ -3,7 +3,7 @@
 ## One-line install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | sh
 ```
 
 The script detects your platform (darwin/linux, arm64/amd64), downloads the latest release tarball, verifies its sha256 checksum and installs the binary to `~/.local/bin`.
@@ -16,7 +16,7 @@ Environment overrides:
 | `ATLAS_PREFIX` | `~/.local/bin` | where the binary lands |
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | ATLAS_VERSION=v0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | ATLAS_VERSION=v0.1.0 sh
 ```
 
 If the install directory is not on PATH, the script says so. Add it permanently (the line depends on your shell), then verify:
@@ -25,7 +25,9 @@ If the install directory is not on PATH, the script says so. Add it permanently 
 atlas doctor
 ```
 
-`atlas doctor` compares the directory holding the running binary with the PATH a login shell computes and prints the exact fix for zsh or bash when they disagree.
+## Troubleshoot with Atlas doctor
+
+`atlas doctor` compares the directory holding the running binary with the PATH a login shell computes and prints the exact fix for zsh or bash when they disagree. It also checks the installed harness files, registered Map homes (including whether a resolvable remote contains the configured Workspace path) and Workspace scan state. For an in-Repository Map whose scan root can be inferred, missing Repository clones are blocking failures; when Atlas cannot determine that root, doctor says so explicitly in a non-blocking warning instead of passing the check.
 
 ## Verify
 
@@ -38,7 +40,7 @@ A build straight from a checkout prints `atlas dev` plus the commit when the go 
 ## From source
 
 ```bash
-go install github.com/apoema/atlas/cmd/atlas@v0.1.0   # pinned
+go install github.com/rcmendes/atlas/cmd/atlas@v0.1.0   # pinned
 CGO_ENABLED=0 go build ./cmd/atlas                    # from a checkout
 ```
 

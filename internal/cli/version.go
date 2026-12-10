@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/apoema/atlas/internal/buildinfo"
+	"github.com/rcmendes/atlas/internal/buildinfo"
 )
 
 // version prints the release version and commit stamped into the binary.

@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/bootstrap"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/maprepo"
-	"github.com/apoema/atlas/internal/scan"
+	"github.com/rcmendes/atlas/internal/bootstrap"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // setup chains init, scan, map init and install for one folder of clones. Each step is the
@@ -29,19 +29,9 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated; default: all found")
 	yes := fs.Bool("yes", false, "take every default without asking")
 	// The root is positional and may come before or after the flags.
-	var root string
-	for len(args) > 0 {
-		if !strings.HasPrefix(args[0], "-") {
-			if root != "" {
-				return errUsage
-			}
-			root, args = args[0], args[1:]
-			continue
-		}
-		if err := fs.Parse(args); err != nil {
-			return errUsage
-		}
-		args = fs.Args()
+	root, err := parseSetupRoot(fs, args)
+	if err != nil {
+		return err
 	}
 	if root == "" || (*local && *mapArg != "") {
 		return errUsage
@@ -158,6 +148,27 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: %s)\n", name, ws, where)
 	renderScanSummary(stdout, summary)
 	return nil
+}
+
+// parseSetupRoot consumes the interleaved positional root and flags. Go's flag package
+// stops at the first positional argument, so each parse is followed by another pass until
+// every trailing flag has been consumed.
+func parseSetupRoot(fs *flag.FlagSet, args []string) (string, error) {
+	var root string
+	for len(args) > 0 {
+		if !strings.HasPrefix(args[0], "-") {
+			if root != "" {
+				return "", errUsage
+			}
+			root, args = args[0], args[1:]
+			continue
+		}
+		if err := fs.Parse(args); err != nil {
+			return "", errUsage
+		}
+		args = fs.Args()
+	}
+	return root, nil
 }
 
 // monoRepoRoot reports whether root is inside one git work tree rather than a folder of

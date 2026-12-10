@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 func unit(key domain.UnitKey, name string, comps []domain.Component, deps ...domain.Dependency) domain.UnitFact {

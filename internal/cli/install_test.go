@@ -8,12 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 func runInstall(t *testing.T, home string, args ...string) (int, string) {
 	t.Helper()
 	t.Setenv("HOME", home)
+	// These tests exercise rendering and file placement with synthetic URLs; the validation
+	// behavior of the git ls-remote seam itself is covered in package cli's install validation tests.
+	defer cli.WithRunCmd(func(string, ...string) error { return nil })()
 	var out, errb bytes.Buffer
 	code := cli.RunIO(append([]string{"install"}, args...), strings.NewReader(""), &out, &errb)
 	return code, out.String() + errb.String()
@@ -232,12 +235,15 @@ func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
 	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, "atlas enrich pending") || strings.Contains(cmd, "{{") {
 		t.Error(cmd)
 	}
-	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, "workspaces.yaml", "push", "remote show origin", "only for an In-Repository Map", "dedicated Map repository", "local folder"} {
+	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, `map="$top/.atlas"`, "never treat the cache clone", "host Repository's default branch", "checkout's copy, not the cache clone", "workspaces.yaml", "push", "remote show origin", "only for an In-Repository Map", "dedicated Map repository", "local folder"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("in-Repository /atlas-enrich lacks %q", want)
 		}
 	}
-	read(t, filepath.Join(home, ".agents/skills/atlas-enrich/SKILL.md"))
+	skillEnrich := read(t, filepath.Join(home, ".agents/skills/atlas-enrich/SKILL.md"))
+	if !strings.Contains(skillEnrich, `map="$top/.atlas"`) || !strings.Contains(skillEnrich, "never treat the cache clone") {
+		t.Error("skill-form /atlas-enrich does not carry the in-Repository host rules:\n" + skillEnrich)
+	}
 }
 
 func TestInstallWithNoArgumentsKeepsAnotherProductsSetup(t *testing.T) {

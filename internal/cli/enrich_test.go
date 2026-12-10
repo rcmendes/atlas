@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 const goodProfile = `{"purpose":"Stores orders","capabilities":["Place orders"],"concepts":["Order"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`

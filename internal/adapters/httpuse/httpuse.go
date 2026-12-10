@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Extractor finds how a Unit refers to HTTP services: env var names that look like service URLs and base-URL hosts.

@@ -49,8 +49,10 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ## Commands
 
 ```text
-atlas init --root <dir> [--workspace <dir>] [--force]
-                                                  # generate workspace.yaml from a folder of clones
+atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]
+                                                  # init, scan, prepare the Map home and install the skill
+atlas init [--root <dir>] [--workspace <dir>] [--force]
+                                                  # generate workspace.yaml from clones, or for one Repository
 atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]
                                                   # scan a folder of clones, write the Map; --root is
                                                   # optional for a Map inside one of its Repositories;
@@ -63,6 +65,7 @@ atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]  # JSON list 
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
 atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]      # headless API-mode Enrichment
 atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]
+atlas install --map <url|dir> [--path <folder>]   # register a Map kept outside the current Repository
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 atlas version                                     # print the release version and commit
 atlas doctor                                      # check the install, print a fix per failure
@@ -74,73 +77,87 @@ Scans emit structured logs (`scan started`, `scan completed`, warnings for missi
 
 When the Workspace folder is inside one of its own Repositories — for example `<product>/.atlas/` — `--root` can be omitted: Atlas verifies that the host Repository's `origin` is the same remote listed in `workspace.yaml`, then scans the host's parent folder, so sibling Repositories of a multi-repo product are still found. The in-Repository Map folder is never extracted, and commits that touch only it neither move the scanned SHA nor cite Requirements nor stale Unit profiles.
 
-## Install
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
-```
-
-The script downloads the release binary for your platform (darwin/linux, arm64/amd64), verifies its checksum and installs to `~/.local/bin`; pin a release with `ATLAS_VERSION=v0.1.0`. If the install directory is not on PATH in your login shell, `atlas doctor` prints the exact fix. Releases are tagged builds (`git tag v0.x.y && git push --tags`); details in [docs/install.md](./docs/install.md) and [ADR-0006](./docs/adr/0006-install-script-over-homebrew-tap.md).
-
 ## Quickstart
 
-One command does everything below for a folder of sibling clones:
+### 1. Install the binary
 
 ```bash
-atlas setup ~/code/my-product [--name <workspace>] [--map <url> | --local] [--harness claude,codex] [--yes]
+curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | sh
+atlas version
 ```
 
-It shows the repositories found, then asks (Enter takes the default) where the Map lives (default: local, or the remote it already has) and which harnesses to install into, and then runs `init`, `scan`, `map init` and `install`, ending with a per-Repository summary and the next step (`/atlas-enrich`). `--yes` takes every default. Re-running updates `workspace.yaml` and the Map in place and keeps an existing remote. The steps below are the same pieces, run by hand.
+The script installs the release binary for your platform into `~/.local/bin` and verifies its checksum. Pin a release, change the prefix or build from source with [docs/install.md](./docs/install.md).
 
-When the setup root is itself one git Repository — a mono-repo product root, or any folder inside one that does not itself hold clones — setup uses the in-Repository Map instead: `workspace.yaml` and the Map land in `<root>/.atlas`, the scan runs with the same root inference as `atlas scan --workspace <root>/.atlas`, and the installed skill is the Workspace-agnostic one that finds `.atlas/` from the checkout. There is no dedicated Workspace folder, no Map repository and nothing to publish — the Map is versioned and shared with the Repository itself, so `--map` and `--local` are refused and setup never commits into the product Repository; commit `.atlas/` yourself. Interactive mode asks before writing, `--yes` takes the default, and re-running converges on the same result.
+### 2. Run `atlas setup`
 
-Generate `workspace.yaml` from a folder whose direct children are clones:
+`atlas setup` chains init, scan, Map-home preparation and skill installation. Pick the form that matches your Repository layout.
+
+**In-Repository Map — the default for a mono-repo product**
 
 ```bash
-atlas init --root ~/code --workspace ~/code/my-workspace
+atlas setup ~/code/my-product
 ```
 
-`init` reads each clone's `origin` URL, skips folders that are not clones or have no origin (and lists them), infers `internal.git_orgs` when a strict majority of remotes share an organisation, and marks likely Knowledge repositories (PRD, glossary or ADR folders) in the generated file. It reports every inference on stdout. If `workspace.yaml` already exists it prints a diff and refuses to overwrite it unless `--force` is passed. Requirement matching and API-mode Enrichment remain commented examples for the user to enable.
+Use this when the setup root is itself one git Repository. The Map lives in `<repository>/.atlas/` and is versioned and shared with that Repository. Setup writes `.atlas/workspace.yaml`, scans with the in-Repository root inference, and installs the Workspace-agnostic skill. It never creates a nested Map repository and never commits into your product Repository — review and commit `.atlas/` yourself. Because this Map needs no separate home, `--map` and `--local` do not apply.
 
-The generated file looks like:
-
-```yaml
-repositories:
-  - git@github.com:acme/platform.git
-  - https://github.com/acme/billing.git
-internal:
-  git_orgs: [acme]
-knowledge:
-  - git@github.com:acme/product-docs.git
-# requirements:
-#   pattern: 'REQ-\d+'
-# enrichment:
-#   provider: anthropic
-```
-
-Scan the same folder of clones and read the result:
+**Dedicated Map repository — for a folder of sibling clones**
 
 ```bash
-go run ./cmd/atlas scan --root ~/code/my-workspace
+atlas setup ~/code/my-product --name my-product
 ```
 
-When `--workspace` is omitted, the Map lands in `~/.atlas/<name>/<name>/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`. `<name>` is `--name` when given, otherwise the `--root` folder's name (`my-workspace` in the example above). Pass `--workspace <dir>` to write the same layout anywhere else.
-
-Install the agent skill into every harness found on the machine (or pick with `--harness`):
+Use this when the setup root's direct children are git clones. The Workspace folder is `~/.atlas/my-product/my-product`; that folder itself is the dedicated Map repository root. Setup asks whether to keep the Map local or publish it, and which agent harnesses to install into. Choose explicitly with `--local` or `--map <url>`; `--yes` takes the defaults:
 
 ```bash
-atlas install --map https://github.com/you/maps.git --workspace my-workspace
+atlas setup ~/code/my-product --name my-product --map git@github.com:you/my-product-map.git
 ```
 
-`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the Workspace folder itself is the local clone of the Map repository — a dedicated Map repository has the Workspace folder as its git root — and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
+Create the empty private remote before using `--map`. A published Map can be shared and refreshed by CI. A local-only Map still has git history, but is not shared or refreshed away from this machine.
 
-For a solo, local-only Map, omit `--map`:
+### 3. Use a Map kept outside the current Repository
+
+When an agent works in a Repository that does not itself contain `.atlas/`, register the Map home with the no-`--workspace` form:
 
 ```bash
-atlas install --workspace my-workspace
+# Dedicated Map repository: workspace.yaml is at the repository root, so --path defaults to "."
+atlas install --map git@github.com:you/my-product-map.git
+
+# In-Repository Map: the Map folder inside the product Repository is .atlas
+atlas install --map git@github.com:you/my-product.git --path .atlas
+
+# A local Map home is also accepted, as an absolute folder
+atlas install --map /absolute/path/to/my-product-map
 ```
 
-The skill then reads the Workspace folder in place, says that the Map is local-only, and skips clone/pull plus commit/push. Each scan of a Map without a git remote writes `.atlas-scan` beside `map.json` as a constant-content marker whose file modification time is the last scan time, so the marker itself does not churn the Map. The skill reports that time and treats the Map as old when it is missing or more than 24 hours old. Nothing is added to your product Repositories.
+This records the Workspace in `~/.atlas/workspaces.yaml`; on a machine without a Workspace-specific install, it also writes the Workspace-agnostic skill. That skill matches the current Repository's `origin` against the registry, clones or pulls a remote home under `~/.atlas/<name>/`, and reads `<home>/<path>` as the Map. Remote URLs are validated with `git ls-remote` before anything is written.
+
+### 4. Enrich the Map
+
+Open a checkout in your agent and run `/atlas-enrich` (or invoke the `atlas-enrich` skill in a harness without slash commands). It fills in missing or stale Unit profiles through Agent-mode Enrichment. For an in-Repository Map, run it on a clean checkout of the default branch; it commits only the Map folder.
+
+### 5. Ask for the first Discovery or Scope brief
+
+```text
+Use the atlas skill to run Discovery for "add payment retries". Which Units, Components and Repositories are involved?
+```
+
+Then ask for the planning artifact:
+
+```text
+Use the atlas skill to write a Scope brief for "add payment retries".
+```
+
+The Scope brief format is defined in [docs/design.md](./docs/design.md): Units and Components touched, Interfaces changed or added, Entry points, Repositories involved, and Unknowns.
+
+### 6. Refresh the Map with CI
+
+Copy [templates/atlas-map.yml](./templates/atlas-map.yml) into the repository that hosts the Map, following [docs/ci-workflow.md](./docs/ci-workflow.md). Use `MAP_HOME: "."` for a dedicated Map repository or the Map folder (usually `.atlas`) for an in-Repository Map, and pin `ATLAS_VERSION` to a released tag.
+
+### 7. Troubleshoot
+
+Run [`atlas doctor`](./docs/install.md#troubleshoot-with-atlas-doctor). It checks the binary on PATH, required tools, installed harness files, registered Map homes, remote resolution, Workspace folders and clone coverage, printing a fix for each failure.
+
+The individual commands remain useful for scripted or unusual layouts; see the command reference above and the behavior contract in [docs/design.md](./docs/design.md).
 
 ## Benchmark
 

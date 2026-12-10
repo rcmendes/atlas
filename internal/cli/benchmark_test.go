@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/mapwriter"
+	"github.com/rcmendes/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/mapwriter"
 )
 
 func bench(t *testing.T, args ...string) (int, string, string) {

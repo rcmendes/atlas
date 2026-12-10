@@ -3,8 +3,8 @@ package cli
 import (
 	"errors"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // WithPullRequests replaces GitHub access; a nil map entry means access is unavailable for that Repository.

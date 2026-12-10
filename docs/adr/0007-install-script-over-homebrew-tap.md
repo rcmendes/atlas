@@ -19,5 +19,5 @@ Install today is `go install ./cmd/atlas` from a checkout, then fixing `~/go/bin
 ## Consequences
 
 - Cutting a release is `git tag v0.x.y && git push --tags`; nothing else to run.
-- The install one-liner is `curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh`; pinning is `ATLAS_VERSION=v0.x.y`.
+- The install one-liner is `curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | sh`; pinning is `ATLAS_VERSION=v0.x.y`.
 - `sha256sum` or `shasum` must exist for checksum verification; without either the script warns and skips rather than failing.

@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Extractor gives each Unit of the Repository the first owner of the last CODEOWNERS rule covering its path.

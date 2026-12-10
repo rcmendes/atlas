@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/docker"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/docker"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 var prior = []domain.UnitFact{

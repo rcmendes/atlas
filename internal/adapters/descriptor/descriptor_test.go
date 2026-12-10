@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/descriptor"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/descriptor"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func tree(files map[string]string) testutil.FileTree {

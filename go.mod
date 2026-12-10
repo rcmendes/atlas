@@ -1,4 +1,4 @@
-module github.com/apoema/atlas
+module github.com/rcmendes/atlas
 
 go 1.27.4
 

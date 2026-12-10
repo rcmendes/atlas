@@ -152,8 +152,8 @@ func TestInstallScriptPinsVersionFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "/releases/download/v0.1.0/atlas_darwin_arm64.tar.gz") {
-		t.Fatalf("want a pinned download URL, got\n%s", out)
+	if !strings.Contains(out, "https://github.com/rcmendes/atlas/releases/download/v0.1.0/atlas_darwin_arm64.tar.gz") {
+		t.Fatalf("want a pinned download URL from github.com/rcmendes/atlas, got\n%s", out)
 	}
 }
 
@@ -164,8 +164,8 @@ func TestInstallScriptDefaultsToLatestRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "/releases/latest/download/atlas_darwin_arm64.tar.gz") {
-		t.Fatalf("want the latest-release download URL, got\n%s", out)
+	if !strings.Contains(out, "https://github.com/rcmendes/atlas/releases/latest/download/atlas_darwin_arm64.tar.gz") {
+		t.Fatalf("want the latest-release download URL from github.com/rcmendes/atlas, got\n%s", out)
 	}
 }
 

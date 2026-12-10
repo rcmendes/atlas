@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/config"
 )
 
 func load(t *testing.T, yaml string) (config.Workspace, error) {

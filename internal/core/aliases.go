@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // ApplyAliases keeps the old keys of moved Units and Components. prev is the previous Map: a Unit keeps the aliases

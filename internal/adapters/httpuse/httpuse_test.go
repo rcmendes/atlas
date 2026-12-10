@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/httpuse"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/httpuse"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func TestRecordsNamesNeverValues(t *testing.T) {

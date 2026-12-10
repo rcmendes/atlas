@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 type fakeProvider struct {

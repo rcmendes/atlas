@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // inferScanRoot finds the parent folder of the Repository that hosts an in-Repository Map.

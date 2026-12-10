@@ -1,8 +1,9 @@
 # Atlas Map workflow template. Copy to .github/workflows/atlas-map.yml in the Repository that hosts the Map,
 # and set MAP_HOME below. Two setups:
 #
-# 1. Map repository (default, MAP_HOME: "."): a git repository holding only Maps, one folder per Workspace,
-#    each with a workspace.yaml. Every Repository listed is cloned into a temporary root and scanned.
+# 1. Dedicated Map repository (default, MAP_HOME: "."): the Workspace folder itself is the git root,
+#    with workspace.yaml at that root. A repository holding several Workspace folders also works: every
+#    immediate child with a workspace.yaml is scanned. Listed Repositories are cloned into a temporary root.
 #
 # 2. In-Repository Map (MAP_HOME: ".atlas", or whatever folder you chose): the Map is a folder at the root of
 #    a Repository of the Workspace, holding that Workspace's files directly (workspace.yaml, INDEX.md, units/,
@@ -47,7 +48,7 @@ jobs:
       - name: Install atlas
         # The install script downloads the pinned release binary — no Go toolchain needed in CI.
         run: |
-          curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
+          curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Scan each Workspace
         run: |
@@ -77,8 +78,8 @@ jobs:
             enrich "$home"
             exit 0
           fi
-          for ws in "$home"/*/workspace.yaml; do
-            dir="$(dirname "$ws")"
+          scan_workspace() {
+            dir="$1"
             root="$(mktemp -d)"
             # Default branch only: a plain clone checks out the remote's default branch.
             # atlas repos parses workspace.yaml, so any git host or URL form works.
@@ -87,7 +88,17 @@ jobs:
             done
             "$atlas" scan --root "$root" --workspace "$dir"
             enrich "$dir"
-          done
+          }
+          if [ -f "$home/workspace.yaml" ]; then
+            # Canonical dedicated Map: the Workspace folder itself is the repository root.
+            scan_workspace "$home"
+          else
+            # Multi-Workspace Map home: scan each immediate child holding a workspace.yaml.
+            for ws in "$home"/*/workspace.yaml; do
+              [ -e "$ws" ] || continue
+              scan_workspace "$(dirname "$ws")"
+            done
+          fi
       - name: Commit the Map
         if: github.ref_name == github.event.repository.default_branch
         run: |
