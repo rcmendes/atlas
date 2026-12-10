@@ -55,9 +55,19 @@ atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from 
 atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
 atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
+atlas version                                     # print the release version and commit
+atlas doctor                                      # check the install, print a fix per failure
 ```
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr.
+
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
+```
+
+The script downloads the release binary for your platform (darwin/linux, arm64/amd64), verifies its checksum and installs to `~/.local/bin`; pin a release with `ATLAS_VERSION=v0.1.0`. If the install directory is not on PATH in your login shell, `atlas doctor` prints the exact fix. Releases are tagged builds (`git tag v0.x.y && git push --tags`); details in [docs/install.md](./docs/install.md) and [ADR-0006](./docs/adr/0006-install-script-over-homebrew-tap.md).
 
 ## Quickstart
 

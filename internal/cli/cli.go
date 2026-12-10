@@ -31,7 +31,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -53,6 +53,11 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 
 func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	switch {
+	case len(args) > 0 && args[0] == "version":
+		version(stdout)
+		return nil
+	case len(args) > 0 && args[0] == "doctor":
+		return doctor(args[1:], stdout)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":

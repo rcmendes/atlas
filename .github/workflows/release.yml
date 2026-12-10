@@ -1,0 +1,29 @@
+# Release workflow. Pushing a v* tag builds the release binaries
+# (darwin/linux, arm64/amd64) with scripts/build-release.sh — the same script
+# anyone can run locally — and publishes them as release assets. Asset names
+# carry no version so /releases/latest/download/ and pinned
+# /releases/download/<tag>/ URLs serve the same files; install.sh relies on it.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # publish the release and its assets
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Build the release assets
+        run: VERSION="$GITHUB_REF_NAME" COMMIT="$GITHUB_SHA" sh scripts/build-release.sh
+      - name: Publish the release
+        run: gh release create "$GITHUB_REF_NAME" dist/atlas_*.tar.gz dist/checksums.txt --title "$GITHUB_REF_NAME" --generate-notes
