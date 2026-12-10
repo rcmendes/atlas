@@ -92,6 +92,8 @@ atlas setup ~/code/my-product [--name <workspace>] [--map <url> | --local] [--ha
 
 It shows the repositories found, then asks (Enter takes the default) where the Map lives (default: local, or the remote it already has) and which harnesses to install into, and then runs `init`, `scan`, `map init` and `install`, ending with a per-Repository summary and the next step (`/atlas-enrich`). `--yes` takes every default. Re-running updates `workspace.yaml` and the Map in place and keeps an existing remote. The steps below are the same pieces, run by hand.
 
+When the setup root is itself one git Repository — a mono-repo product root, or any folder inside one that does not itself hold clones — setup uses the in-Repository Map instead: `workspace.yaml` and the Map land in `<root>/.atlas`, the scan runs with the same root inference as `atlas scan --workspace <root>/.atlas`, and the installed skill is the Workspace-agnostic one that finds `.atlas/` from the checkout. There is no dedicated Workspace folder, no Map repository and nothing to publish — the Map is versioned and shared with the Repository itself, so `--map` and `--local` are refused and setup never commits into the product Repository; commit `.atlas/` yourself. Interactive mode asks before writing, `--yes` takes the default, and re-running converges on the same result.
+
 Generate `workspace.yaml` from a folder whose direct children are clones:
 
 ```bash
