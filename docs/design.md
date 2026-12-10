@@ -69,7 +69,7 @@ Ecosystem order:
 
 ## 9. The Map
 
-- One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. `atlas init --root <dir>` generates that file from the clones directly under `--root`: it reads each `origin`, reports skipped folders, infers a strict-majority internal git organisation, marks likely Knowledge repositories for review, and refuses to overwrite an existing file without `--force` (printing the proposed diff). Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
 - Layout per Workspace folder:
   - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
@@ -93,7 +93,7 @@ Ecosystem order:
 
 ## 12. v1 scope
 
-`atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+`atlas init`, `atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
 
 ## 13. Implementation
 
