@@ -71,3 +71,16 @@ func TestSetupDeclinedConfirmationWritesNothing(t *testing.T) {
 		t.Error("declined setup wrote files")
 	}
 }
+
+func TestSetupLocalRefusesAMapThatAlreadyPublishes(t *testing.T) {
+	setupHome(t)
+	root := setupRoot(t)
+	bare := bareRemote(t)
+	write(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), "[url \""+bare+"\"]\n\tinsteadOf = https://example.com/acme/map.git\n")
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--map", "https://example.com/acme/map.git"}, ""); code != 0 {
+		t.Fatal(out, errOut)
+	}
+	if code, _, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code == 0 || !strings.Contains(errOut, "already publishes") {
+		t.Errorf("--local over a published Map should fail clearly, got %d %q", code, errOut)
+	}
+}

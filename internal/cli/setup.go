@@ -69,7 +69,10 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		if *yes {
 			return def
 		}
-		fmt.Fprintf(stdout, "%s [%s]: ", prompt, def)
+		if def != "" {
+			prompt += " [" + def + "]"
+		}
+		fmt.Fprint(stdout, prompt+": ")
 		line, _ := in.ReadString('\n') // EOF takes the default, like Enter
 		return firstNonEmpty(strings.TrimSpace(line), def)
 	}
@@ -108,12 +111,15 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	// An existing remote is the default, so a re-run never silently turns a shared Map local.
 	mapURL := firstNonEmpty(*mapArg, maprepo.RemoteURL(ws))
 	if !*local && mapURL == "" {
-		if a := ask("Map location: a remote git URL, or local", "local"); a != "local" {
+		if a := ask("Map location: a remote git URL, or local", "local"); !strings.EqualFold(a, "local") {
 			if _, err := domain.MapURLFrom(a); err != nil {
 				return err
 			}
 			mapURL = a
 		}
+	}
+	if *local && maprepo.RemoteURL(ws) != "" {
+		return fmt.Errorf("the Map at %s already publishes to %s; drop --local, or move its origin with git first", ws, maprepo.RemoteURL(ws))
 	}
 	if *local {
 		mapURL = ""
@@ -138,6 +144,11 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err := install(installArgs, stdout, log); err != nil {
 		return err
 	}
+	where := "local only"
+	if mapURL != "" {
+		where = mapURL
+	}
+	fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: %s)\n", name, ws, where)
 	renderScanSummary(stdout, summary)
 	return nil
 }
