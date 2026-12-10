@@ -37,7 +37,7 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 		t.Fatal(out)
 	}
 	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
-	for _, want := range []string{"git@github.com:acme/map.git", "~/.atlas/work/", "Playbook 1: Discovery", "Playbook 2: Impact analysis", "see-through", "two hops", "Pins", "Playbook 3: Scope definition", "Unknowns"} {
+	for _, want := range []string{"git@github.com:acme/map.git", "~/.atlas/work/work", "Workspace folder", "Playbook 1: Discovery", "Playbook 2: Impact analysis", "see-through", "two hops", "Pins", "Playbook 3: Scope definition", "Unknowns"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("skill lacks %q", want)
 		}
@@ -53,6 +53,54 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 	read(t, filepath.Join(home, ".config/devin/skills/atlas-enrich/SKILL.md"))
 	if _, err := os.Stat(filepath.Join(home, ".codex")); err == nil {
 		t.Error("created folder of a harness that is not installed")
+	}
+}
+
+func TestInstallWithoutMapWritesALocalOnlySkill(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	code, out := runInstall(t, home, "--workspace", "work")
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	for _, want := range []string{"local-only", "~/.atlas/work/work", ".atlas-scan", "24 hours"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("local-only skill lacks %q:\n%s", want, skill)
+		}
+	}
+	for _, unwanted := range []string{"git clone", "git pull", "CHANGE-ME", "{{"} {
+		if strings.Contains(skill, unwanted) {
+			t.Errorf("local-only skill contains %q:\n%s", unwanted, skill)
+		}
+	}
+	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
+	if strings.Contains(cmd, "Commit and push") || strings.Contains(cmd, "git pull") || strings.Contains(cmd, "git clone") {
+		t.Error("local /atlas-enrich must skip pull, commit and push:\n" + cmd)
+	}
+	if !strings.Contains(cmd, "local-only") {
+		t.Error("local /atlas-enrich does not say the Map is local-only:\n" + cmd)
+	}
+}
+
+func TestInstallWritesACustomWorkspacePathIntoTheSkill(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	custom := filepath.Join(home, "maps", "work")
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/map.git", "--workspace", custom)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	if !strings.Contains(skill, "Workspace folder: `~/maps/work`") {
+		t.Error("skill does not use the custom Workspace path:\n" + skill)
+	}
+	if strings.Contains(skill, "~/.atlas/work/work") {
+		t.Error("skill fell back to the default path despite a custom Workspace:\n" + skill)
+	}
+	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
+	if !strings.Contains(cmd, custom) {
+		t.Error("/atlas-enrich does not pass the custom Workspace path to the CLI:\n" + cmd)
 	}
 }
 
@@ -108,7 +156,7 @@ func TestInstallRejectsBadInputAndNoHarness(t *testing.T) {
 		t.Error("no harness should fail")
 	}
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	for _, args := range [][]string{{"--workspace", "work"}, {"--map", "nope", "--workspace", "work"}, {"--map", "https://h.com/m.git", "--workspace", "../x"}} {
+	for _, args := range [][]string{{"--map", "nope", "--workspace", "work"}, {"--map", "https://h.com/m.git", "--workspace", "../x"}} {
 		if code, _ := runInstall(t, home, args...); code == 0 {
 			t.Errorf("%v should fail", args)
 		}

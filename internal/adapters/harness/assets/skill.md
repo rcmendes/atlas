@@ -1,27 +1,37 @@
 ---
 name: atlas
-description: Use before planning or scoping work across several Repositories of the {{WORKSPACE}} Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
+description: Use before planning or scoping work across several Repositories of the {{.Workspace}} Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
 ---
 
 # Atlas
 
-Atlas keeps a Map of the {{WORKSPACE}} Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history.
+Atlas keeps a Map of the {{.Workspace}} Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history.
 
 ## Config
 
-- Map repository: `{{MAP_URL}}`
-- Workspace: `{{WORKSPACE}}`
-- Local copy: `~/.atlas/{{WORKSPACE}}/`
+{{if .MapURL}}- Map repository: `{{.MapURL}}`
+- Map checkout: `{{.CheckoutDir}}`
+{{else}}- Map repository: none (local-only)
+{{end}}- Workspace: `{{.Workspace}}`
+- Workspace folder: `{{.WorkspaceDir}}`
 
-## Before every Job: pull the Map
+{{if .MapURL}}## Before every Job: pull the Map
 
 Run once, before any Playbook:
 
 ```sh
-if [ -d ~/.atlas/{{WORKSPACE}}/.git ]; then git -C ~/.atlas/{{WORKSPACE}} pull --ff-only; else git clone {{MAP_URL}} ~/.atlas/{{WORKSPACE}}; fi
+if [ -d {{.CheckoutDirShell}}/.git ]; then git -C {{.CheckoutDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.CheckoutDirShell}}; fi
 ```
 
-The Workspace folder is `~/.atlas/{{WORKSPACE}}/{{WORKSPACE}}/` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+{{else}}## Before every Job: check the local Map
+
+This Map is local-only: there is no remote copy or CI refresh.
+
+Read `{{.WorkspaceDir}}/.atlas-scan` before any Playbook and report the Map's last scan time in one line. If the file is missing or the time is more than 24 hours old, say the local Map is old and include that in Unknowns.
+
+The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If `map.json` is missing, say so and stop; never work from a missing Map silently.
+{{end}}
 
 Rules for every Playbook:
 

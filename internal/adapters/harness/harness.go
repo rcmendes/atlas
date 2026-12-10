@@ -3,11 +3,13 @@
 package harness
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/template"
 
 	"github.com/apoema/atlas/internal/domain"
 )
@@ -46,10 +48,19 @@ func Keys() []string {
 	return keys
 }
 
+// MapConfig is the Map location written into the installed skill and command. An empty
+// MapURL means the Map is local-only: agents read WorkspaceDir in place and never clone,
+// pull, commit or push.
+type MapConfig struct {
+	MapURL       domain.MapURL
+	Workspace    domain.WorkspaceName
+	WorkspaceDir string
+}
+
 // Install writes the skill and command into every selected harness found under home and
 // returns the files written. An empty only selects every harness; otherwise only the
 // named Keys are considered, and an unknown key is an error.
-func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []string) ([]string, error) {
+func Install(home string, cfg MapConfig, only []string) ([]string, error) {
 	want := map[string]bool{}
 	for _, k := range only {
 		want[k] = true
@@ -67,7 +78,10 @@ func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []
 			selected = append(selected, h)
 		}
 	}
-	repl := strings.NewReplacer("{{MAP_URL}}", string(mapURL), "{{WORKSPACE}}", string(ws))
+	view, err := newView(home, cfg)
+	if err != nil {
+		return nil, err
+	}
 	var written []string
 	for _, h := range selected {
 		root := filepath.Join(home, filepath.FromSlash(h.Root))
@@ -84,18 +98,86 @@ func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []
 			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
 		}
 		for path, asset := range files {
-			body, err := assets.ReadFile(asset)
+			body, err := render(asset, view)
 			if err != nil {
 				return written, err
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return written, err
 			}
-			if err := os.WriteFile(path, []byte(repl.Replace(string(body))), 0o644); err != nil {
+			if err := os.WriteFile(path, body, 0o644); err != nil {
 				return written, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, path)
 		}
 	}
 	return written, nil
+}
+
+type assetView struct {
+	MapURL            string
+	Workspace         string
+	WorkspaceDir      string
+	CheckoutDir       string
+	MapURLShell       string
+	WorkspaceDirShell string
+	CheckoutDirShell  string
+}
+
+func newView(home string, cfg MapConfig) (assetView, error) {
+	if cfg.Workspace == "" {
+		return assetView{}, fmt.Errorf("workspace name is required")
+	}
+	if cfg.WorkspaceDir == "" {
+		return assetView{}, fmt.Errorf("workspace folder is required")
+	}
+	wsAbs, err := filepath.Abs(cfg.WorkspaceDir)
+	if err != nil {
+		return assetView{}, err
+	}
+	checkout := filepath.Dir(wsAbs)
+	return assetView{
+		MapURL:            string(cfg.MapURL),
+		Workspace:         string(cfg.Workspace),
+		WorkspaceDir:      displayPath(home, wsAbs),
+		CheckoutDir:       displayPath(home, checkout),
+		MapURLShell:       shellQuote(string(cfg.MapURL)),
+		WorkspaceDirShell: shellQuote(wsAbs),
+		CheckoutDirShell:  shellQuote(checkout),
+	}, nil
+}
+
+func render(asset string, view assetView) ([]byte, error) {
+	body, err := assets.ReadFile(asset)
+	if err != nil {
+		return nil, err
+	}
+	tpl, err := template.New(filepath.Base(asset)).Option("missingkey=error").Parse(string(body))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", asset, err)
+	}
+	var out bytes.Buffer
+	if err := tpl.Execute(&out, view); err != nil {
+		return nil, fmt.Errorf("%s: %w", asset, err)
+	}
+	return out.Bytes(), nil
+}
+
+// displayPath is for prose and Config lines. Shell commands use the absolute shell-quoted
+// path instead, so a quoted tilde is never passed to git or the atlas CLI.
+func displayPath(home, path string) string {
+	home = filepath.Clean(home)
+	path = filepath.Clean(path)
+	if path == home {
+		return "~"
+	}
+	prefix := home + string(filepath.Separator)
+	if strings.HasPrefix(path, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(path, prefix)
+	}
+	return path
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
