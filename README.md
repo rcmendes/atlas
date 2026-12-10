@@ -66,7 +66,7 @@ atlas doctor                                      # check the install, print a f
 
 `atlas map init` makes the Workspace folder a git repository and commits its contents. `--local` keeps the Map on this machine only — no sharing, no CI refresh — but still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit; adding a remote later is one command (`atlas map init --remote <url>`), which pushes the existing history and updates the installed skills. `--remote` and `--github` publish the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
 
-Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr.
+Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
 
 ## Install
 

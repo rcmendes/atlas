@@ -24,12 +24,25 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := run(args, stdin, stdout, log); err != nil {
+	if err := run(args, stdin, stdout, stderr, log); err != nil {
 		fmt.Fprintln(stderr, err)
+		var failure scanFailureError
+		if errors.As(err, &failure) && stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, failure.summary)
+		}
 		return 1
 	}
 	return 0
 }
+
+// scanFailureError carries a partial scan Summary to the top level so its terminal table can be printed after the failure line.
+type scanFailureError struct {
+	err     error
+	summary scan.Summary
+}
+
+func (e scanFailureError) Error() string { return e.err.Error() }
+func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>] [--commit]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
@@ -52,7 +65,7 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 	return fs, wsAbs, err
 }
 
-func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "version":
 		version(stdout)
@@ -77,13 +90,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		if err != nil {
 			return err
 		}
-		if err := scan.Run(rootAbs, wsAbs, log, scanDeps()); err != nil {
-			return err
+		summary, scanErr := scan.RunWithSummary(rootAbs, wsAbs, log, scanDeps())
+		if scanErr != nil {
+			return scanFailureError{err: scanErr, summary: summary}
 		}
 		if *commit {
 			if _, err := maprepo.CommitScanOutput(wsAbs); err != nil {
 				return err
 			}
+		}
+		if stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, summary)
 		}
 		return nil
 	case len(args) > 0 && args[0] == "repos":
