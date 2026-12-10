@@ -87,6 +87,22 @@ func TestScanSummaryExplainsZeroUnitRepositories(t *testing.T) {
 	}
 }
 
+func TestScanSummaryStaysOutOfPipedStderr(t *testing.T) {
+	root, ws := summaryFixture(t)
+	var stderr bytes.Buffer
+	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	if code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	out := stderr.String()
+	if strings.Contains(out, "Units found") || strings.Contains(out, "Next step:") {
+		t.Fatalf("human summary leaked into non-terminal stderr:\n%s", out)
+	}
+	if !strings.Contains(out, `msg="scan completed"`) {
+		t.Fatalf("structured scan log missing:\n%s", out)
+	}
+}
+
 func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)
@@ -134,5 +150,26 @@ func TestScanSummaryIncludesMissingCloneOnFailure(t *testing.T) {
 	}
 	if failureAt < 0 || tableAt < failureAt {
 		t.Fatalf("summary table is not after the failure line (failure at %d, table at %d):\n%s", failureAt, tableAt, out)
+	}
+}
+
+func TestScanSummaryCountsOnlyUnitsStillMissingAProfile(t *testing.T) {
+	withTerminalStderr(t)
+	root, ws := summaryFixture(t)
+	var first bytes.Buffer
+	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &first); code != 0 {
+		t.Fatal(code, first.String())
+	}
+	profile := `{"purpose":"Stores orders","capabilities":["Place orders"],"concepts":["Order"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`
+	var applyErr bytes.Buffer
+	if code := RunIO([]string{"enrich", "apply", "acme/orders", "--workspace", ws}, strings.NewReader(profile), io.Discard, &applyErr); code != 0 {
+		t.Fatal(code, applyErr.String())
+	}
+	var second bytes.Buffer
+	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &second); code != 0 {
+		t.Fatal(code, second.String())
+	}
+	if !strings.Contains(second.String(), "0 Units lack a Unit profile") || strings.Contains(second.String(), "1 Unit lacks a Unit profile") {
+		t.Fatalf("profile count did not clear after a scan:\n%s", second.String())
 	}
 }
