@@ -150,6 +150,17 @@ func TestLocalOnlyScanRecordsLastScanTime(t *testing.T) {
 	}
 }
 
+func TestLocalOnlyScanRecordsItsRoot(t *testing.T) {
+	root, ws, _ := fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	got, err := os.ReadFile(filepath.Join(ws, ".atlas-scan-root"))
+	if err != nil || strings.TrimSpace(string(got)) != root {
+		t.Fatalf("want scan root %q recorded, got %q (%v)", root, got, err)
+	}
+}
+
 func TestLocalOnlyGitScanRecordsLastScanTime(t *testing.T) {
 	root, ws, _ := fixture(t)
 	git(t, ws, "init", "-q", "-b", "main", ".")
@@ -170,6 +181,9 @@ func TestScanWithAGitRemoteLeavesNoTimestampFileToCommit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); !os.IsNotExist(err) {
 		t.Fatal("a remote-backed Map must not gain a scan-time file in CI")
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan-root")); !os.IsNotExist(err) {
+		t.Fatal("a remote-backed Map must not publish a machine-local scan root")
 	}
 }
 

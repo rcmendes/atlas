@@ -59,3 +59,20 @@ func TestSetupYesLeavesAScannedLocalMapAndAnInstalledSkill(t *testing.T) {
 		t.Errorf("summary should end with the next step:\n%s", out)
 	}
 }
+
+func TestSetupWithoutAnyHarnessKeepsWorkspaceAndExitsZeroWithNextStep(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := setupRoot(t)
+
+	code, out, errOut := runCLI([]string{"setup", root, "--yes"}, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "acme", "map.json")); err != nil {
+		t.Errorf("Map not written: %v", err)
+	}
+	if !strings.Contains(out, "atlas install --harness") {
+		t.Errorf("output should name the next step:\n%s", out)
+	}
+}

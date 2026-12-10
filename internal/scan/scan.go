@@ -30,7 +30,7 @@ type Deps struct {
 	ReadPrevious func(dir string) []core.MapUnit
 	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
 	// WriteScanTime records scan freshness for a local-only Map; nil means freshness is not recorded.
-	WriteScanTime func(dir string) error
+	WriteScanTime func(dir, root string) error
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -184,7 +184,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		return summary, err
 	}
 	if deps.WriteScanTime != nil {
-		if err := deps.WriteScanTime(wsDir); err != nil {
+		if err := deps.WriteScanTime(wsDir, root); err != nil {
 			return summary, err
 		}
 	}

@@ -138,7 +138,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if mapURL != "" {
 		installArgs = append(installArgs, "--map", mapURL)
 	}
-	if err := install(installArgs, stdout, log); err != nil {
+	if err := installOrNote(installArgs, stdout, log); err != nil {
 		return err
 	}
 	where := "local only"
@@ -236,7 +236,7 @@ func setupInRepository(top string, name domain.WorkspaceName, harnessArg string,
 	}
 
 	installArgs := []string{"--harness", ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg)}
-	if err := install(installArgs, stdout, log); err != nil {
+	if err := installOrNote(installArgs, stdout, log); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "\nWorkspace %s: %s (in-Repository Map, versioned with the Repository; commit it yourself)\n", name, ws)
@@ -251,4 +251,15 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// installOrNote runs install but, when no harness exists yet, reports the next step instead of failing
+// after the Workspace and Map are already written.
+func installOrNote(args []string, stdout io.Writer, log *slog.Logger) error {
+	err := install(args, stdout, log)
+	if errors.As(err, new(errNoHarness)) {
+		fmt.Fprintln(stdout, "no supported harness found; install the skill later with: atlas install --harness claude (or codex, devin)")
+		return nil
+	}
+	return err
 }
