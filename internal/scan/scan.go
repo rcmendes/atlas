@@ -67,7 +67,6 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err 
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
-			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, "not cloned")
 			rows[rowOf[name]].ZeroUnitReason = "not cloned"
 			continue
 		}
@@ -75,7 +74,6 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err 
 		if err != nil {
 			problems = append(problems, err.Error())
 			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, err.Error())
-			rows[rowOf[name]].ZeroUnitReason = "not cloned"
 			continue
 		}
 		desc, err := deps.ReadDescriptor(view)

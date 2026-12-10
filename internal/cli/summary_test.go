@@ -124,7 +124,7 @@ func TestScanSummaryIncludesMissingCloneOnFailure(t *testing.T) {
 		}
 	}
 	fields := strings.Fields(line)
-	if len(fields) < 4 || fields[1] != "0" || fields[2] != "0" || !strings.Contains(line, "not cloned") {
+	if len(fields) < 4 || fields[1] != "0" || fields[2] != "0" || !strings.Contains(line, "zero Units: not cloned") {
 		t.Fatalf("acme/ghost row = %q, want zero counts and not cloned in:\n%s", line, out)
 	}
 	failureAt := strings.Index(out, "repositories could not be opened")

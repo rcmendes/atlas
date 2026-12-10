@@ -30,7 +30,7 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	fmt.Fprintln(tw, "Repository\tUnits found\tComponents\tWarnings")
 	for _, r := range s.Repositories {
 		warnings := strings.Join(r.Warnings, "; ")
-		if r.Units == 0 && r.ZeroUnitReason != "" && !strings.Contains(warnings, r.ZeroUnitReason) {
+		if r.Units == 0 && r.ZeroUnitReason != "" {
 			if warnings != "" {
 				warnings += "; "
 			}
