@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/apoema/atlas/internal/adapters/cargo"
 	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/testutil"
@@ -66,6 +67,89 @@ dependencies:
 	}
 	if !reflect.DeepEqual(got[0].Dependencies, want) {
 		t.Fatalf("%+v", got[0].Dependencies)
+	}
+}
+
+func nativeHookFacts(t *testing.T, pubspec, hook string) []domain.UnitFact {
+	t.Helper()
+	v := testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
+		"pubspec.yaml":    pubspec,
+		"hook/build.dart": hook,
+		"rust/Cargo.toml": "[package]\nname = \"shop-notes\"\n",
+		"rust/src/lib.rs": "",
+		"lib/main.dart":   "",
+	}}
+	prior := []domain.UnitFact{
+		{UnitKey: "acme/mobile", Path: "", DisplayName: "shop_app", Kind: domain.App, Provenance: domain.Extracted, Source: domain.Source{Repository: "acme/mobile", Extractor: "pub"}},
+		{UnitKey: "acme/mobile/rust", Path: "rust", DisplayName: "shop-notes", Kind: domain.Library, Provenance: domain.Extracted, Source: domain.Source{Repository: "acme/mobile", Extractor: "cargo"}},
+	}
+	got, err := pub.NativeAssetsExtractor{}.Extract(v, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestNativeRustBuildHookRequiresTheRustToolchainAndAnInsideReference(t *testing.T) {
+	hook := "output.dependencies.add(input.packageRoot.resolve('rust/Cargo.toml'));"
+	for _, tc := range []struct {
+		name    string
+		pubspec string
+		hook    string
+	}{
+		{"no rust toolchain", "name: shop_app\ndependencies:\n  flutter:\n    sdk: flutter\n", hook},
+		{"missing reference", "name: shop_app\ndependencies:\n  native_toolchain_rust: ^1.0.7\n", "await RustBuilder(assetName: 'notes_core').run();"},
+		{"reference escapes the repository", "name: shop_app\ndependencies:\n  native_toolchain_rust: ^1.0.7\n", "output.dependencies.add(input.packageRoot.resolve('../rust/Cargo.toml'));"},
+		{"commented reference", "name: shop_app\ndependencies:\n  native_toolchain_rust: ^1.0.7\n", "// " + hook},
+	} {
+		if got := nativeHookFacts(t, tc.pubspec, tc.hook); len(got) != 0 {
+			t.Errorf("%s: %+v", tc.name, got)
+		}
+	}
+}
+
+func TestNativeRustBuildHookAcceptsDevDependencyOnTheRustToolchain(t *testing.T) {
+	got := nativeHookFacts(t, "name: shop_app\ndev_dependencies:\n  native_toolchain_rust: ^1.0.7\n", "output.dependencies.add(input.packageRoot.resolve('rust/Cargo.toml'));")
+	if len(got) != 1 || len(got[0].Bundles) != 1 || got[0].Bundles[0].To != "acme/mobile/rust" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNativeRustBuildHookBundlesCargoLibrary(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
+		"pubspec.yaml":  "name: shop_app\ndependencies:\n  flutter:\n    sdk: flutter\n  native_toolchain_rust: ^1.0.7\n",
+		"lib/main.dart": "",
+		"hook/build.dart": `import 'package:native_toolchain_rust/native_toolchain_rust.dart';
+
+void main(List<String> args) async {
+  output.dependencies.add(input.packageRoot.resolve('rust/Cargo.toml'));
+  await RustBuilder(assetName: 'notes_core').run(input: input, output: output);
+}
+`,
+		"rust/Cargo.toml": "[package]\nname = \"shop-notes\"\n",
+		"rust/src/lib.rs": "",
+	}}
+	var prior []domain.UnitFact
+	cargoFacts, err := cargo.Extractor{}.Extract(v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior = append(prior, cargoFacts...)
+	pubFacts, err := pub.Extractor{}.Extract(v, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior = append(prior, pubFacts...)
+	got, err := pub.NativeAssetsExtractor{}.Extract(v, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].UnitKey != "acme/mobile" || len(got[0].Bundles) != 1 || got[0].Bundles[0].To != "acme/mobile/rust" {
+		t.Fatalf("%+v", got)
+	}
+	wantSource := domain.Source{Repository: "acme/mobile", SHA: "abc", Extractor: "pub-native-assets", Location: "hook/build.dart"}
+	if got[0].Source != wantSource || got[0].Bundles[0].Source != wantSource || got[0].Provenance != domain.Extracted {
+		t.Fatalf("%+v", got[0])
 	}
 }
 

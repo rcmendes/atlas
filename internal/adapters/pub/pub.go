@@ -22,8 +22,9 @@ func (Extractor) Name() string       { return "pub" }
 func (Extractor) Stage() ports.Stage { return ports.Structure }
 
 type pubspec struct {
-	Name         string         `yaml:"name"`
-	Dependencies map[string]any `yaml:"dependencies"`
+	Name            string         `yaml:"name"`
+	Dependencies    map[string]any `yaml:"dependencies"`
+	DevDependencies map[string]any `yaml:"dev_dependencies"`
 }
 
 func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
@@ -77,6 +78,129 @@ func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.
 		})
 	}
 	return facts, nil
+}
+
+// NativeAssetsExtractor reads Dart native-assets build hooks. When a Flutter App uses
+// native_toolchain_rust and its hook names a Cargo manifest inside the Repository, the App bundles
+// that Cargo Library unit's compiled output.
+type NativeAssetsExtractor struct{}
+
+func (NativeAssetsExtractor) Name() string       { return "pub-native-assets" }
+func (NativeAssetsExtractor) Stage() ports.Stage { return ports.Surface }
+
+func (NativeAssetsExtractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
+	var out []domain.UnitFact
+	for _, file := range v.Files() {
+		if path.Base(file) != "build.dart" || path.Base(path.Dir(file)) != "hook" || ports.Vendored(file) {
+			continue
+		}
+		pkgDir := path.Dir(path.Dir(file))
+		if pkgDir == "." {
+			pkgDir = ""
+		}
+		manifestFile := path.Join(pkgDir, "pubspec.yaml")
+		raw, ok := v.Read(manifestFile)
+		if !ok {
+			continue
+		}
+		var p pubspec
+		if err := yaml.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("%s: %w", manifestFile, err)
+		}
+		_, direct := p.Dependencies["native_toolchain_rust"]
+		_, dev := p.DevDependencies["native_toolchain_rust"]
+		if !direct && !dev {
+			continue
+		}
+		app, ok := ports.UnitOf(prior, v.Name(), file)
+		if !ok || app.Path != pkgDir {
+			continue
+		}
+		raw, _ = v.Read(file)
+		src := ports.Source(v, "pub-native-assets", file)
+		seen := map[domain.UnitKey]bool{}
+		var bundles []domain.Bundle
+		for _, ref := range dartStrings(string(raw)) {
+			if !strings.HasSuffix(ref, "Cargo.toml") || strings.HasPrefix(ref, "/") {
+				continue
+			}
+			target := path.Clean(path.Join(pkgDir, ref))
+			if target == ".." || strings.HasPrefix(target, "../") {
+				continue
+			}
+			if _, ok := v.Read(target); !ok {
+				continue
+			}
+			lib, ok := ports.UnitOf(prior, v.Name(), target)
+			if !ok || lib.UnitKey == app.UnitKey || lib.Kind != domain.Library || seen[lib.UnitKey] || !hasCargoFact(prior, lib.UnitKey) {
+				continue
+			}
+			seen[lib.UnitKey] = true
+			bundles = append(bundles, domain.Bundle{To: lib.UnitKey, Source: src})
+		}
+		if len(bundles) > 0 {
+			out = append(out, domain.UnitFact{UnitKey: app.UnitKey, Path: app.Path, DisplayName: app.DisplayName, Kind: app.Kind, Provenance: domain.Extracted, Source: src, Bundles: bundles})
+		}
+	}
+	return out, nil
+}
+
+// dartStrings returns single- and double-quoted Dart string literals, skipping line and block comments.
+func dartStrings(src string) []string {
+	var out []string
+	for i := 0; i < len(src); {
+		if i+1 < len(src) && src[i] == '/' && src[i+1] == '/' {
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if i+1 < len(src) && src[i] == '/' && src[i+1] == '*' {
+			i += 2
+			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				i++
+			}
+			i += 2
+			continue
+		}
+		raw := false
+		if src[i] == 'r' && i+1 < len(src) && (src[i+1] == '\'' || src[i+1] == '"') {
+			raw = true
+			i++
+		}
+		if src[i] != '\'' && src[i] != '"' {
+			i++
+			continue
+		}
+		quote := src[i]
+		start := i + 1
+		i = start
+		for i < len(src) {
+			if !raw && src[i] == '\\' {
+				i += 2
+				continue
+			}
+			if src[i] == quote {
+				break
+			}
+			i++
+		}
+		if i < len(src) {
+			out = append(out, src[start:i])
+		}
+		i++
+	}
+	return out
+}
+
+// hasCargoFact reports whether a Unit has a Cargo fact; UnitOf can otherwise return a same-path Descriptor fact.
+func hasCargoFact(prior []domain.UnitFact, key domain.UnitKey) bool {
+	for _, u := range prior {
+		if u.UnitKey == key && u.Source.Extractor == "cargo" {
+			return true
+		}
+	}
+	return false
 }
 
 // dependency reads one pubspec dependency entry; it reports false for SDK dependencies.

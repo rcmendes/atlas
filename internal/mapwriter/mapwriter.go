@@ -150,6 +150,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Depends on", len(u.DependsOn), func(i int) string {
 			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
 		})
+		section("Bundles", len(u.Bundles), func(i int) string {
+			return fmt.Sprintf("`%s`", u.Bundles[i].To)
+		})
 		section("External libraries", len(u.ExternalLibraries), func(i int) string {
 			return fmt.Sprintf("%s `%s`", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin)
 		})
