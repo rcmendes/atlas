@@ -70,6 +70,7 @@ Ecosystem order:
 ## 9. The Map
 
 - One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- The Workspace folder may live inside one of the scanned Repositories (for example a Knowledge repository's own `atlas/` folder). The Map's folder is treated like an `exclude:` path for the scanned SHA: a Repository's recorded SHA is the newest commit that changed a mapped path, so commits that only write the Map never move it and unchanged facts produce no diff.
 - Layout per Workspace folder:
   - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).

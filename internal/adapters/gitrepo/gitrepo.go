@@ -2,7 +2,9 @@
 package gitrepo
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -10,11 +12,13 @@ import (
 	"strings"
 
 	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/ports"
 )
 
 type Repository struct {
 	name          domain.RepositoryName
 	dir, sha      string
+	head          string
 	defaultBranch string
 	files         []string
 	set           map[string]bool
@@ -28,8 +32,10 @@ func git(dir string, args ...string) (string, error) {
 var envRe = regexp.MustCompile(`(^|/)\.env(\.|rc$|$)`)
 
 // Open reads dir's default branch: origin/HEAD, else a local main or master; never the current branch.
-// It never lists .env files.
-func Open(dir string, name domain.RepositoryName) (*Repository, error) {
+// It never lists .env files. exclude holds Repository-relative paths Atlas must not map; the view's
+// SHA is the newest first-parent commit that changed anything else, so commits that only touched
+// skipped paths (the Map's own folder, exclude entries) leave the recorded SHA — and the Map — still.
+func Open(dir string, name domain.RepositoryName, exclude []string) (*Repository, error) {
 	if !isTopLevel(dir) {
 		return nil, fmt.Errorf("%s: %s is not the top level of a git repository", name, dir)
 	}
@@ -46,15 +52,19 @@ func Open(dir string, name domain.RepositoryName) (*Repository, error) {
 			return nil, fmt.Errorf("%s: cannot determine default branch (no origin/HEAD, local main or master)", name)
 		}
 	}
-	sha, err := git(dir, "rev-parse", branch)
+	head, err := git(dir, "rev-parse", branch)
 	if err != nil {
 		return nil, fmt.Errorf("%s: cannot resolve %s: %w", dir, branch, err)
+	}
+	sha, err := scannedSHA(dir, head, exclude)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
 	list, err := git(dir, "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
 		return nil, err
 	}
-	r := &Repository{name: name, dir: dir, sha: sha, defaultBranch: strings.TrimPrefix(branch, "origin/"), set: map[string]bool{}}
+	r := &Repository{name: name, dir: dir, sha: sha, head: head, defaultBranch: strings.TrimPrefix(branch, "origin/"), set: map[string]bool{}}
 	for _, f := range strings.Split(list, "\n") {
 		if f != "" && !envRe.MatchString(f) {
 			r.files = append(r.files, f)
@@ -79,7 +89,7 @@ func (r *Repository) Read(p string) ([]byte, bool) {
 
 // Commits lists the default branch's commits with the paths each changed (a merge commit lists what it brought in over its first parent).
 func (r *Repository) Commits() ([]domain.Commit, error) {
-	out, err := exec.Command("git", "-C", r.dir, "log", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.sha).Output()
+	out, err := exec.Command("git", "-C", r.dir, "log", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.head).Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s: git log: %w", r.dir, err)
 	}
@@ -98,6 +108,56 @@ func (r *Repository) Commits() ([]domain.Commit, error) {
 		cs = append(cs, c)
 	}
 	return cs, nil
+}
+
+// scannedSHA walks the default branch's first-parent commits newest first and returns the first
+// one that changed a file Atlas maps. Commits that only touched skipped paths — .env files,
+// spikes/examples/fixtures folders and exclude entries — cannot change the Map, so they must not
+// move the recorded SHA. When no commit qualifies (every change was skipped), the oldest commit on
+// the chain is returned: its mapped tree is the same empty one every later commit has.
+func scannedSHA(dir, head string, exclude []string) (string, error) {
+	skip := func(f string) bool { return envRe.MatchString(f) || ports.Skipped(f, exclude) }
+	cmd := exec.Command("git", "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H", head)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	r := bufio.NewReader(stdout)
+	last := head
+	for {
+		chunk, rerr := r.ReadBytes('\x1e')
+		// Each record is "<sha>\n<blank><changed files>\n"; the leading \x1e of the stream yields an empty first chunk.
+		if payload := strings.TrimSuffix(string(chunk), "\x1e"); payload != "" {
+			lines := strings.Split(payload, "\n")
+			sha := strings.TrimSpace(lines[0])
+			mapped := false
+			for _, f := range lines[1:] {
+				if f != "" && !skip(f) {
+					mapped = true
+					break
+				}
+			}
+			if mapped {
+				cmd.Process.Kill()
+				cmd.Wait()
+				return sha, nil
+			}
+			last = sha
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				cmd.Process.Kill()
+			}
+			break
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return "", fmt.Errorf("git log: %w", err)
+	}
+	return last, nil
 }
 
 // TreeHash is the git tree id of the folder at path in the scanned commit; it changes when any file under it changes.

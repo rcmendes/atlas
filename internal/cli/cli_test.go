@@ -102,6 +102,33 @@ func TestScanIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestScanMapInsideRepositoryDoesNotChurnSHA(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "hub")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"hub\"\nversion = \"0.1.0\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	// The Workspace folder (and so the Map) lives inside the scanned Repository.
+	ws := filepath.Join(repo, "atlas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/hub.git\n")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	before, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	page, _ := os.ReadFile(filepath.Join(ws, "repositories", "acme__hub.md"))
+	git(t, repo, "add", "atlas")
+	git(t, repo, "commit", "-q", "-m", "map")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	after, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	pageAfter, _ := os.ReadFile(filepath.Join(ws, "repositories", "acme__hub.md"))
+	if !bytes.Equal(before, after) || !bytes.Equal(page, pageAfter) {
+		t.Fatal("a commit that only touched the Map folder changed the Map")
+	}
+}
+
 func TestScanReadsDefaultBranchNotWorkingTree(t *testing.T) {
 	root, ws, sha := fixture(t)
 	write(t, filepath.Join(root, "orders", "Cargo.toml"), "[package]\nname = \"dirty\"\n")
