@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,5 +69,41 @@ func TestScanNeverExtractsTheInRepositoryMapFolder(t *testing.T) {
 	}
 	if len(seen) == 0 {
 		t.Fatal("the probe extractor did not run")
+	}
+}
+
+func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	ws := filepath.Join(repo, ".atlas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+
+	write(t, filepath.Join(ws, "notes.md"), "only the Map changed")
+	git(t, repo, "add", ".atlas")
+	git(t, repo, "commit", "-q", "-m", "REQ-9 refresh the Map")
+	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Units []struct {
+			Key          string
+			Requirements []struct{ ID string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if len(m.Units[0].Requirements) != 0 {
+		t.Fatalf("a Map-only commit cited Requirements: %+v", m.Units[0].Requirements)
 	}
 }

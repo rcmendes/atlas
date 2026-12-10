@@ -250,7 +250,7 @@ func TestReposRejectsMissingWorkspaceYaml(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	var errb bytes.Buffer
-	if cli.Run([]string{"scan"}, &errb) != 1 || !strings.Contains(errb.String(), "usage") {
+	if cli.Run([]string{"scan", "--bogus"}, &errb) != 1 || !strings.Contains(errb.String(), "usage") {
 		t.Fatal(errb.String())
 	}
 }
