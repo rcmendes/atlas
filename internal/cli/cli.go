@@ -45,7 +45,7 @@ func (e scanFailureError) Error() string { return e.err.Error() }
 func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
-	errUsage = errors.New("usage: atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]\n       atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n       atlas init [--root <dir>] [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas install --map <url|dir> [--path <folder>]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]\n       atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n       atlas init [--root <dir>] [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas install --map <url|dir> [--path <folder>]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -159,15 +159,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			}
 			unit, rest = rest[0], rest[1:]
 		}
-		fs, wsAbs, err := parseFlags("enrich", rest, nil)
-		if err != nil || fs.NArg() > 0 {
+		var sel enrich.Selection
+		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
+			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
+			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
+				sel.Units = append(sel.Units, domain.UnitKey(k))
+				return nil
+			})
+		})
+		if err != nil || fs.NArg() > 0 || (args[1] == "apply" && (sel.All || len(sel.Units) > 0)) {
 			return orUsage(err)
 		}
 		switch args[1] {
 		case "pending":
-			return enrich.Pending(wsAbs, stdout, log)
+			return enrich.Pending(wsAbs, sel, stdout, log)
 		case "run":
-			return enrich.Run(context.Background(), wsAbs, newProvider, stdout, log)
+			return enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, log)
 		}
 		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}

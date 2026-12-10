@@ -133,3 +133,15 @@ func runGit(t *testing.T, dir string, args ...string) {
 		t.Fatal(string(out), err)
 	}
 }
+
+func TestEnrichRunAllRewritesUpToDateProfiles(t *testing.T) {
+	ws := scannedWS(t)
+	f := &fakeProvider{reply: `{"purpose":"Stores orders","capabilities":["Place orders"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`}
+	withProvider(t, f)
+	runEnrich(t, ws)
+	var out, errb bytes.Buffer
+	code := RunIO([]string{"enrich", "run", "--all", "--workspace", ws}, strings.NewReader(""), &out, &errb)
+	if code != 0 || len(f.seen) != 2 {
+		t.Fatal(code, errb.String(), f.seen)
+	}
+}
