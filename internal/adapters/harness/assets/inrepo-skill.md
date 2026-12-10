@@ -15,9 +15,14 @@ Run once, before any Playbook:
 top=$(git rev-parse --show-toplevel) && test -f "$top/.atlas/workspace.yaml" && echo "Map: $top/.atlas"
 ```
 
-If it prints a path, that folder is the Workspace folder (call it `<map>`). Read it from the working tree as it is. Never pull or clone, and never edit it. It holds `workspace.yaml`, `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level.
+If it prints a path, that local `.atlas/` always wins: its folder is the Workspace folder (call it `<map>`). Read it from the working tree as it is. Never pull, clone or edit it. It holds `workspace.yaml`, `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level.
 
-If the command prints nothing, or this is not a git work tree, say that no Atlas Map was found for this Repository and stop. Never work from a missing Map silently.
+If it prints nothing, the Map may live outside this Repository. Find it in the list `atlas install --map` keeps:
+
+1. Get this Repository's remote with `git remote get-url origin`. No git work tree or no `origin`: say no Atlas Map was found for this Repository and stop.
+2. Read `~/.atlas/workspaces.yaml` (missing: same stop). Each entry has `name`, `home`, `path` and `repositories`. An entry matches when one of its `repositories` is the origin, ignoring scheme, user, host separator (`:` or `/`) and a trailing `.git`.
+3. No entry matches: say no Workspace in `~/.atlas/workspaces.yaml` lists this Repository, suggest `atlas install --map <url|dir>`, and stop. Several match: name them and ask which Workspace to use; do not pick one.
+4. One entry matches. If `home` is an absolute folder, `<map>` is `<home>/<path>` read in place, with no clone or pull. If `home` is a git URL, run `if [ -d ~/.atlas/<name>/.git ]; then git -C ~/.atlas/<name> pull --ff-only; else git clone <home> ~/.atlas/<name>; fi`, then `<map>` is `~/.atlas/<name>/<path>`. If the clone or pull fails, say so and stop. Never edit `<map>`.
 
 Name the Map's commit SHA: the "Last scanned SHA" line of `<map>/repositories/<current repository>.md`. State it in one line, and compare it with `git rev-parse HEAD`: when they differ, say the Map may be behind the checkout and include that in Unknowns.
 
