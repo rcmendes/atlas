@@ -28,11 +28,11 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - name: Install atlas
-        run: CGO_ENABLED=0 go install github.com/apoema/atlas/cmd/atlas@${ATLAS_VERSION}
+        # The install script downloads the pinned release binary — no Go toolchain needed in CI.
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Scan each Workspace
         run: |
           set -euo pipefail
@@ -40,7 +40,7 @@ jobs:
             git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
             git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
           fi
-          atlas="$(go env GOPATH)/bin/atlas"
+          atlas=atlas
           map="$PWD"
           for ws in "$map"/*/workspace.yaml; do
             dir="$(dirname "$ws")"
