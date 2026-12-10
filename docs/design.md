@@ -69,19 +69,20 @@ Ecosystem order:
 
 ## 9. The Map
 
-- One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. The default Workspace folder is `~/.atlas/<name>/<name>`; scan takes `--name` or derives `<name>` from the `--root` folder, while `--workspace` can still point anywhere. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
 - Layout per Workspace folder:
   - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
   - `repositories/<name>.md`: Units held, default branch, last scanned SHA, owners, Deployments held for Units elsewhere; links to the Repository's own AGENTS.md/README rather than copying them.
   - `domains/<domain>.md`: each Domain and its Components and Units.
   - `map.json`: the same data, machine-readable.
+  - `.atlas-scan`: local-only Maps only, the RFC3339 time of the last scan; it is not written inside a git checkout, where git already versions freshness.
 - Every fact is tagged Extracted or Inferred and stamped with the Repository and commit SHA it came from.
-- Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map.
+- Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map. A solo user can keep the same plain-file Map local-only: no remote, CI refresh, commit or push; freshness comes from `.atlas-scan` instead.
 
 ## 10. How agents use it
 
-- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds (`--harness claude|codex|devin` limits which), with the Map repository URL in the skill's config. Before each Job the skill pulls the Map into `~/.atlas/<workspace>/`. Nothing is added to product Repositories.
+- `atlas install` writes the `atlas` skill (three Playbooks) and the `/atlas-enrich` command into each harness's global skills folder it finds (`--harness claude|codex|devin` limits which). `--workspace` is either a name (the shared `~/.atlas/<name>/<name>` default) or an absolute/`~` path elsewhere, and that exact Workspace folder is written into the skill's config. With `--map`, the config also carries the Map repository URL and the skill pulls the parent checkout before each Job; without `--map`, the skill reads the local-only Map in place, reports `.atlas-scan` freshness, and `/atlas-enrich` skips commit and push. Nothing is added to product Repositories.
 - **Discovery**: read the Map index, pick candidate Units and Components, open their Unit profiles; end with the Repositories involved.
 - **Impact analysis**: direct users, plus indirect users up to two hops marked as such, plus Pins. Client libraries are see-through: their users count as direct users of the API they wrap ("via `orders-client` 2.3").
 - **Scope definition**: produces a Scope brief with five sections: Units and Components touched (modify, extend or new), Interfaces changed or added with their users, Entry points to start from, Repositories involved, and Unknowns (Unresolved uses, Stale unit profiles, Inferred facts relied on).
