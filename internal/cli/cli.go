@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/enrich"
+	"github.com/apoema/atlas/internal/maprepo"
 	"github.com/apoema/atlas/internal/scan"
 )
 
@@ -31,7 +32,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>] [--commit]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -58,12 +59,16 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		return nil
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:], stdout)
+	case len(args) > 1 && args[0] == "map" && args[1] == "init":
+		return mapInit(args[2:], stdin, stdout, log)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
 		var root *string
+		var commit *bool
 		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
 			root = fs.String("root", "", "folder holding a clone of each Repository")
+			commit = fs.Bool("commit", false, "commit the scan output in the Map repository")
 		})
 		if err != nil || *root == "" {
 			return orUsage(err)
@@ -72,7 +77,15 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		if err != nil {
 			return err
 		}
-		return scan.Run(rootAbs, wsAbs, log, scanDeps())
+		if err := scan.Run(rootAbs, wsAbs, log, scanDeps()); err != nil {
+			return err
+		}
+		if *commit {
+			if _, err := maprepo.CommitScanOutput(wsAbs); err != nil {
+				return err
+			}
+		}
+		return nil
 	case len(args) > 0 && args[0] == "repos":
 		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
 		if err != nil || fs.NArg() > 0 {

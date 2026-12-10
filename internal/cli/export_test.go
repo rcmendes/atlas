@@ -8,3 +8,10 @@ func WithExtractors(extra ...ports.Extractor) func() {
 	extractors = func() []ports.Extractor { return append(old(), extra...) }
 	return func() { extractors = old }
 }
+
+// WithGitHubCreator replaces GitHub repository creation until the returned func is called.
+func WithGitHubCreator(fake func(ownerName string) (string, error)) func() {
+	old := ghCreateRepo
+	ghCreateRepo = fake
+	return func() { ghCreateRepo = old }
+}
