@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/npm"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/npm"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func extract(t *testing.T, tree map[string]string) []domain.UnitFact {

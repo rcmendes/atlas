@@ -3,8 +3,8 @@ package glossary_test
 import (
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/glossary"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/glossary"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func TestReadsTermsWithDefinitionOnNextLineOrInline(t *testing.T) {

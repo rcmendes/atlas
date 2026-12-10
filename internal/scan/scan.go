@@ -11,9 +11,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Deps are the adapters the use case needs, wired by the composition root.

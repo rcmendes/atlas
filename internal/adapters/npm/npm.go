@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Extractor reads package.json files (Node and Bun share the format): a package or workspace root is a Unit,

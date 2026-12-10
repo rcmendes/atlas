@@ -77,7 +77,7 @@ When the Workspace folder is inside one of its own Repositories — for example 
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | sh
 ```
 
 The script downloads the release binary for your platform (darwin/linux, arm64/amd64), verifies its checksum and installs to `~/.local/bin`; pin a release with `ATLAS_VERSION=v0.1.0`. If the install directory is not on PATH in your login shell, `atlas doctor` prints the exact fix. Releases are tagged builds (`git tag v0.x.y && git push --tags`); details in [docs/install.md](./docs/install.md) and [ADR-0006](./docs/adr/0006-install-script-over-homebrew-tap.md).

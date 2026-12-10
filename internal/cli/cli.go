@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/enrich"
-	"github.com/apoema/atlas/internal/maprepo"
-	"github.com/apoema/atlas/internal/scan"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/enrich"
+	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // Run executes the CLI on the process's stdin and stdout and returns the exit code.

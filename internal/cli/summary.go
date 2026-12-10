@@ -7,7 +7,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/apoema/atlas/internal/scan"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // stderrIsTerminal keeps the human scan summary off pipes and files, where scripts expect structured logs only.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 func TestScanWithoutRootUsesInRepositoryMapHostParent(t *testing.T) {

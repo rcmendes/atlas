@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // StoredProfile is a Unit profile as kept in the Map. Fingerprint and TreeHash are the Unit's state when the profile

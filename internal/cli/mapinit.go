@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/adapters/harness"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/adapters/harness"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // ghCreateRepo is a variable so tests can fake GitHub; the real one uses the gh CLI and

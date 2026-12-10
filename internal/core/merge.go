@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 type MapUnit struct {

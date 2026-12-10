@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
-	"github.com/apoema/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/config"
 )
 
 func initRepo(t *testing.T, root, folder, remote string) string {

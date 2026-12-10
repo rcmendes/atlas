@@ -4,7 +4,7 @@ package testutil
 import (
 	"sort"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // FileTree is an in-memory ports.RepositoryView for tests: path to content.

@@ -1,6 +1,6 @@
 package core
 
-import "github.com/apoema/atlas/internal/domain"
+import "github.com/rcmendes/atlas/internal/domain"
 
 // Repository is a scanned Repository as recorded in the Map.
 type Repository struct {

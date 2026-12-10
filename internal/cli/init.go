@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/bootstrap"
+	"github.com/rcmendes/atlas/internal/bootstrap"
 )
 
 // initWorkspace implements atlas init. It writes machine-usable YAML and makes every inference

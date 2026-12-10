@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 func TestAttachRequirementsMarksMixedCitations(t *testing.T) {

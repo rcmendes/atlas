@@ -4,10 +4,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/entrypoints"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/entrypoints"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func names(t *testing.T, tree map[string]string, units ...domain.UnitFact) []string {

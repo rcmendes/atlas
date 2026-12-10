@@ -11,11 +11,11 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/mapwriter"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/mapwriter"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // ErrNoMap is returned when the Workspace has no Map yet.

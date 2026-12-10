@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/bootstrap"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/maprepo"
-	"github.com/apoema/atlas/internal/scan"
+	"github.com/rcmendes/atlas/internal/bootstrap"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // setup chains init, scan, map init and install for one folder of clones. Each step is the

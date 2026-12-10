@@ -3,7 +3,7 @@ package core
 import (
 	"regexp"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 type Workspace struct {

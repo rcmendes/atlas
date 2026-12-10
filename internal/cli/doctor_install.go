@@ -9,10 +9,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/apoema/atlas/internal/adapters/harness"
-	"github.com/apoema/atlas/internal/buildinfo"
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/adapters/harness"
+	"github.com/rcmendes/atlas/internal/buildinfo"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // installChecks runs every check: the machine (binary, git, gh), each harness's installed

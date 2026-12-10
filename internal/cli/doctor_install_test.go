@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/harness"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/adapters/harness"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // healthy builds a machine whose blocking doctor checks pass: a Workspace with a scanned local
