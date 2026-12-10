@@ -112,7 +112,7 @@ func WriteLocalScanTime(dir string) error {
 	return os.WriteFile(filepath.Join(dir, ".atlas-scan"), []byte(scanTimeMarker), 0o644)
 }
 
-// ErrEmpty is returned when committing scan output outside a git repository.
+// ErrNoRepo is returned when committing scan output outside a git repository.
 var ErrNoRepo = errors.New("the Workspace folder is not a git repository; run atlas map init first")
 
 // CommitScanOutput commits the Map the scan just wrote when the Workspace folder is a git repository.

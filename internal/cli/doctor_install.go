@@ -252,7 +252,11 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 			}
 		}
 		if !cloned {
-			missing = append(missing, fmt.Sprintf("%s (expected a clone of %s at %s)", repo, ws.RemoteURLs[i], dir))
+			expected := "a clone (no remote URL recorded for this repository entry)"
+			if i < len(ws.RemoteURLs) {
+				expected = "a clone of " + ws.RemoteURLs[i]
+			}
+			missing = append(missing, fmt.Sprintf("%s (expected %s at %s)", repo, expected, dir))
 		}
 	}
 	if len(missing) != 0 {
@@ -268,18 +272,9 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 // local-only form has no backticked URL and therefore returns empty, as do Workspace-agnostic
 // skills and enrich commands.
 func configuredMapURL(body string) string {
-	return configuredValue(body, "- Map repository: `")
+	return harness.ConfiguredValue(body, "- Map repository: `")
 }
 
 func configuredWorkspaceFolder(body string) string {
-	return configuredValue(body, "- Workspace folder: `")
-}
-
-func configuredValue(body, prefix string) string {
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(l, prefix) && strings.HasSuffix(l, "`") {
-			return strings.TrimSuffix(strings.TrimPrefix(l, prefix), "`")
-		}
-	}
-	return ""
+	return harness.ConfiguredValue(body, "- Workspace folder: `")
 }

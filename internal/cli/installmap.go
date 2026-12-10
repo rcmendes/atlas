@@ -37,11 +37,14 @@ func registerMap(home, mapArg, pathArg string) (registryEntry, error) {
 	}
 	trimmed := strings.TrimSuffix(strings.TrimSuffix(mapArg, "/"), ".git")
 	base := trimmed[strings.LastIndexAny(trimmed, "/:")+1:]
-	nameSrc, p := base, pathArg
+	// A visible --path folder usually is the Workspace's name (for example "work" in a
+	// multi-Workspace Map home). A hidden folder such as ".atlas" is instead the in-Repository
+	// Map location, so the Workspace keeps the host repository's base name.
+	workspaceNameSource, p := base, pathArg
 	if pathArg != "" && !strings.HasPrefix(path.Base(pathArg), ".") {
-		nameSrc = path.Base(pathArg)
+		workspaceNameSource = path.Base(pathArg)
 	}
-	name, err := domain.WorkspaceNameFrom(nameSrc)
+	name, err := domain.WorkspaceNameFrom(workspaceNameSource)
 	if err != nil {
 		return registryEntry{}, err
 	}

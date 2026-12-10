@@ -223,13 +223,31 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
+// ConfiguredValue reads the first backtick-quoted value from a line of an installed
+// skill's Config section, returning "" when no exactly matching line exists.
+func ConfiguredValue(body, prefix string) string {
+	values := configuredValues(body, prefix)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+func configuredValues(body, prefix string) []string {
+	var values []string
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, prefix) && strings.HasSuffix(l, "`") {
+			values = append(values, strings.TrimSuffix(strings.TrimPrefix(l, prefix), "`"))
+		}
+	}
+	return values
+}
+
 // workspaceLine reads the Workspace name back from an installed skill's Config section.
 func workspaceLine(body string) domain.WorkspaceName {
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(l, "- Workspace: `") && strings.HasSuffix(l, "`") {
-			if ws, err := domain.WorkspaceNameFrom(strings.TrimSuffix(strings.TrimPrefix(l, "- Workspace: `"), "`")); err == nil {
-				return ws
-			}
+	for _, value := range configuredValues(body, "- Workspace: `") {
+		if ws, err := domain.WorkspaceNameFrom(value); err == nil {
+			return ws
 		}
 	}
 	return ""
@@ -237,12 +255,7 @@ func workspaceLine(body string) domain.WorkspaceName {
 
 // workspaceFolderLine reads the exact Workspace folder back from an installed skill's Config.
 func workspaceFolderLine(body string) string {
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(l, "- Workspace folder: `") && strings.HasSuffix(l, "`") {
-			return strings.TrimSuffix(strings.TrimPrefix(l, "- Workspace folder: `"), "`")
-		}
-	}
-	return ""
+	return ConfiguredValue(body, "- Workspace folder: `")
 }
 
 func configuredWorkspaceDir(home, installed string, ws domain.WorkspaceName) string {

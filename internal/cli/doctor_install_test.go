@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/adapters/harness"
+	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 )
@@ -234,6 +235,35 @@ func TestDoctorFailsWhenAListedRepositoryIsMissingUnderTheInferableScanRoot(t *t
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRepositoryClonesCheckToleratesFewerRemoteURLsThanRepositories(t *testing.T) {
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	wsDir := filepath.Join(orders, ".atlas")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ordersName, err := domain.RepositoryNameOfRemote("git@github.com:acme/orders.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	billingName, err := domain.RepositoryNameOfRemote("git@github.com:acme/billing.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := config.Workspace{
+		Repositories: []domain.RepositoryName{ordersName, billingName},
+		RemoteURLs:   []string{"git@github.com:acme/orders.git"},
+	}
+
+	res := repositoryClonesCheck(wsDir, ws)
+	if res.ok || !strings.Contains(res.fix, "acme/billing") || !strings.Contains(res.fix, "no remote URL recorded") {
+		t.Fatalf("want the missing clone reported without indexing an absent remote URL, got %+v", res)
 	}
 }
 
