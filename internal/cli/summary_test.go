@@ -62,7 +62,7 @@ func TestScanSummaryExplainsZeroUnitRepositories(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)
 	summaryClone(t, root, "empty", map[string]string{"README.md": "empty\n"})
-	summaryClone(t, root, "hidden", map[string]string{"hidden/package.json": `{"name":"hidden"}`})
+	summaryClone(t, root, "hidden", map[string]string{"hidden/package.json": `{"name":"hidden"}`, ".atlas.yaml": "units: []\n"})
 	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/empty.git\n  - git@github.com:acme/hidden.git\nexclude:\n  - hidden\n")
 	var stderr bytes.Buffer
 	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)

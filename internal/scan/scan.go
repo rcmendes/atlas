@@ -177,7 +177,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 }
 
 // zeroUnitReason explains an open Repository that yielded no Unit. Exclusion wins over recognition:
-// a recognised manifest hidden by Workspace exclusions is actionable as an excluded path.
+// a recognised ecosystem manifest hidden by Workspace exclusions is actionable as an excluded path.
 func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
 	if view == nil {
 		return "not cloned"
@@ -186,7 +186,7 @@ func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
 		n := 0
 		for _, file := range files {
 			switch path.Base(file) {
-			case "Cargo.toml", "go.mod", "package.json", "pubspec.yaml", "tauri.conf.json", ".atlas.yaml", "catalog-info.yaml":
+			case "Cargo.toml", "go.mod", "package.json", "pubspec.yaml", "tauri.conf.json":
 				n++
 			}
 		}
