@@ -33,7 +33,7 @@ func TestOpenDoesNotFallBackToCurrentBranch(t *testing.T) {
 	dir := t.TempDir()
 	run(t, dir, "init", "-q", "-b", "feature")
 	commit(t, dir, "a.txt", "init")
-	if _, err := Open(dir, "acme/orders"); err == nil || !strings.Contains(err.Error(), "acme/orders") {
+	if _, err := Open(dir, "acme/orders", nil); err == nil || !strings.Contains(err.Error(), "acme/orders") {
 		t.Fatal("expected error naming the Repository, got", err)
 	}
 }
@@ -44,7 +44,7 @@ func TestOpenUsesLocalMainEvenWhenAnotherBranchIsCheckedOut(t *testing.T) {
 	commit(t, dir, "a.txt", "init")
 	run(t, dir, "checkout", "-q", "-b", "feature")
 	commit(t, dir, "b.txt", "feat")
-	r, err := Open(dir, "acme/orders")
+	r, err := Open(dir, "acme/orders", nil)
 	if err != nil || r.DefaultBranch() != "main" || len(r.Files()) != 1 {
 		t.Fatal(err, r)
 	}
@@ -54,7 +54,7 @@ func TestOpenRejectsSubfolderOfAnotherRepository(t *testing.T) {
 	dir := t.TempDir()
 	run(t, dir, "init", "-q", "-b", "main")
 	commit(t, dir, "sub/a.txt", "init")
-	if _, err := Open(filepath.Join(dir, "sub"), "acme/sub"); err == nil {
+	if _, err := Open(filepath.Join(dir, "sub"), "acme/sub", nil); err == nil {
 		t.Fatal("subfolder of another repository must not open")
 	}
 }
@@ -65,9 +65,27 @@ func TestOpenNeverListsEnvFiles(t *testing.T) {
 	for _, f := range []string{".env", ".env.local", ".envrc", "app/.envrc", "keep.txt"} {
 		commit(t, dir, f, f)
 	}
-	r, err := Open(dir, "acme/orders")
+	r, err := Open(dir, "acme/orders", nil)
 	if err != nil || len(r.Files()) != 1 || r.Files()[0] != "keep.txt" {
 		t.Fatal(err, r.Files())
+	}
+}
+
+func TestOpenSHAIsNewestCommitTouchingMappedPaths(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	commit(t, dir, "a.txt", "init")
+	init := run(t, dir, "rev-parse", "HEAD")
+	commit(t, dir, "atlas/map.json", "map")
+	commit(t, dir, "spikes/exp.txt", "spike")
+	r, err := Open(dir, "acme/orders", []string{"atlas"})
+	if err != nil || r.SHA() != init {
+		t.Fatal(err, r.SHA(), init)
+	}
+	commit(t, dir, "b.txt", "code")
+	r, err = Open(dir, "acme/orders", []string{"atlas"})
+	if err != nil || r.SHA() != run(t, dir, "rev-parse", "HEAD") {
+		t.Fatal(err, r.SHA())
 	}
 }
 
@@ -80,7 +98,7 @@ func TestCommitsAttributeFilesOfMergeCommits(t *testing.T) {
 	run(t, dir, "checkout", "-q", "main")
 	commit(t, dir, "c.txt", "other")
 	run(t, dir, "merge", "-q", "--no-ff", "-m", "Merge REQ-9", "f")
-	r, err := Open(dir, "acme/orders")
+	r, err := Open(dir, "acme/orders", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
