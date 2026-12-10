@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -124,6 +125,9 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
 		return err
 	}
+	if err := writeLocalScanTime(wsDir); err != nil {
+		return err
+	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return nil
 }
@@ -158,5 +162,32 @@ func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.Requir
 		return domain.PullRequestSource
 	default:
 		return domain.CommitSource
+	}
+}
+
+// writeLocalScanTime records when a local-only Map was last scanned. A git-backed Map gets
+// its freshness from the Map commit instead, so no always-changing file is left for CI to commit.
+func writeLocalScanTime(dir string) error {
+	if insideGitCheckout(dir) {
+		return nil
+	}
+	stamp := time.Now().UTC().Format(time.RFC3339) + "\n"
+	return os.WriteFile(filepath.Join(dir, ".atlas-scan"), []byte(stamp), 0o644)
+}
+
+func insideGitCheckout(dir string) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
 	}
 }

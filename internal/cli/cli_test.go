@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apoema/atlas/internal/cli"
 	"github.com/apoema/atlas/internal/domain"
@@ -130,6 +131,36 @@ func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
 	if err != nil || !strings.Contains(string(idx), "orders-api") || !strings.Contains(string(page), sha) {
 		t.Fatalf("%s\n%s %v", idx, page, err)
+	}
+}
+
+func TestLocalOnlyScanRecordsLastScanTime(t *testing.T) {
+	root, ws, _ := fixture(t)
+	start := time.Now().UTC().Add(-time.Second)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, ".atlas-scan"))
+	if err != nil {
+		t.Fatal("local-only scan did not record its scan time:", err)
+	}
+	stamp, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf(".atlas-scan is not RFC3339: %q", raw)
+	}
+	if stamp.Before(start) || stamp.After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("scan time %s outside expected run window", stamp)
+	}
+}
+
+func TestScanInsideAGitCheckoutLeavesNoTimestampFileToCommit(t *testing.T) {
+	root, ws, _ := fixture(t)
+	git(t, ws, "init", "-q", "-b", "main", ".")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); !os.IsNotExist(err) {
+		t.Fatal("a git-backed Map must not gain a timestamp file on every scan")
 	}
 }
 
