@@ -1,0 +1,67 @@
+#!/bin/sh
+# One-line installer for the atlas release binaries:
+#
+#	curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
+#
+# Environment:
+#   ATLAS_VERSION  release tag to install (default: the latest release)
+#   ATLAS_PREFIX   install directory for the binary (default: ~/.local/bin)
+set -eu
+
+REPO="apoema/atlas"
+PREFIX="${ATLAS_PREFIX:-$HOME/.local/bin}"
+
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+machine=$(uname -m)
+case "$machine" in
+x86_64) arch=amd64 ;;
+aarch64 | arm64) arch=arm64 ;;
+*) echo "install: unsupported architecture: $machine" >&2; exit 1 ;;
+esac
+case "$os" in
+darwin | linux) platform="${os}_${arch}" ;;
+*) echo "install: unsupported operating system: $os" >&2; exit 1 ;;
+esac
+
+asset="atlas_${platform}.tar.gz"
+if [ -n "${ATLAS_VERSION:-}" ]; then
+	base="https://github.com/${REPO}/releases/download/${ATLAS_VERSION}"
+else
+	base="https://github.com/${REPO}/releases/latest/download"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+echo "install: downloading $asset"
+curl -fsSL -o "$tmp/$asset" "$base/$asset"
+curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt"
+
+if command -v sha256sum >/dev/null 2>&1; then
+	(cd "$tmp" && sha256sum -c checksums.txt --ignore-missing 2>/dev/null | grep -q "OK") ||
+		{ echo "install: checksum verification failed for $asset" >&2; exit 1; }
+elif command -v shasum >/dev/null 2>&1; then
+	want=$(grep " $asset\$" "$tmp/checksums.txt" | awk '{print $1}')
+	got=$(shasum -a 256 "$tmp/$asset" | awk '{print $1}')
+	[ -n "$want" ] && [ "$want" = "$got" ] ||
+		{ echo "install: checksum verification failed for $asset" >&2; exit 1; }
+else
+	echo "install: warning: no sha256sum or shasum found; skipping checksum verification" >&2
+fi
+
+tar -xzf "$tmp/$asset" -C "$tmp"
+mkdir -p "$PREFIX"
+cp "$tmp/atlas" "$PREFIX/atlas"
+chmod +x "$PREFIX/atlas"
+
+echo "install: atlas installed to $PREFIX/atlas"
+"$PREFIX/atlas" version 2>/dev/null || true
+
+case ":$PATH:" in
+*":$PREFIX:"*) ;;
+*)
+	echo "install: note: $PREFIX is not on PATH in this shell."
+	echo "install: add it permanently, then verify with: atlas doctor"
+	echo "install:   export PATH=\"$PREFIX:\$PATH\""
+	;;
+esac
