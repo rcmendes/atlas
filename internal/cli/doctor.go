@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // errDoctorFailed is returned when any doctor check fails; it carries no
@@ -99,7 +101,12 @@ func pathFix(env pathEnv) string {
 }
 
 // runCmd runs an external command and reports whether it succeeded; replaced in tests.
-var runCmd = func(name string, args ...string) error { return exec.Command(name, args...).Run() }
+// A command that hangs on a network or credential prompt is cut off after 20 seconds.
+var runCmd = func(name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Run()
+}
 
 // doctor prints one line per check, pass, warn or FAIL with a fix, and returns a non-nil
 // error when any blocking check fails. --workspace limits the Workspace checks to one folder;

@@ -200,3 +200,25 @@ func TestDoctorWorkspaceFlagChecksThatFolderOnly(t *testing.T) {
 		t.Errorf("want only %s reported as failing, got %v\n%s", other, err, out)
 	}
 }
+
+func TestDoctorFailsWhenTheSkillMapURLIsNotTheMapsOrigin(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	if out, err := exec.Command("git", "-C", ws, "remote", "add", "origin", "git@github.com:acme/teamigo.git").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	// The mistyped URL from the ticket: installed into the skill without any check.
+	if _, err := harness.Install(home, harness.MapConfig{MapURL: "git@github.com:acme/teamigo-hub.git", Workspace: "acme", WorkspaceDir: ws}, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t)
+	if err == nil || !strings.Contains(out, "teamigo-hub") || !strings.Contains(out, "atlas install --map git@github.com:acme/teamigo.git") {
+		t.Errorf("want the mismatch and the corrected install command, got %v\n%s", err, out)
+	}
+	if _, err := harness.Install(home, harness.MapConfig{MapURL: "git@github.com:acme/teamigo.git", Workspace: "acme", WorkspaceDir: ws}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runDoctor(t); err != nil {
+		t.Errorf("matching URL, want pass: %v\n%s", err, out)
+	}
+}

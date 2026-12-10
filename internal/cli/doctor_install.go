@@ -22,7 +22,13 @@ func installChecks(env pathEnv, wsDirs []string) []checkResult {
 		toolCheck("git", []string{"--version"}, "install git (https://git-scm.com) and open a new shell", false),
 		toolCheck("gh", []string{"auth", "status"}, "run `gh auth login`; pull request history needs it", true),
 	}
-	out = append(out, harnessChecks(env.home)...)
+	var origins []string
+	for _, dir := range wsDirs {
+		if u := maprepo.RemoteURL(dir); u != "" {
+			origins = append(origins, u)
+		}
+	}
+	out = append(out, harnessChecks(env.home, origins)...)
 	if len(wsDirs) == 0 {
 		return append(out, checkResult{name: "Workspace", fix: "no Workspace found under ~/.atlas; run `atlas setup <root>`"})
 	}
@@ -40,9 +46,10 @@ func toolCheck(name string, args []string, fix string, warn bool) checkResult {
 	return res
 }
 
-// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found
-// and carry no unrendered placeholder, which is what a hand-copied or half-written install leaves.
-func harnessChecks(home string) []checkResult {
+// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found,
+// carry no unrendered placeholder (what a hand-copied or half-written install leaves), and point
+// at a Map repository that is one of the Workspaces' origins (what a mistyped --map leaves).
+func harnessChecks(home string, origins []string) []checkResult {
 	targets := harness.Targets(home)
 	if len(targets) == 0 {
 		return []checkResult{{name: "agent harness", fix: "no Claude Code, Codex or Devin folder found under " + home + "; install one, then run `atlas install`"}}
@@ -57,6 +64,10 @@ func harnessChecks(home string) []checkResult {
 				res.ok, res.fix = false, f+" is missing; run `atlas install`"
 			case strings.Contains(string(body), "CHANGE-ME") || strings.Contains(string(body), "{{"):
 				res.ok, res.fix = false, f+" still has a placeholder value; run `atlas install` again"
+			default:
+				if url, ok := pointsAtOrigin(string(body), origins); !ok {
+					res.ok, res.fix = false, f+" points at "+url+", not the Map's origin "+origins[0]+"; run `atlas install --map "+origins[0]+" --workspace <name>`"
+				}
 			}
 			if !res.ok {
 				break
@@ -95,4 +106,27 @@ func workspaceChecks(dir string) []checkResult {
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "origin " + url + " resolves"})
 	}
 	return out
+}
+
+// pointsAtOrigin reports whether the Map repository named in an installed file is one of the
+// origins, and returns the URL it names; a file that names none, or no known origin to compare
+// with, passes.
+func pointsAtOrigin(body string, origins []string) (string, bool) {
+	const prefix = "- Map repository: `"
+	if len(origins) == 0 {
+		return "", true
+	}
+	for _, l := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(l, prefix) {
+			continue
+		}
+		url := strings.TrimSuffix(strings.TrimPrefix(l, prefix), "`")
+		for _, o := range origins {
+			if url == o {
+				return url, true
+			}
+		}
+		return url, false
+	}
+	return "", true
 }
