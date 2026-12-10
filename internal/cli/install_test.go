@@ -165,3 +165,45 @@ func TestInstallRejectsBadInputAndNoHarness(t *testing.T) {
 		t.Error("wrote despite invalid input")
 	}
 }
+
+func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	code, out := runInstall(t, home)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	for _, want := range []string{"git rev-parse --show-toplevel", ".atlas/workspace.yaml", "never pull or clone", "say so and stop", "Last scanned SHA", "Playbook 3: Scope definition"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("skill lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"{{", "- Workspace: `", "git clone", "~/.atlas/"} {
+		if strings.Contains(skill, bad) {
+			t.Errorf("agnostic skill contains %q", bad)
+		}
+	}
+	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
+	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, "atlas enrich pending") || strings.Contains(cmd, "{{") {
+		t.Error(cmd)
+	}
+	read(t, filepath.Join(home, ".agents/skills/atlas-enrich/SKILL.md"))
+}
+
+func TestInstallWithNoArgumentsKeepsAnotherProductsSetup(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	if code, out := runInstall(t, home, "--workspace", "work"); code != 0 {
+		t.Fatal(out)
+	}
+	before := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	code, out := runInstall(t, home)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	if read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")) != before || !strings.Contains(out, "kept") {
+		t.Errorf("overwrote a Workspace-specific skill: %s", out)
+	}
+}
