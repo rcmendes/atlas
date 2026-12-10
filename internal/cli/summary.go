@@ -27,7 +27,7 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Repository\tUnits\tComponents\tWarnings")
+	fmt.Fprintln(tw, "Repository\tUnits found\tComponents\tWarnings")
 	for _, r := range s.Repositories {
 		warnings := strings.Join(r.Warnings, "; ")
 		if r.Units == 0 && r.ZeroUnitReason != "" && !strings.Contains(warnings, r.ZeroUnitReason) {
