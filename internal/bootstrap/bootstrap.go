@@ -69,11 +69,11 @@ func Discover(root string) (Discovery, error) {
 	var d Discovery
 	seen := map[string]string{}
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		folder := entry.Name()
 		dir := filepath.Join(root, folder)
+		if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+			continue
+		}
 		if !isGitTopLevel(dir) {
 			d.Skipped = append(d.Skipped, Skipped{folder, "not a git repository"})
 			continue

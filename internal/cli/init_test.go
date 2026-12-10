@@ -67,6 +67,24 @@ func TestInitGeneratesWorkspaceYAMLFromOneLevelOfClones(t *testing.T) {
 	}
 }
 
+func TestInitFollowsASymlinkToAClone(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	elsewhere := t.TempDir()
+	initRepo(t, elsewhere, "orders", "git@github.com:acme/orders.git")
+	if err := os.Symlink(filepath.Join(elsewhere, "orders"), filepath.Join(root, "orders-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, errOut := runInit("--root", root, "--workspace", ws)
+	if code != 0 {
+		t.Fatal(code, errOut)
+	}
+	cfg, err := config.Load(ws)
+	if err != nil || len(cfg.RemoteURLs) != 1 || cfg.RemoteURLs[0] != "git@github.com:acme/orders.git" {
+		t.Fatalf("%v %v", cfg.RemoteURLs, err)
+	}
+}
+
 func TestInitInfersMajorityGitOrgAndProposesKnowledgeVisibly(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	initRepo(t, root, "orders", "git@github.com:acme/orders.git")
