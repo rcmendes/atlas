@@ -23,7 +23,8 @@ func TestScanWithoutRootUsesInRepositoryMapHostParent(t *testing.T) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
 	ws := filepath.Join(repo, ".atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	// The SSH and HTTPS spellings of the same origin both match.
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - https://github.com/acme/orders.git\n")
 
 	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
 	if code != 0 {
@@ -185,6 +186,19 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 			if !strings.Contains(errOut, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, errOut)
 			}
+		}
+	})
+	t.Run("different host with the same repository name", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "orders")
+		git(t, root, "init", "-q", "-b", "main", repo)
+		git(t, repo, "remote", "add", "origin", "git@gitlab.com:acme/orders.git")
+		ws := filepath.Join(repo, ".atlas")
+		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		if code != 1 || !strings.Contains(errOut, "does not match") {
+			t.Fatalf("exit %d:\n%s", code, errOut)
 		}
 	})
 	t.Run("not listed", func(t *testing.T) {
