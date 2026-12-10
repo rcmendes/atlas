@@ -50,9 +50,9 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ```text
 atlas scan --root <dir> [--workspace <dir>]       # scan a folder of clones, write the Map
 atlas repos [--workspace <dir>]                   # list the Workspace's Repository remote URLs (for CI)
-atlas enrich pending [--workspace <dir>]          # JSON list of Units needing a Unit profile (Agent mode)
+atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]  # JSON list of Units needing a Unit profile (Agent mode)
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
-atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
+atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]      # headless API-mode Enrichment
 atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 ```
