@@ -23,7 +23,7 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := run(args, stdin, stdout, log); err != nil {
+	if err := run(args, stdin, stdout, stderr, log); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -51,7 +51,7 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 	return fs, wsAbs, err
 }
 
-func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
 	switch {
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
@@ -67,7 +67,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 		if err != nil {
 			return err
 		}
-		return scan.Run(rootAbs, wsAbs, log, scanDeps())
+		summary, scanErr := scan.Run(rootAbs, wsAbs, log, scanDeps())
+		if stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, summary)
+		}
+		return scanErr
 	case len(args) > 0 && args[0] == "repos":
 		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
 		if err != nil || fs.NArg() > 0 {
