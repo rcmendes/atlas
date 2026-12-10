@@ -2,13 +2,21 @@
 
 Atlas ships as one static binary per platform. `templates/atlas-map.yml` is a GitHub Actions workflow that installs a pinned Atlas release binary with `install.sh` — no Go toolchain needed — and keeps a Map current. Cutting a release is pushing a `v*` tag; see [docs/install.md](./install.md).
 
-## Map repository layout
+## Map repository layouts
 
-One Map repository per owner, one folder per Workspace:
+The canonical dedicated Map repository is one repository per Workspace: the Workspace folder itself is the git root, with `workspace.yaml` at that root. Copy the workflow into that repository:
+
+```
+my-product-map/
+  .github/workflows/atlas-map.yml   # copy of templates/atlas-map.yml
+  workspace.yaml
+```
+
+A Map home holding several Workspaces also works; the template scans every immediate child folder with a `workspace.yaml`:
 
 ```
 map-repo/
-  .github/workflows/atlas-map.yml   # copy of templates/atlas-map.yml
+  .github/workflows/atlas-map.yml
   personal/workspace.yaml
   work/workspace.yaml
 ```
@@ -24,10 +32,10 @@ Set `MAP_HOME` in the template to the Map folder (for example `.atlas`) and put 
 - Runs nightly and on manual dispatch (`workflow_dispatch`).
 - API-mode Enrichment (`atlas enrich run`) runs only when the `ANTHROPIC_API_KEY` secret is set and the Workspace configures `enrichment:`. Without a key, only the scan runs and Agent mode stays available.
 - Makes no commit when nothing changed.
-- Commits the Map directly to the Map repository's default branch ("Update Map"); corrections go through Descriptors, never by editing the Map.
+- Commits the Map directly to the hosting repository's default branch ("Update Map", with `[skip ci]` for an in-Repository Map); corrections go through Descriptors, never by editing the Map.
 
 ## Setup
 
-1. Copy the template into the Map repository's `.github/workflows/` and set `ATLAS_VERSION` to the Atlas release to install (a pinned tag, never `@latest`).
+1. Copy the template into the `.github/workflows/` of the repository that hosts the Map (the dedicated Map repository, or the product Repository for an in-Repository Map) and set `ATLAS_VERSION` to the Atlas release to install (a pinned tag, never `@latest`).
 2. Add secret `ATLAS_CLONE_TOKEN` (read access to every listed Repository) if any are private.
 3. Optionally add `ANTHROPIC_API_KEY`; if `enrichment.api_key_env` names another variable, rename it in the template's `env`.

@@ -25,6 +25,8 @@ If the install directory is not on PATH, the script says so. Add it permanently 
 atlas doctor
 ```
 
+## Troubleshoot with Atlas doctor
+
 `atlas doctor` compares the directory holding the running binary with the PATH a login shell computes and prints the exact fix for zsh or bash when they disagree. It also checks the installed harness files, registered Map homes (including whether a resolvable remote contains the configured Workspace path) and Workspace scan state. For an in-Repository Map whose scan root can be inferred, missing Repository clones are blocking failures; when Atlas cannot determine that root, doctor says so explicitly in a non-blocking warning instead of passing the check.
 
 ## Verify
