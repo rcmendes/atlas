@@ -99,3 +99,61 @@ func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []
 	}
 	return written, nil
 }
+
+// workspaceLine reads the Workspace name back from an installed skill's Config section.
+func workspaceLine(body string) domain.WorkspaceName {
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, "- Workspace: `") && strings.HasSuffix(l, "`") {
+			if ws, err := domain.WorkspaceNameFrom(strings.TrimSuffix(strings.TrimPrefix(l, "- Workspace: `"), "`")); err == nil {
+				return ws
+			}
+		}
+	}
+	return ""
+}
+
+// Rewire regenerates the atlas skill and command of every harness that already has them,
+// pointing the Config at url — for example after a local Map is published to a remote.
+// Harnesses without the skill are left alone; nothing is created.
+func Rewire(home string, url domain.MapURL) ([]string, error) {
+	var written []string
+	for _, h := range harnesses {
+		root := filepath.Join(home, filepath.FromSlash(h.Root))
+		if st, err := os.Stat(root); err != nil || !st.IsDir() {
+			continue
+		}
+		dir := filepath.Join(home, filepath.FromSlash(h.Dir))
+		skillPath := filepath.Join(dir, h.Skills, "atlas", "SKILL.md")
+		installed, err := os.ReadFile(skillPath)
+		if err != nil {
+			continue // not installed here
+		}
+		ws := workspaceLine(string(installed))
+		if ws == "" {
+			continue
+		}
+		files := map[string]string{
+			skillPath: "assets/skill.md",
+		}
+		if h.Commands != "" {
+			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = "assets/enrich-command.md"
+		} else {
+			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
+		}
+		for path, asset := range files {
+			if _, err := os.Stat(path); err != nil {
+				continue
+			}
+			body, err := assets.ReadFile(asset)
+			if err != nil {
+				return written, err
+			}
+			repl := strings.NewReplacer("{{MAP_URL}}", string(url), "{{WORKSPACE}}", string(ws))
+			if err := os.WriteFile(path, []byte(repl.Replace(string(body))), 0o644); err != nil {
+				return written, fmt.Errorf("%s: %w", h.Name, err)
+			}
+			written = append(written, path)
+		}
+	}
+	return written, nil
+}
