@@ -21,7 +21,7 @@ Run once, before any Playbook:
 if [ -d ~/.atlas/{{WORKSPACE}}/.git ]; then git -C ~/.atlas/{{WORKSPACE}} pull --ff-only; else git clone {{MAP_URL}} ~/.atlas/{{WORKSPACE}}; fi
 ```
 
-The Workspace folder is `~/.atlas/{{WORKSPACE}}/{{WORKSPACE}}/` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+The Workspace folder is `~/.atlas/{{WORKSPACE}}/{{WORKSPACE}}/` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level. If the pull fails, say so and stop; never work from a stale or missing Map silently.
 
 Rules for every Playbook:
 
