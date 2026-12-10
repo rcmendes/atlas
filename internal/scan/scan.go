@@ -126,7 +126,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			}
 			commits[name] = append(commits[name], cs...)
 		}
-		filtered := ports.Filtered(view, cfg.Exclude)
+		filtered := ports.Filtered(view, ex)
 		for _, x := range xs {
 			fx, err := x.Extract(filtered, facts)
 			if err != nil {
