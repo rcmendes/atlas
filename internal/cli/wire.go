@@ -25,6 +25,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/maprepo"
 	"github.com/apoema/atlas/internal/mapwriter"
 	"github.com/apoema/atlas/internal/ports"
 	"github.com/apoema/atlas/internal/scan"
@@ -68,7 +69,8 @@ func scanDeps() scan.Deps {
 			sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 			return xs
 		},
-		ReadPrevious: mapwriter.ReadPrevious,
-		WriteMap:     mapwriter.Write,
+		ReadPrevious:  mapwriter.ReadPrevious,
+		WriteMap:      mapwriter.Write,
+		WriteScanTime: maprepo.WriteLocalScanTime,
 	}
 }

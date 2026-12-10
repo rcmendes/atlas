@@ -51,7 +51,7 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ```text
 atlas init --root <dir> [--workspace <dir>] [--force]
                                                   # generate workspace.yaml from a folder of clones
-atlas scan [--root <dir>] [--workspace <dir>] [--commit]
+atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]
                                                   # scan a folder of clones, write the Map; --root is
                                                   # optional for a Map inside one of its Repositories;
                                                   # --commit records it in the Map repository
@@ -62,7 +62,7 @@ atlas repos [--workspace <dir>]                   # list the Workspace's Reposit
 atlas enrich pending [--workspace <dir>]          # JSON list of Units needing a Unit profile (Agent mode)
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
 atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
-atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
+atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 atlas version                                     # print the release version and commit
 atlas doctor                                      # check the install, print a fix per failure
@@ -111,10 +111,10 @@ knowledge:
 Scan the same folder of clones and read the result:
 
 ```bash
-atlas scan --root ~/code --workspace ~/code/my-workspace
+go run ./cmd/atlas scan --root ~/code/my-workspace
 ```
 
-The Map lands in `~/code/my-workspace/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`.
+When `--workspace` is omitted, the Map lands in `~/.atlas/<name>/<name>/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`. `<name>` is `--name` when given, otherwise the `--root` folder's name (`my-workspace` in the example above). Pass `--workspace <dir>` to write the same layout anywhere else.
 
 Install the agent skill into every harness found on the machine (or pick with `--harness`):
 
@@ -122,7 +122,15 @@ Install the agent skill into every harness found on the machine (or pick with `-
 atlas install --map https://github.com/you/maps.git --workspace my-workspace
 ```
 
-The skill pulls the Map into `~/.atlas/<workspace>/` before each Job. Nothing is added to your product Repositories.
+`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the parent `~/.atlas/<name>/` is the local clone of the Map repository and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
+
+For a solo, local-only Map, omit `--map`:
+
+```bash
+atlas install --workspace my-workspace
+```
+
+The skill then reads the Workspace folder in place, says that the Map is local-only, and skips clone/pull plus commit/push. Each scan of a Map without a git remote writes `.atlas-scan` beside `map.json` as a constant-content marker whose file modification time is the last scan time, so the marker itself does not churn the Map. The skill reports that time and treats the Map as old when it is missing or more than 24 hours old. Nothing is added to your product Repositories.
 
 ## Benchmark
 

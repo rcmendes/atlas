@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apoema/atlas/internal/cli"
 	"github.com/apoema/atlas/internal/domain"
@@ -59,6 +60,48 @@ func cleanRun(errOut string) bool {
 	return !strings.Contains(errOut, "level=WARN") && !strings.Contains(errOut, "level=ERROR")
 }
 
+func TestScanDefaultsWorkspaceFromRootFolderName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "acme")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(ws, "map.json")); err != nil {
+		t.Fatal("scan did not write the default Workspace folder:", err)
+	}
+}
+
+func TestScanNameChoosesDefaultWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root, ws, _ := fixture(t)
+	_ = ws // the explicit fixture Workspace is not used; the named default must be
+	named := filepath.Join(home, ".atlas", "platform", "platform")
+	write(t, filepath.Join(named, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root, "--name", "platform"}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(named, "map.json")); err != nil {
+		t.Fatal("scan did not write the --name default Workspace folder:", err)
+	}
+}
+
 func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	root, ws, sha := fixture(t)
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
@@ -88,6 +131,45 @@ func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
 	if err != nil || !strings.Contains(string(idx), "orders-api") || !strings.Contains(string(page), sha) {
 		t.Fatalf("%s\n%s %v", idx, page, err)
+	}
+}
+
+func TestLocalOnlyScanRecordsLastScanTime(t *testing.T) {
+	root, ws, _ := fixture(t)
+	start := time.Now().UTC().Add(-time.Second)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	info, err := os.Stat(filepath.Join(ws, ".atlas-scan"))
+	if err != nil {
+		t.Fatal("local-only scan did not record its scan time:", err)
+	}
+	stamp := info.ModTime().UTC()
+	if stamp.Before(start) || stamp.After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("scan time %s outside expected run window", stamp)
+	}
+}
+
+func TestLocalOnlyGitScanRecordsLastScanTime(t *testing.T) {
+	root, ws, _ := fixture(t)
+	git(t, ws, "init", "-q", "-b", "main", ".")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); err != nil {
+		t.Fatal("a local-only git Map still needs its scan time:", err)
+	}
+}
+
+func TestScanWithAGitRemoteLeavesNoTimestampFileToCommit(t *testing.T) {
+	root, ws, _ := fixture(t)
+	git(t, ws, "init", "-q", "-b", "main", ".")
+	git(t, ws, "remote", "add", "origin", bareRemote(t))
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); !os.IsNotExist(err) {
+		t.Fatal("a remote-backed Map must not gain a scan-time file in CI")
 	}
 }
 
