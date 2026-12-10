@@ -136,6 +136,39 @@ func TestScanWithoutRootFindsSiblingRepositories(t *testing.T) {
 	}
 }
 
+func TestMapOnlyChangesDoNotStaleARootUnitProfile(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	ws := filepath.Join(repo, ".atlas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+
+	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	if code != 0 {
+		t.Fatalf("scan exit %d: %s", code, errOut)
+	}
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatalf("apply exit %d: %s", code, errs)
+	}
+	git(t, repo, "add", ".atlas")
+	git(t, repo, "commit", "-q", "-m", "scan output")
+	write(t, filepath.Join(ws, "notes.md"), "only the Map changed again")
+	git(t, repo, "add", ".atlas")
+	git(t, repo, "commit", "-q", "-m", "more Map output")
+
+	code, _, errOut = runCLI([]string{"scan", "--workspace", ws}, "")
+	if code != 0 {
+		t.Fatalf("rescan exit %d: %s", code, errOut)
+	}
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("Map-only changes made the root Unit profile pending: %+v", p)
+	}
+}
+
 func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 	t.Run("no origin", func(t *testing.T) {
 		root := t.TempDir()
