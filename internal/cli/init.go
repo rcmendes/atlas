@@ -19,14 +19,29 @@ func initWorkspace(args []string, stdout io.Writer) error {
 		root = fs.String("root", "", "folder holding a clone of each Repository")
 		force = fs.Bool("force", false, "overwrite an existing workspace.yaml")
 	})
-	if err != nil || *root == "" || fs.NArg() != 0 {
+	if err != nil || fs.NArg() != 0 {
 		return orUsage(err)
 	}
-	rootAbs, err := filepath.Abs(*root)
-	if err != nil {
-		return err
+	var result bootstrap.Result
+	if *root == "" {
+		// Without --root, init runs inside one Repository and writes its in-Repository Map.
+		top, gitErr := scanGit(".", "rev-parse", "--show-toplevel")
+		if gitErr != nil || top == "" {
+			return errUsage
+		}
+		explicit := false
+		fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "workspace" })
+		if !explicit {
+			wsAbs = filepath.Join(top, ".atlas")
+		}
+		result, err = bootstrap.WriteRepository(top, wsAbs, *force)
+	} else {
+		var rootAbs string
+		if rootAbs, err = filepath.Abs(*root); err != nil {
+			return err
+		}
+		result, err = bootstrap.Write(rootAbs, wsAbs, *force)
 	}
-	result, err := bootstrap.Write(rootAbs, wsAbs, *force)
 	if result.Diff != "" {
 		fmt.Fprint(stdout, result.Diff)
 	}
