@@ -1,6 +1,6 @@
 # CI workflow template
 
-Atlas ships as one static binary (`CGO_ENABLED=0 go build ./cmd/atlas`). `templates/atlas-map.yml` is a GitHub Actions workflow that installs a pinned Atlas release and keeps a Map current.
+Atlas ships as one static binary per platform. `templates/atlas-map.yml` is a GitHub Actions workflow that installs a pinned Atlas release binary with `install.sh` — no Go toolchain needed — and keeps a Map current. Cutting a release is pushing a `v*` tag; see [docs/install.md](./install.md).
 
 ## Map repository layout
 

@@ -70,6 +70,7 @@ Ecosystem order:
 ## 9. The Map
 
 - One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- The Workspace folder may live inside one of the scanned Repositories (for example a Knowledge repository's own `atlas/` folder). The Map's folder is treated like an `exclude:` path for the scanned SHA: a Repository's recorded SHA is the newest commit that changed a mapped path, so commits that only write the Map never move it and unchanged facts produce no diff.
 - Layout per Workspace folder:
   - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline. The Domain column rolls up the Unit's direct Domains and its Components' Domains; `map.json` keeps the exact attachment level.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
@@ -78,6 +79,7 @@ Ecosystem order:
   - `map.json`: the same data, machine-readable.
 - Every fact is tagged Extracted or Inferred and stamped with the Repository and commit SHA it came from.
 - Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map.
+- `atlas map init` creates the Map repository: the Workspace folder becomes a git repository with its contents committed. `--local` is a supported end state — no sharing, no CI refresh, no other machines — that still keeps every refresh reviewable through `atlas scan --commit`; `atlas map init --remote <url>` later pushes the existing history and updates the installed skills' config. Publishing (`--remote`, or `--github <owner>/<name>` which creates a private repository through `gh`) never happens without an explicit yes, because the Map names Repositories and Units and may be private.
 
 ## 10. How agents use it
 
@@ -93,7 +95,7 @@ Ecosystem order:
 
 ## 12. v1 scope
 
-`atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+`atlas scan` (with `--commit` to record the refresh in the Map repository), `atlas map init`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
 
 ## 13. Implementation
 
