@@ -191,3 +191,51 @@ func TestInitFailsWhenNoUsableRepositoryIsFound(t *testing.T) {
 		t.Fatal("workspace.yaml was written")
 	}
 }
+
+func TestInitInsideARepositoryWritesItsOwnMap(t *testing.T) {
+	repo := initRepo(t, t.TempDir(), "orders", "git@github.com:acme/orders.git")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	t.Chdir(repo)
+
+	if code, out, errOut := runInit(); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	cfg, err := config.Load(filepath.Join(repo, ".atlas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.RemoteURLs, "\n") != "git@github.com:acme/orders.git" {
+		t.Fatalf("got %q", cfg.RemoteURLs)
+	}
+	if code, out, errOut := runCLI([]string{"scan", "--workspace", ".atlas"}, ""); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+func TestInitInsideARepositoryHonoursWorkspaceFlag(t *testing.T) {
+	repo := initRepo(t, t.TempDir(), "orders", "git@github.com:acme/orders.git")
+	ws := filepath.Join(t.TempDir(), "elsewhere")
+	t.Chdir(repo)
+
+	if code, out, errOut := runInit("--workspace", ws); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "workspace.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".atlas")); err == nil {
+		t.Fatal(".atlas must not be written when --workspace is given")
+	}
+}
+
+func TestInitInsideARepositoryWithoutRemoteIsRefused(t *testing.T) {
+	repo := initRepo(t, t.TempDir(), "orders", "")
+	t.Chdir(repo)
+
+	code, _, errOut := runInit()
+	if code == 0 || !strings.Contains(errOut, "origin remote") {
+		t.Fatal(code, errOut)
+	}
+}

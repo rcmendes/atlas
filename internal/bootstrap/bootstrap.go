@@ -267,6 +267,35 @@ func Write(root, workspace string, force bool) (Result, error) {
 	if len(d.Repositories) == 0 {
 		return Result{Discovery: d}, fmt.Errorf("no git repositories with an origin remote found under %s", root)
 	}
+	return writeDiscovery(d, workspace, force)
+}
+
+// DiscoverRepository describes the single git repository at dir, for a mono-repo Workspace.
+func DiscoverRepository(dir string) (Discovery, error) {
+	remote, err := gitOutput(dir, "remote", "get-url", "origin")
+	if err != nil || strings.TrimSpace(remote) == "" {
+		return Discovery{}, fmt.Errorf("%s has no origin remote; add one (git remote add origin <url>) so the Repository can be named", dir)
+	}
+	remote = strings.TrimSpace(remote)
+	name, err := domain.RepositoryNameOfRemote(remote)
+	if err != nil {
+		return Discovery{}, fmt.Errorf("origin remote of %s is not a valid repository URL: %w", dir, err)
+	}
+	d := Discovery{Repositories: []Repository{{Folder: filepath.Base(dir), Remote: remote, Name: name}}}
+	d.InternalOrgs, d.OrgCount, d.RemoteCount = inferOrg(d.Repositories)
+	return d, nil
+}
+
+// WriteRepository writes workspace.yaml for the single repository at dir.
+func WriteRepository(dir, workspace string, force bool) (Result, error) {
+	d, err := DiscoverRepository(dir)
+	if err != nil {
+		return Result{}, err
+	}
+	return writeDiscovery(d, workspace, force)
+}
+
+func writeDiscovery(d Discovery, workspace string, force bool) (Result, error) {
 	content := Render(d)
 	path := filepath.Join(workspace, "workspace.yaml")
 	result := Result{Discovery: d, Path: path}
