@@ -18,10 +18,11 @@ import (
 
 // Deps are the adapters the use case needs, wired by the composition root.
 type Deps struct {
-	LoadWorkspace  func(dir string) (core.Workspace, error)
-	OpenRepository func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
-	ReadDescriptor func(ports.RepositoryView) (ports.Descriptor, error)
-	ReadGlossary   func(ports.RepositoryView) []domain.GlossaryTerm
+	LoadWorkspace    func(dir string) (core.Workspace, error)
+	OpenRepository   func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
+	ReadDescriptor   func(ports.RepositoryView) (ports.Descriptor, error)
+	ReadGlossary     func(ports.RepositoryView) []domain.GlossaryTerm
+	ReadProductAreas func(ports.RepositoryView) []domain.ProductArea
 	// PullRequests lists merged pull requests; it errors when GitHub access is unavailable.
 	PullRequests func(repo domain.RepositoryName, base string) ([]ports.PullRequest, error)
 	// Extractors returns the Ecosystem Extractors plus the Workspace's Convention rules, sorted by stage.
@@ -59,6 +60,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	}
 	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
+	var areas []domain.ProductArea
 	var repos []core.Repository
 	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
@@ -97,6 +99,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
+			areas = append(areas, deps.ReadProductAreas(view)...)
 		}
 		repos = append(repos, repo)
 		facts = append(facts, desc.Facts...)
@@ -136,6 +139,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		}
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
+	facts = append(facts, core.InferDomainFacts(facts, areas)...)
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
 	prev := deps.ReadPrevious(wsDir)
 	core.ApplyAliases(prev, units)

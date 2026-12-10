@@ -365,6 +365,110 @@ func TestDescriptorCorrectsUnitsAndDeclaresKnowledgeRepository(t *testing.T) {
 	}
 }
 
+func TestKnowledgeProductAreasInferComponentDomains(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	api := filepath.Join(root, "api")
+	git(t, root, "init", "-q", "-b", "main", api)
+	for p, c := range map[string]string{
+		"Cargo.toml":                       "[workspace]\nmembers = [\"crates/*\"]\n",
+		"crates/scheduling/Cargo.toml":     "[package]\nname = \"scheduling\"\n",
+		"crates/scheduling/src/lib.rs":     "",
+		"crates/portal/Cargo.toml":         "[package]\nname = \"portal-api\"\n",
+		"crates/portal/src/lib.rs":         "",
+		"crates/audit/Cargo.toml":          "[package]\nname = \"audit\"\n",
+		"crates/audit/src/lib.rs":          "",
+		"docs/product/areas/audit/spec.md": "# Audit is not Knowledge here\n",
+	} {
+		write(t, filepath.Join(api, p), c)
+	}
+	git(t, api, "add", ".")
+	git(t, api, "commit", "-q", "-m", "init")
+	hub := filepath.Join(root, "hub")
+	git(t, root, "init", "-q", "-b", "main", hub)
+	write(t, filepath.Join(hub, "docs/product/areas/scheduling/spec.md"), "# Scheduling\n")
+	write(t, filepath.Join(hub, "docs/product/areas/discovery-portal/acceptance.md"), "# Discovery and Portal\n")
+	git(t, hub, "add", ".")
+	git(t, hub, "commit", "-q", "-m", "areas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/api.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
+		t.Fatal(code, err)
+	}
+
+	type unit struct {
+		Key        string
+		Domains    []string
+		Components []struct {
+			Key     string
+			Domains []string
+		}
+		Facts []struct {
+			Provenance string
+			Source     struct{ Extractor string }
+		}
+	}
+	readUnits := func() []unit {
+		raw := readFile(t, ws, "map.json")
+		var m struct{ Units []unit }
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Units
+	}
+	units := readUnits()
+	if len(units) != 1 || units[0].Key != "acme/api" {
+		t.Fatalf("%+v", units)
+	}
+	domains := map[string][]string{}
+	for _, c := range units[0].Components {
+		domains[c.Key] = c.Domains
+	}
+	if !slices.Equal(domains["acme/api/crates/scheduling"], []string{"scheduling"}) ||
+		!slices.Equal(domains["acme/api/crates/portal"], []string{"discovery-portal"}) ||
+		len(domains["acme/api/crates/audit"]) != 0 || len(units[0].Domains) != 0 {
+		t.Fatalf("%+v", units[0].Components)
+	}
+	inferred := 0
+	for _, f := range units[0].Facts {
+		if f.Provenance == "Inferred" && f.Source.Extractor == "product-areas" {
+			inferred++
+		}
+	}
+	if inferred != 2 {
+		t.Fatalf("want two inferred product-area facts: %+v", units[0].Facts)
+	}
+	idx := readFile(t, ws, "INDEX.md")
+	if !strings.Contains(idx, "- Domain: discovery-portal, scheduling - Repository: acme/api") {
+		t.Fatalf("INDEX does not roll Component Domains up to the Unit line:\n%s", idx)
+	}
+	for _, f := range []string{"scheduling.md", "discovery-portal.md"} {
+		if _, err := os.Stat(filepath.Join(ws, "domains", f)); err != nil {
+			t.Fatalf("domain page %s: %v", f, err)
+		}
+	}
+	page := readFile(t, ws, "units", "acme__api.md")
+	if !strings.Contains(page, "### scheduling (`acme/api/crates/scheduling`)\n\n- Domain: scheduling") ||
+		!strings.Contains(page, "### portal-api (`acme/api/crates/portal`)\n\n- Domain: discovery-portal") {
+		t.Fatalf("unit page lacks Component Domains:\n%s", page)
+	}
+	if !strings.Contains(page, "- Inferred: Domain `scheduling` on `acme/api/crates/scheduling` from product-areas") {
+		t.Fatalf("unit page does not explain the inferred Domain fact:\n%s", page)
+	}
+
+	write(t, filepath.Join(api, ".atlas.yaml"), "units:\n  - path: \"\"\n    components:\n      - path: crates/scheduling\n        domains: [Timetabling]\n")
+	commit(t, api)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	units = readUnits()
+	for _, c := range units[0].Components {
+		domains[c.Key] = c.Domains
+	}
+	if !slices.Equal(domains["acme/api/crates/scheduling"], []string{"Timetabling"}) ||
+		!slices.Equal(domains["acme/api/crates/portal"], []string{"discovery-portal"}) {
+		t.Fatalf("Descriptor must replace the inferred scheduling Domain only: %+v", units[0].Components)
+	}
+}
+
 func TestOwnerIsBlankWithoutDescriptorOrCodeowners(t *testing.T) {
 	root, ws, _ := fixture(t)
 	atlas(root, ws)

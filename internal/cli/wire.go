@@ -20,6 +20,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/httpuse"
 	"github.com/apoema/atlas/internal/adapters/npm"
 	"github.com/apoema/atlas/internal/adapters/openapi"
+	"github.com/apoema/atlas/internal/adapters/productareas"
 	"github.com/apoema/atlas/internal/adapters/pub"
 	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
@@ -58,9 +59,10 @@ func scanDeps() scan.Deps {
 		OpenRepository: func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error) {
 			return gitrepo.Open(dir, name, exclude)
 		},
-		ReadDescriptor: descriptor.Read,
-		ReadGlossary:   glossary.Read,
-		PullRequests:   pullRequests,
+		ReadDescriptor:   descriptor.Read,
+		ReadGlossary:     glossary.Read,
+		ReadProductAreas: productareas.Read,
+		PullRequests:     pullRequests,
 		Extractors: func(rules []domain.ConventionRule) []ports.Extractor {
 			xs := append(extractors(), conventions.Extractor{Rules: rules})
 			sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })

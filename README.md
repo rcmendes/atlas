@@ -42,6 +42,7 @@ v1 covers personal-stack ecosystems, each behind one Extractor port ([ADR-0004](
 - **OpenAPI** — provided and used HTTP Interfaces
 - **Convention rules** — house conventions (e.g. pinned contracts) declared in `workspace.yaml`
 - **Descriptors** — `.atlas.yaml` (and Backstage `catalog-info.yaml`) state or correct Units, Components, Domains and owners; they always win over heuristics
+- **Knowledge repositories** — `GLOSSARY.md` grounds Enrichment vocabulary, and product areas under `docs/product/areas/` infer token-matching Domains on Component paths or whole Units; those matches are marked *Inferred* and Descriptors can correct them
 
 Every scan also derives: Interface matching (contracts first, then config heuristics, else an honest *Unresolved use*), Internal-vs-External classification, Client-library see-through (`via <client> <version>`), Bundles, Publishes/Consumes Topics, shared data stores, aliases for moved keys, and Requirement history from pull requests and commit messages.
 
