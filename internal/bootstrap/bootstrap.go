@@ -153,7 +153,7 @@ func inferOrg(repos []Repository) ([]string, int, int) {
 }
 
 // knowledgeIndicators looks for shallow, strong signs of a Knowledge repository. Because the
-// result is only a commented proposal, a false positive costs a review rather than a wrong scan.
+// result is always reported to the user, a false positive costs a review rather than a silent wrong scan.
 func knowledgeIndicators(dir string) []string {
 	var prd, glossary, adr, descriptor bool
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
