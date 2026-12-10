@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/apoema/atlas/internal/core"
 	"github.com/apoema/atlas/internal/domain"
@@ -18,7 +19,7 @@ import (
 // Deps are the adapters the use case needs, wired by the composition root.
 type Deps struct {
 	LoadWorkspace  func(dir string) (core.Workspace, error)
-	OpenRepository func(dir string, name domain.RepositoryName) (ports.RepositoryView, error)
+	OpenRepository func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
 	ReadDescriptor func(ports.RepositoryView) (ports.Descriptor, error)
 	ReadGlossary   func(ports.RepositoryView) []domain.GlossaryTerm
 	// PullRequests lists merged pull requests; it errors when GitHub access is unavailable.
@@ -77,7 +78,11 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			rows[rowOf[name]].ZeroUnitReason = "not cloned"
 			continue
 		}
-		view, err := deps.OpenRepository(dir, name)
+		ex := cfg.Exclude
+		if rel, ok := mapFolderIn(dir, wsDir); ok {
+			ex = append(slices.Clone(cfg.Exclude), rel)
+		}
+		view, err := deps.OpenRepository(dir, name, ex)
 		if err != nil {
 			problems = append(problems, err.Error())
 			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, err.Error())
@@ -199,6 +204,21 @@ func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
 		return "excluded path"
 	}
 	return "no recognised manifest"
+}
+
+// mapFolderIn returns the Workspace folder's path relative to a Repository dir when the Map lives
+// inside that Repository; commits touching only the Map must not move the Repository's scanned SHA.
+func mapFolderIn(repoDir, wsDir string) (string, bool) {
+	repo, err1 := filepath.EvalSymlinks(repoDir)
+	ws, err2 := filepath.EvalSymlinks(wsDir)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(repo, ws)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 // requirementSource reports where the attached Requirement entries came from: `mixed` means both citation

@@ -31,7 +31,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor; scanDeps sorts them by stage.
 var extractors = func() []ports.Extractor {
-	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
+	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
 }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
@@ -55,8 +55,8 @@ var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
 func scanDeps() scan.Deps {
 	return scan.Deps{
 		LoadWorkspace: config.Load,
-		OpenRepository: func(dir string, name domain.RepositoryName) (ports.RepositoryView, error) {
-			return gitrepo.Open(dir, name)
+		OpenRepository: func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error) {
+			return gitrepo.Open(dir, name, exclude)
 		},
 		ReadDescriptor: descriptor.Read,
 		ReadGlossary:   glossary.Read,

@@ -21,6 +21,13 @@ type filteredView struct {
 }
 
 func (f filteredView) skip(file string) bool {
+	return Skipped(file, f.exclude)
+}
+
+// Skipped says whether file is one Atlas must not map: anything under a spikes, examples or
+// fixtures folder, plus every path matched by exclude (a Repository-relative path prefix, or a
+// path.Match glob). It is what Extractors see; the Descriptor still reads the whole view.
+func Skipped(file string, exclude []string) bool {
 	for _, seg := range strings.Split(file, "/") {
 		for _, d := range SkippedDirs {
 			if seg == d {
@@ -28,7 +35,7 @@ func (f filteredView) skip(file string) bool {
 			}
 		}
 	}
-	for _, p := range f.exclude {
+	for _, p := range exclude {
 		p = strings.TrimPrefix(strings.TrimSuffix(p, "/"), "./")
 		if file == p || strings.HasPrefix(file, p+"/") {
 			return true
