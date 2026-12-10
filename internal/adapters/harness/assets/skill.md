@@ -70,7 +70,7 @@ Output: direct users (with Pins), indirect users (marked, with the route), Pins 
 
 ## Playbook 3: Scope definition
 
-Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief with exactly these five sections:
+Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from (the "Last scanned SHA" of the Repositories it relies on), then exactly these five sections:
 
 1. **Units and Components touched**: each marked modify, extend or new.
 2. **Interfaces changed or added**: with their users (direct, then indirect, with Pins).

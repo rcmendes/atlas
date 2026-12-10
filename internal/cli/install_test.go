@@ -175,7 +175,7 @@ func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
 		t.Fatal(out)
 	}
 	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
-	for _, want := range []string{"git rev-parse --show-toplevel", ".atlas/workspace.yaml", "never pull or clone", "say so and stop", "Last scanned SHA", "Playbook 3: Scope definition"} {
+	for _, want := range []string{"git rev-parse --show-toplevel", ".atlas/workspace.yaml", "Never pull or clone", "no Atlas Map was found", "Last scanned SHA", "Playbook 3: Scope definition"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("skill lacks %q", want)
 		}
