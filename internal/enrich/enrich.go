@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/apoema/atlas/internal/config"
@@ -28,33 +29,56 @@ type pendingUnit struct {
 	Reason string `json:"reason"`
 }
 
-// Pending lists Units whose Unit profile is missing or stale, with the context an agent needs.
-func Pending(ws string, stdout io.Writer, log *slog.Logger) error {
+// Selection widens what enrich lists or rewrites beyond missing and stale Unit profiles: every Unit (All) or the
+// named ones (Units). Descriptor-owned profiles are never selected.
+type Selection struct {
+	All   bool
+	Units []domain.UnitKey
+}
+
+// Pending lists Units whose Unit profile is missing, stale or selected, with the context an agent needs.
+func Pending(ws string, sel Selection, stdout io.Writer, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return ErrNoMap
 	}
+	units, err := pendingUnits(m, sel)
+	if err != nil {
+		return err
+	}
 	out := struct {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
-	}{Units: pendingUnits(m), Glossary: m.Glossary()}
+	}{Units: units, Glossary: m.Glossary()}
 	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
 }
 
-// pendingUnits lists the Units whose Unit profile is missing or stale.
-func pendingUnits(m mapwriter.Map) []pendingUnit {
+// pendingUnits lists the Units whose Unit profile is missing or stale, plus the selected ones ("requested").
+func pendingUnits(m mapwriter.Map, sel Selection) ([]pendingUnit, error) {
+	chosen := map[domain.UnitKey]bool{}
+	for _, k := range sel.Units {
+		chosen[k] = true
+	}
+	for _, u := range m.Units {
+		delete(chosen, u.Key)
+	}
+	for k := range chosen {
+		return nil, fmt.Errorf("unknown unit %q: not in the Map", k)
+	}
 	units := []pendingUnit{}
 	for _, u := range m.Units {
 		reason := core.ProfileProblem(u)
-		if reason == "" {
-			continue
+		if reason == "" && (sel.All || slices.Contains(sel.Units, u.Key)) && (u.Profile == nil || u.Profile.Provenance != domain.Descriptor) {
+			reason = "requested"
 		}
-		units = append(units, pendingUnit{MapUnit: u, Reason: reason})
+		if reason != "" {
+			units = append(units, pendingUnit{MapUnit: u, Reason: reason})
+		}
 	}
-	return units
+	return units, nil
 }
 
 // Apply validates a Unit profile read as JSON and stores it on the Unit.
@@ -97,7 +121,7 @@ func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func Run(ctx context.Context, ws string, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout io.Writer, log *slog.Logger) error {
+func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -111,7 +135,10 @@ func Run(ctx context.Context, ws string, newProvider func(core.Enrichment) (port
 		return ErrNoMap
 	}
 	glossary := m.Glossary()
-	pending := pendingUnits(m)
+	pending, err := pendingUnits(m, sel)
+	if err != nil {
+		return err
+	}
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
 	wrote := 0
