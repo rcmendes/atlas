@@ -77,6 +77,13 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return firstNonEmpty(strings.TrimSpace(line), def)
 	}
 
+	if top, ok := monoRepoRoot(rootAbs); ok {
+		if *mapArg != "" || *local {
+			return errors.New("--map and --local publish a dedicated Map; a single Repository keeps its in-Repository Map at .atlas, versioned and shared with the Repository itself")
+		}
+		return setupInRepository(top, name, *harnessArg, ask, stdout, log)
+	}
+
 	d, err := bootstrap.Discover(rootAbs)
 	if err != nil {
 		return err
@@ -149,6 +156,79 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		where = mapURL
 	}
 	fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: %s)\n", name, ws, where)
+	renderScanSummary(stdout, summary)
+	return nil
+}
+
+// monoRepoRoot reports whether root is inside one git work tree rather than a folder of
+// sibling clones, and returns the work tree's top-level folder. A folder below the top-level
+// still counts as a folder of clones when it directly holds clones (for example ~/code under
+// a dotfiles home repository); otherwise the containing Repository is the mono-repo root.
+func monoRepoRoot(rootAbs string) (top string, ok bool) {
+	top, err := scanGit(rootAbs, "rev-parse", "--show-toplevel")
+	if err != nil || top == "" {
+		return "", false
+	}
+	if sameFolder(top, rootAbs) {
+		return top, true
+	}
+	d, derr := bootstrap.Discover(rootAbs)
+	if derr == nil && len(d.Repositories) != 0 {
+		return "", false
+	}
+	return top, true
+}
+
+// sameFolder compares two paths the way git does, through symlinks.
+func sameFolder(a, b string) bool {
+	clean := func(p string) string {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		return filepath.Clean(p)
+	}
+	return clean(a) == clean(b)
+}
+
+// setupInRepository is the mono-repo flow: the Map lives at <top>/.atlas inside the one
+// Repository at top, so there is no dedicated Workspace folder, no Map repository to init
+// and nothing to publish — the Map is versioned and shared with the Repository itself.
+// The scan uses the same root inference as atlas scan without --root, and the installed
+// skill is the Workspace-agnostic one that finds .atlas from the checkout.
+func setupInRepository(top string, name domain.WorkspaceName, harnessArg string, ask func(prompt, def string) string, stdout io.Writer, log *slog.Logger) error {
+	ws := filepath.Join(top, ".atlas")
+	d, err := bootstrap.DiscoverRepository(top)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s is one git Repository (%s); the in-Repository Map lives at %s\n", top, d.Repositories[0].Remote, ws)
+	if !strings.EqualFold(ask("Write "+filepath.Join(ws, "workspace.yaml")+" for this Repository? (y/n)", "y"), "y") {
+		return errors.New("aborted: no files were written")
+	}
+
+	err = writeRepositoryMap(top, ws, false, stdout)
+	var exists bootstrap.ExistsError
+	if errors.As(err, &exists) {
+		err = writeRepositoryMap(top, ws, true, stdout)
+	}
+	if err != nil {
+		return err
+	}
+
+	scanRoot, err := inferScanRoot(ws)
+	if err != nil {
+		return err
+	}
+	summary, scanErr := scan.RunWithSummary(scanRoot, ws, log, scanDeps())
+	if scanErr != nil {
+		return scanFailureError{err: scanErr, summary: summary}
+	}
+
+	installArgs := []string{"--harness", ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg)}
+	if err := install(installArgs, stdout, log); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "\nWorkspace %s: %s (in-Repository Map, versioned with the Repository; commit it yourself)\n", name, ws)
 	renderScanSummary(stdout, summary)
 	return nil
 }
