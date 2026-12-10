@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // errDoctorFailed is returned when any doctor check fails; it carries no
@@ -27,6 +30,7 @@ type pathEnv struct {
 type checkResult struct {
 	name   string
 	ok     bool
+	warn   bool // a failed check that does not block any Job: reported, exit code unchanged
 	detail string
 	fix    string
 }
@@ -96,21 +100,52 @@ func pathFix(env pathEnv) string {
 	return fmt.Sprintf("%s is not on PATH in a login shell; run `echo '%s' >> %s` and open a new shell", env.exeDir, export, profile)
 }
 
-// doctor runs the install checks and prints one line per check: pass with
-// detail or FAIL with a fix. It returns a non-nil error when any check fails.
+// runCmd runs an external command and reports whether it succeeded; replaced in tests.
+// A command that hangs on a network or credential prompt is cut off after 20 seconds.
+var runCmd = func(name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Run()
+}
+
+// doctor prints one line per check, pass, warn or FAIL with a fix, and returns a non-nil
+// error when any blocking check fails. --workspace limits the Workspace checks to one folder;
+// otherwise every Workspace under ~/.atlas is checked.
 func doctor(args []string, stdout io.Writer) error {
+	fs, wsArg, err := parseFlags("doctor", args, nil)
+	if err != nil || fs.NArg() > 0 {
+		return orUsage(err)
+	}
 	env := doctorEnv()
-	failed := false
-	for _, res := range []checkResult{pathCheck(env)} {
-		if res.ok {
-			fmt.Fprintf(stdout, "pass  %s: %s\n", res.name, res.detail)
-			continue
+	var wsDirs []string
+	if flagSet(fs, "workspace") {
+		wsDirs = []string{wsArg}
+	} else {
+		wsDirs, _ = filepath.Glob(filepath.Join(env.home, ".atlas", "*", "*", "workspace.yaml"))
+		for i, f := range wsDirs {
+			wsDirs[i] = filepath.Dir(f)
 		}
-		failed = true
-		fmt.Fprintf(stdout, "FAIL  %s — fix: %s\n", res.name, res.fix)
+	}
+	failed := false
+	for _, res := range installChecks(env, wsDirs) {
+		switch {
+		case res.ok:
+			fmt.Fprintf(stdout, "pass  %s: %s\n", res.name, res.detail)
+		case res.warn:
+			fmt.Fprintf(stdout, "warn  %s — fix: %s\n", res.name, res.fix)
+		default:
+			failed = true
+			fmt.Fprintf(stdout, "FAIL  %s — fix: %s\n", res.name, res.fix)
+		}
 	}
 	if failed {
 		return errDoctorFailed
 	}
 	return nil
+}
+
+func flagSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
