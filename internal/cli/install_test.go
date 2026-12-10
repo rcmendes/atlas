@@ -14,6 +14,9 @@ import (
 func runInstall(t *testing.T, home string, args ...string) (int, string) {
 	t.Helper()
 	t.Setenv("HOME", home)
+	// These tests exercise rendering and file placement with synthetic URLs; the validation
+	// behavior of the git ls-remote seam itself is covered in package cli's install validation tests.
+	defer cli.WithRunCmd(func(string, ...string) error { return nil })()
 	var out, errb bytes.Buffer
 	code := cli.RunIO(append([]string{"install"}, args...), strings.NewReader(""), &out, &errb)
 	return code, out.String() + errb.String()

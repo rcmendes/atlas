@@ -27,6 +27,14 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	if *pathArg != "" && (*mapArg == "" || *wsArg != "") {
 		return errUsage
 	}
+	if strings.TrimSpace(*mapArg) != "" && !filepath.IsAbs(strings.TrimSpace(*mapArg)) {
+		if _, err := domain.MapURLFrom(*mapArg); err != nil {
+			return err
+		}
+		if err := runCmd("git", "ls-remote", strings.TrimSpace(*mapArg)); err != nil {
+			return fmt.Errorf("--map %s does not resolve: git ls-remote failed: %w; check the URL", strings.TrimSpace(*mapArg), err)
+		}
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err

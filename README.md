@@ -132,7 +132,7 @@ Install the agent skill into every harness found on the machine (or pick with `-
 atlas install --map https://github.com/you/maps.git --workspace my-workspace
 ```
 
-`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the Workspace folder itself is the local clone of the Map repository — a dedicated Map repository has the Workspace folder as its git root — and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
+`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the Workspace folder itself is the local clone of the Map repository — a dedicated Map repository has the Workspace folder as its git root — and the skill pulls it before each Job. A remote `--map` URL is validated with a time-boxed `git ls-remote` before install writes or rewrites any config; a URL that does not resolve fails the install with no skill or registry change. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
 
 For a solo, local-only Map, omit `--map`:
 
@@ -141,6 +141,8 @@ atlas install --workspace my-workspace
 ```
 
 The skill then reads the Workspace folder in place, says that the Map is local-only, and skips clone/pull plus commit/push. Each scan of a Map without a git remote writes `.atlas-scan` beside `map.json` as a constant-content marker whose file modification time is the last scan time, so the marker itself does not churn the Map. The skill reports that time and treats the Map as old when it is missing or more than 24 hours old. Nothing is added to your product Repositories.
+
+`atlas doctor` checks the binary, tools, installed harness files, every Workspace it finds and every Workspace registered in `~/.atlas/workspaces.yaml`. A Workspace-specific remote Map must answer `git ls-remote`, and its repository root must be the configured Workspace folder of a dedicated Map (including `workspace.yaml`). A registered remote Map home must also resolve and contain its configured Workspace path — `.` for a dedicated Map whose root is the Workspace folder, or the `--path` folder such as `.atlas` for an in-Repository Map; doctor inspects shallow, time-boxed clones rather than trusting local caches. When the scan root can be inferred from an in-Repository Map, doctor fails with a clone fix for each `workspace.yaml` Repository missing under it. Because an explicit scan `--root` is not recorded, other layouts produce an explicit non-blocking warning that the clone check cannot run rather than a misleading pass.
 
 ## Benchmark
 
