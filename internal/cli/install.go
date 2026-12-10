@@ -18,7 +18,7 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	mapArg := fs.String("map", "", "Map repository URL (with --workspace), or Map home URL/folder to register (alone)")
-	pathArg := fs.String("path", "", "with --map alone: folder of the Map inside its home (default: the Workspace name)")
+	pathArg := fs.String("path", "", "with --map alone: folder of the Map inside its home (default: the root, for a dedicated Map repository)")
 	wsArg := fs.String("workspace", "", "Workspace name, or absolute/~/ path to its folder")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
