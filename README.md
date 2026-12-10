@@ -11,7 +11,7 @@
 
 </div>
 
-Atlas scans a Workspace of git Repositories and writes a **Map**: plain Markdown and JSON files committed to a Map repository. The Map lists every Unit (Service, Library, Tool, App) with its Components, Interfaces provided and used, Relationships, Entry points, Deployments, Domains and Requirement history — every fact tagged *Extracted* or *Inferred* and stamped with the Repository and commit SHA it came from.
+Atlas scans a Workspace of git Repositories and writes a **Map**: plain Markdown and JSON files committed to a Map home in git — either a dedicated Map repository or `.atlas/` inside one of the Workspace's Repositories. The Map lists every Unit (Service, Library, Tool, App) with its Components, Interfaces provided and used, Relationships, Entry points, Deployments, Domains and Requirement history — every fact tagged *Extracted* or *Inferred* and stamped with the Repository and commit SHA it came from.
 
 An `atlas` skill, installed into each harness you use (Claude Code, Codex, Devin), gives your agent three Playbooks — **Discovery**, **Impact analysis** and **Scope definition** — that read a local clone of the Map. Instead of rediscovering which Repositories a feature touches, which Units talk to each other, and what a change can break, the agent starts from a map that is already built.
 
@@ -49,8 +49,11 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ## Commands
 
 ```text
-atlas scan --root <dir> [--workspace <dir>] [--commit]
-                                                  # scan a folder of clones, write the Map;
+atlas init --root <dir> [--workspace <dir>] [--force]
+                                                  # generate workspace.yaml from a folder of clones
+atlas scan [--root <dir>] [--workspace <dir>] [--commit]
+                                                  # scan a folder of clones, write the Map; --root is
+                                                  # optional for a Map inside one of its Repositories;
                                                   # --commit records it in the Map repository
 atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]
                                                   # turn the Workspace folder into the Map repository,
@@ -65,9 +68,11 @@ atlas version                                     # print the release version an
 atlas doctor                                      # check the install, print a fix per failure
 ```
 
-`atlas map init` makes the Workspace folder a git repository and commits its contents. `--local` keeps the Map on this machine only — no sharing, no CI refresh — but still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit; adding a remote later is one command (`atlas map init --remote <url>`), which pushes the existing history and updates the installed skills. `--remote` and `--github` publish the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
+For a dedicated Map home, `atlas map init` makes the Workspace folder a git repository and commits its contents. `--local` keeps the Map on this machine only — no sharing, no CI refresh — but still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit; adding a remote later is one command (`atlas map init --remote <url>`), which pushes the existing history and updates the installed skills. `--remote` and `--github` publish the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
+
+When the Workspace folder is inside one of its own Repositories — for example `<product>/.atlas/` — `--root` can be omitted: Atlas verifies that the host Repository's `origin` is the same remote listed in `workspace.yaml`, then scans the host's parent folder, so sibling Repositories of a multi-repo product are still found. The in-Repository Map folder is never extracted, and commits that touch only it neither move the scanned SHA nor cite Requirements nor stale Unit profiles.
 
 ## Install
 
@@ -79,25 +84,34 @@ The script downloads the release binary for your platform (darwin/linux, arm64/a
 
 ## Quickstart
 
-Define a Workspace in `workspace.yaml` — Repositories by remote URL, internal name prefixes and git orgs, a Requirement ID pattern, Enrichment provider, Convention rules:
+Generate `workspace.yaml` from a folder whose direct children are clones:
+
+```bash
+atlas init --root ~/code --workspace ~/code/my-workspace
+```
+
+`init` reads each clone's `origin` URL, skips folders that are not clones or have no origin (and lists them), infers `internal.git_orgs` when a strict majority of remotes share an organisation, and marks likely Knowledge repositories (PRD, glossary or ADR folders) in the generated file. It reports every inference on stdout. If `workspace.yaml` already exists it prints a diff and refuses to overwrite it unless `--force` is passed. Requirement matching and API-mode Enrichment remain commented examples for the user to enable.
+
+The generated file looks like:
 
 ```yaml
 repositories:
   - git@github.com:acme/platform.git
   - https://github.com/acme/billing.git
 internal:
-  prefixes: [acme-]
-  orgs: [acme]
-requirements:
-  pattern: 'REQ-\d+'
-enrichment:
-  provider: anthropic
+  git_orgs: [acme]
+knowledge:
+  - git@github.com:acme/product-docs.git
+# requirements:
+#   pattern: 'REQ-\d+'
+# enrichment:
+#   provider: anthropic
 ```
 
-Scan a folder of clones and read the result:
+Scan the same folder of clones and read the result:
 
 ```bash
-go run ./cmd/atlas scan --root ~/code --workspace ~/code/my-workspace
+atlas scan --root ~/code --workspace ~/code/my-workspace
 ```
 
 The Map lands in `~/code/my-workspace/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`.
