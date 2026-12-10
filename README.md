@@ -57,7 +57,7 @@ atlas install --map <url> --workspace <name> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 ```
 
-Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr.
+Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
 
 ## Quickstart
 

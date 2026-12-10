@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -178,7 +179,7 @@ func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
 	recognised := func(files []string) int {
 		n := 0
 		for _, file := range files {
-			switch filepath.Base(file) {
+			switch path.Base(file) {
 			case "Cargo.toml", "go.mod", "package.json", "pubspec.yaml", "tauri.conf.json", ".atlas.yaml", "catalog-info.yaml":
 				n++
 			}
