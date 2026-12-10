@@ -13,6 +13,11 @@ import (
 	"github.com/rcmendes/atlas/internal/domain"
 )
 
+// errNoHarness lets callers that already did other work (setup) turn it into a note.
+type errNoHarness struct{ home string }
+
+func (e errNoHarness) Error() string { return "no supported harness found under " + e.home }
+
 // install writes the atlas skill and /atlas-enrich command into each harness found under the home folder.
 func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
@@ -77,7 +82,7 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 		fmt.Fprintln(stdout, "kept", f, "(Workspace-specific)")
 	}
 	if len(written) == 0 && len(kept) == 0 {
-		return fmt.Errorf("no supported harness found under %s", home)
+		return errNoHarness{home}
 	}
 	for _, f := range written {
 		fmt.Fprintln(stdout, "wrote", f)
