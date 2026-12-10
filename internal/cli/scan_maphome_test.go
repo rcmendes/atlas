@@ -107,3 +107,69 @@ func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
 		t.Fatalf("a Map-only commit cited Requirements: %+v", m.Units[0].Requirements)
 	}
 }
+
+func TestScanWithoutRootFindsSiblingRepositories(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"hub", "billing"} {
+		repo := filepath.Join(root, name)
+		git(t, root, "init", "-q", "-b", "main", repo)
+		git(t, repo, "remote", "add", "origin", "git@github.com:acme/"+name+".git")
+		write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \""+name+"\"\nversion = \"0.1.0\"\n")
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", "init")
+	}
+	ws := filepath.Join(root, "hub", ".atlas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/hub.git\n  - git@github.com:acme/billing.git\n")
+
+	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"acme/hub", "acme/billing"} {
+		if !strings.Contains(string(raw), `"key": "`+want+`"`) {
+			t.Fatalf("map.json lacks %s:\n%s", want, raw)
+		}
+	}
+}
+
+func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
+	t.Run("no origin", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "orders")
+		git(t, root, "init", "-q", "-b", "main", repo)
+		ws := filepath.Join(repo, ".atlas")
+		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		if code != 1 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		for _, want := range []string{"no origin remote", "Unit keys need the remote name", "--root"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, errOut)
+			}
+		}
+	})
+	t.Run("not listed", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "orders")
+		git(t, root, "init", "-q", "-b", "main", repo)
+		git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+		ws := filepath.Join(repo, ".atlas")
+		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/other.git\n")
+
+		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		if code != 1 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		for _, want := range []string{"acme/orders", "workspace.yaml does not list", "--root"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, errOut)
+			}
+		}
+	})
+}
