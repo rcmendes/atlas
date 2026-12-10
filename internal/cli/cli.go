@@ -90,7 +90,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if err != nil {
 			return err
 		}
-		summary, scanErr := scan.Run(rootAbs, wsAbs, log, scanDeps())
+		summary, scanErr := scan.RunWithSummary(rootAbs, wsAbs, log, scanDeps())
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}

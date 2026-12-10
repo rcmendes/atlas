@@ -45,7 +45,13 @@ type Summary struct {
 }
 
 // Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
-func Run(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err error) {
+func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
+	_, err := RunWithSummary(root, wsDir, log, deps)
+	return err
+}
+
+// RunWithSummary is Run plus the per-Repository outcome a terminal UI renders.
+func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err error) {
 	cfg, err := deps.LoadWorkspace(wsDir)
 	if err != nil {
 		return Summary{}, err
