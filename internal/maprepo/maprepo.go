@@ -78,14 +78,14 @@ func Push(dir, url string) error {
 	if err != nil {
 		return err
 	}
-	existing, err := git(dir, "remote", "get-url", "origin")
-	if err == nil && existing != "" && existing != url {
+	existing := RemoteURL(dir)
+	if existing != "" && existing != url {
 		return fmt.Errorf("origin already points at %s; use git to move it before publishing elsewhere", existing)
 	}
-	if err == nil && existing == url {
-		// already configured
-	} else if _, err := git(dir, "remote", "add", "origin", url); err != nil {
-		return err
+	if existing == "" {
+		if _, err := git(dir, "remote", "add", "origin", url); err != nil {
+			return err
+		}
 	}
 	_, err = git(dir, "push", "-u", "origin", branch)
 	return err
@@ -93,7 +93,7 @@ func Push(dir, url string) error {
 
 // RemoteURL returns the URL origin points at, or "" when there is no origin.
 func RemoteURL(dir string) string {
-	out, err := git(dir, "remote", "get-url", "origin")
+	out, err := git(dir, "config", "--get", "remote.origin.url")
 	if err != nil {
 		return ""
 	}

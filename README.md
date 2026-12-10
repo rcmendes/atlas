@@ -80,6 +80,14 @@ The script downloads the release binary for your platform (darwin/linux, arm64/a
 
 ## Quickstart
 
+One command does everything below for a folder of sibling clones:
+
+```bash
+atlas setup ~/code/my-product [--name <workspace>] [--map <url> | --local] [--harness claude,codex] [--yes]
+```
+
+It shows the repositories found, then asks (Enter takes the default) where the Map lives (default: local, or the remote it already has) and which harnesses to install into, and then runs `init`, `scan`, `map init` and `install`, ending with a per-Repository summary and the next step (`/atlas-enrich`). `--yes` takes every default. Re-running updates `workspace.yaml` and the Map in place and keeps an existing remote. The steps below are the same pieces, run by hand.
+
 Generate `workspace.yaml` from a folder whose direct children are clones:
 
 ```bash

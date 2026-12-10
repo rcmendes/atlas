@@ -1,0 +1,61 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// setupRoot builds a folder of two sibling clones, each with a scannable Cargo crate.
+func setupRoot(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "acme")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"orders", "billing"} {
+		repo := initRepo(t, root, n, "git@github.com:acme/"+n+".git")
+		write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \""+n+"-api\"\n")
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", "init")
+	}
+	return root
+}
+
+func setupHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func TestSetupYesLeavesAScannedLocalMapAndAnInstalledSkill(t *testing.T) {
+	home := setupHome(t)
+	root := setupRoot(t)
+
+	code, out, errOut := runCLI([]string{"setup", root, "--yes"}, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	for _, f := range []string{"workspace.yaml", "map.json", ".git"} {
+		if _, err := os.Stat(filepath.Join(ws, f)); err != nil {
+			t.Errorf("setup did not leave %s: %v", f, err)
+		}
+	}
+	if !strings.Contains(read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")), "~/.atlas/acme/acme") {
+		t.Error("skill is not wired to the Workspace folder")
+	}
+	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.HasSuffix(strings.TrimSpace(out), "Units lack a Unit profile.") {
+		t.Errorf("summary should end with the next step:\n%s", out)
+	}
+}
