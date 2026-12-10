@@ -83,6 +83,7 @@ func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
+	initialSHA := git(t, repo, "rev-parse", "HEAD")
 
 	write(t, filepath.Join(ws, "notes.md"), "only the Map changed")
 	git(t, repo, "add", ".atlas")
@@ -96,16 +97,20 @@ func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m struct {
-		Units []struct {
+		Repositories []struct{ SHA string }
+		Units        []struct {
 			Key          string
 			Requirements []struct{ ID string }
 		}
 	}
-	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 || len(m.Repositories) != 1 {
 		t.Fatalf("%v\n%s", err, raw)
 	}
 	if len(m.Units[0].Requirements) != 0 {
 		t.Fatalf("a Map-only commit cited Requirements: %+v", m.Units[0].Requirements)
+	}
+	if m.Repositories[0].SHA != initialSHA {
+		t.Fatalf("a Map-only commit moved the scanned SHA to %s, want %s", m.Repositories[0].SHA, initialSHA)
 	}
 }
 
