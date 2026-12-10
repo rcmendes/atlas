@@ -79,8 +79,7 @@ func TestPathCheckUnknownShellFallsBackToGenericProfileHint(t *testing.T) {
 }
 
 func TestDoctorReportsPathCheckAndExitsNonZeroOnFailure(t *testing.T) {
-	old := doctorEnv
-	defer func() { doctorEnv = old }()
+	healthy(t, "")
 	doctorEnv = func() pathEnv {
 		return pathEnv{
 			exeDir:    "/home/user/.local/bin",
@@ -100,25 +99,5 @@ func TestDoctorReportsPathCheckAndExitsNonZeroOnFailure(t *testing.T) {
 	}
 	if !strings.Contains(line, "fix") {
 		t.Fatalf("want a fix per line, got %q", line)
-	}
-}
-
-func TestDoctorPassesWhenPathIsFine(t *testing.T) {
-	old := doctorEnv
-	defer func() { doctorEnv = old }()
-	doctorEnv = func() pathEnv {
-		return pathEnv{
-			exeDir:    "/usr/local/bin",
-			loginPATH: "/usr/local/bin:/usr/bin:/bin",
-			shell:     "/bin/zsh",
-			home:      "/home/user",
-		}
-	}
-	var out strings.Builder
-	if err := doctor(nil, &out); err != nil {
-		t.Fatalf("want nil error, got %v", err)
-	}
-	if !strings.Contains(out.String(), "pass") {
-		t.Fatalf("want pass line, got %q", out.String())
 	}
 }

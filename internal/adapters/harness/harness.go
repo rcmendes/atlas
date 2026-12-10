@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/template"
 
@@ -88,16 +89,7 @@ func Install(home string, cfg MapConfig, only []string) ([]string, error) {
 		if st, err := os.Stat(root); err != nil || !st.IsDir() {
 			continue
 		}
-		dir := filepath.Join(home, filepath.FromSlash(h.Dir))
-		files := map[string]string{
-			filepath.Join(dir, h.Skills, "atlas", "SKILL.md"): "assets/skill.md",
-		}
-		if h.Commands != "" {
-			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = "assets/enrich-command.md"
-		} else {
-			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
-		}
-		for path, asset := range files {
+		for path, asset := range h.files(home) {
 			body, err := render(asset, view)
 			if err != nil {
 				return written, err
@@ -112,6 +104,43 @@ func Install(home string, cfg MapConfig, only []string) ([]string, error) {
 		}
 	}
 	return written, nil
+}
+
+// files maps each file Install writes for h to the asset it is rendered from.
+func (h harness) files(home string) map[string]string {
+	dir := filepath.Join(home, filepath.FromSlash(h.Dir))
+	files := map[string]string{
+		filepath.Join(dir, h.Skills, "atlas", "SKILL.md"): "assets/skill.md",
+	}
+	if h.Commands != "" {
+		files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = "assets/enrich-command.md"
+	} else {
+		files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
+	}
+	return files
+}
+
+// Target is a harness found under home and the files Install writes for it, sorted.
+type Target struct {
+	Name  string
+	Files []string
+}
+
+// Targets lists every harness found under home, so a health check can look for what Install wrote.
+func Targets(home string) []Target {
+	var out []Target
+	for _, h := range harnesses {
+		if st, err := os.Stat(filepath.Join(home, filepath.FromSlash(h.Root))); err != nil || !st.IsDir() {
+			continue
+		}
+		t := Target{Name: h.Name}
+		for path := range h.files(home) {
+			t.Files = append(t.Files, path)
+		}
+		sort.Strings(t.Files)
+		out = append(out, t)
+	}
+	return out
 }
 
 type assetView struct {
