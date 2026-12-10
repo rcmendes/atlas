@@ -45,7 +45,7 @@ func (e scanFailureError) Error() string { return e.err.Error() }
 func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>] [--commit]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>] [--commit]\n       atlas init --root <dir> [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -76,6 +76,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		return mapInit(args[2:], stdin, stdout, log)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
+	case len(args) > 0 && args[0] == "init":
+		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		var root *string
 		var commit *bool

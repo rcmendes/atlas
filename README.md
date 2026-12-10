@@ -48,6 +48,8 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 ## Commands
 
 ```text
+atlas init --root <dir> [--workspace <dir>] [--force]
+                                                  # generate workspace.yaml from a folder of clones
 atlas scan --root <dir> [--workspace <dir>] [--commit]
                                                   # scan a folder of clones, write the Map;
                                                   # --commit records it in the Map repository
@@ -78,25 +80,34 @@ The script downloads the release binary for your platform (darwin/linux, arm64/a
 
 ## Quickstart
 
-Define a Workspace in `workspace.yaml` — Repositories by remote URL, internal name prefixes and git orgs, a Requirement ID pattern, Enrichment provider, Convention rules:
+Generate `workspace.yaml` from a folder whose direct children are clones:
+
+```bash
+atlas init --root ~/code --workspace ~/code/my-workspace
+```
+
+`init` reads each clone's `origin` URL, skips folders that are not clones or have no origin (and lists them), infers `internal.git_orgs` when a strict majority of remotes share an organisation, and marks likely Knowledge repositories (PRD, glossary or ADR folders) in the generated file. It reports every inference on stdout. If `workspace.yaml` already exists it prints a diff and refuses to overwrite it unless `--force` is passed. Requirement matching and API-mode Enrichment remain commented examples for the user to enable.
+
+The generated file looks like:
 
 ```yaml
 repositories:
   - git@github.com:acme/platform.git
   - https://github.com/acme/billing.git
 internal:
-  prefixes: [acme-]
-  orgs: [acme]
-requirements:
-  pattern: 'REQ-\d+'
-enrichment:
-  provider: anthropic
+  git_orgs: [acme]
+knowledge:
+  - git@github.com:acme/product-docs.git
+# requirements:
+#   pattern: 'REQ-\d+'
+# enrichment:
+#   provider: anthropic
 ```
 
-Scan a folder of clones and read the result:
+Scan the same folder of clones and read the result:
 
 ```bash
-go run ./cmd/atlas scan --root ~/code --workspace ~/code/my-workspace
+atlas scan --root ~/code --workspace ~/code/my-workspace
 ```
 
 The Map lands in `~/code/my-workspace/` as `INDEX.md`, `units/`, `repositories/`, `domains/` and the canonical `map.json`.
