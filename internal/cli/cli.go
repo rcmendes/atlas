@@ -31,7 +31,7 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas init --root <dir> [--workspace <dir>] [--force]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -55,6 +55,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 	switch {
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
+	case len(args) > 0 && args[0] == "init":
+		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		var root *string
 		_, wsAbs, err := parseFlags("scan", args[1:], func(fs *flag.FlagSet) {
