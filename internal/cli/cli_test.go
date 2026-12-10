@@ -443,6 +443,75 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 	}
 }
 
+func TestFlutterNativeRustBuildHookBundlesCargoLibrary(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	mobile := filepath.Join(root, "mobile")
+	git(t, root, "init", "-q", "-b", "main", mobile)
+	for p, c := range map[string]string{
+		"pubspec.yaml":  "name: teramigo\ndependencies:\n  flutter:\n    sdk: flutter\n  native_toolchain_rust: ^1.0.7\n",
+		"lib/main.dart": "",
+		"hook/build.dart": `import 'package:native_toolchain_rust/native_toolchain_rust.dart';
+
+void main(List<String> args) async {
+  output.dependencies.add(input.packageRoot.resolve('rust/Cargo.toml'));
+  await RustBuilder(assetName: 'notes_core').run(input: input, output: output);
+}
+`,
+		"rust/Cargo.toml": "[package]\nname = \"teramigo-mobile-notes\"\n\n[dependencies]\nnotes-core = { git = \"ssh://git@github.com/apoema-ai/notes-core.git\", tag = \"v0.5.0\" }\n",
+		"rust/src/lib.rs": "",
+	} {
+		write(t, filepath.Join(mobile, p), c)
+	}
+	git(t, mobile, "add", ".")
+	git(t, mobile, "commit", "-q", "-m", "init")
+	notes := filepath.Join(root, "notes-core")
+	git(t, root, "init", "-q", "-b", "main", notes)
+	write(t, filepath.Join(notes, "Cargo.toml"), "[package]\nname = \"notes-core\"\n")
+	write(t, filepath.Join(notes, "src/lib.rs"), "")
+	git(t, notes, "add", ".")
+	git(t, notes, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:apoema-ai/mobile.git\n  - git@github.com:apoema-ai/notes-core.git\ninternal:\n  git_orgs: [apoema-ai]\n")
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Key        string
+			DependsOn  []struct{ To, Pin string }
+			Bundles    []struct{ To string }
+			AffectedBy []string
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 3 {
+		t.Fatal(err, string(raw))
+	}
+	by := map[string]struct {
+		Key        string
+		DependsOn  []struct{ To, Pin string }
+		Bundles    []struct{ To string }
+		AffectedBy []string
+	}{}
+	for _, u := range m.Units {
+		by[u.Key] = u
+	}
+	app, rust, core := by["apoema-ai/mobile"], by["apoema-ai/mobile/rust"], by["apoema-ai/notes-core"]
+	if len(app.Bundles) != 1 || app.Bundles[0].To != "apoema-ai/mobile/rust" ||
+		len(app.AffectedBy) != 1 || app.AffectedBy[0] != "apoema-ai/mobile/rust" {
+		t.Fatalf("app %+v", app)
+	}
+	if len(rust.DependsOn) != 1 || rust.DependsOn[0].To != "apoema-ai/notes-core" || rust.DependsOn[0].Pin != "v0.5.0" {
+		t.Fatalf("rust %+v", rust)
+	}
+	if core.Key == "" {
+		t.Fatalf("units %+v", m.Units)
+	}
+	page := readFile(t, ws, "units", "apoema-ai__mobile.md")
+	if !strings.Contains(page, "## Bundles") || !strings.Contains(page, "`apoema-ai/mobile/rust`") {
+		t.Fatalf("unit page lacks the Bundles relationship:\n%s", page)
+	}
+}
+
 func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	web, ui := filepath.Join(root, "web"), filepath.Join(root, "ui")

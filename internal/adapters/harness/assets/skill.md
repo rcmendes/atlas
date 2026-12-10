@@ -43,7 +43,7 @@ Input: a work description (feature, integration, refactoring or extension).
 
 Input: a Unit, Component or Interface that will change.
 
-1. Direct users: Units whose page lists it under Calls, Depends on, Publishes / Consumes (same Topic) or Shares data store (same store), or the Interface it provides.
+1. Direct users: Units whose page lists it under Calls, Depends on, Bundles, Publishes / Consumes (same Topic) or Shares data store (same store), or the Interface it provides.
 2. Client libraries are see-through. The Service unit's page lists them under "Wrapped by (Client libraries)" (and the library's page under "Wraps"; also `wraps` / `wrappedBy` in `map.json`). When a direct user is such a Client library, its users count as direct users of the API, written "via `orders-client` 2.3" (library and Pin).
 3. Indirect users: users of the direct users, up to two hops. Mark each as indirect and say through which Unit. Stop at two hops.
 4. Pins: for every user, the Pin it holds (package version or published contract version). A user pinned to an old version is not affected until it moves; say so.
