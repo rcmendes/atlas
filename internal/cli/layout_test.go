@@ -45,7 +45,8 @@ func TestRepositoryAndDomainPagesAndInlineComponents(t *testing.T) {
 		t.Error(idx)
 	}
 	// INDEX columns: name, kind, Domain, Repository, Capabilities ("-" while no Unit profile exists).
-	if !strings.Contains(idx, "- Domain: Billing - Repository: acme/orders - Capabilities: -") {
+	// The Domain column rolls the Component's Payments Domain up with the Unit's direct Billing Domain.
+	if !strings.Contains(idx, "- Domain: Billing, Payments - Repository: acme/orders - Capabilities: -") {
 		t.Error(idx)
 	}
 	// The unit page opens with frontmatter and gives each Component its own section.

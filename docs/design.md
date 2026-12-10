@@ -55,7 +55,7 @@ Ecosystem order:
 
 ## 7. Enrichment and Unit profiles
 
-- A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present. A Repository is a Knowledge repository when its Descriptor says `knowledge: true` or `workspace.yaml` lists its remote under `knowledge:` (each must also be under `repositories`), so product Repositories need no Atlas file.
+- A Unit profile holds purpose, Capabilities, Concepts, owning team and stack, with a short section per Component. Concepts use the Workspace's own vocabulary, read from its Knowledge repositories; Domains come from their product areas when present. Product areas are the direct child folders of `docs/product/areas/`; Atlas infers a Domain attachment when a lowercase alphanumeric product-area token appears in a Component path or display name (or, for a Unit without Components, in the Unit path, display name or root Repository name). These matches are Inferred, and a Domain stated by a Descriptor or Extractor at the same level suppresses them. A Repository is a Knowledge repository when its Descriptor says `knowledge: true` or `workspace.yaml` lists its remote under `knowledge:` (each must also be under `repositories`), so product Repositories need no Atlas file.
 - Two modes, one format (ADR-0003): API mode (headless, API key, provider set in `workspace.yaml`) and Agent mode (`/atlas-enrich` in the user's harness, via `atlas enrich pending` and `atlas enrich apply`). Atlas validates every Unit profile against one schema.
 - Unit profiles persist across scans; a scan carries them forward and marks them stale. Only stale and missing ones are rewritten. A Descriptor always wins.
 - **Staleness**: a Unit profile goes stale when files under its Unit's path change and its Extracted facts change (a new Component, Interface, Entry point or dependency). Edits that leave Extracted facts alone don't count.
@@ -71,7 +71,7 @@ Ecosystem order:
 
 - One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
 - Layout per Workspace folder:
-  - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
+  - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline. The Domain column rolls up the Unit's direct Domains and its Components' Domains; `map.json` keeps the exact attachment level.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
   - `repositories/<name>.md`: Units held, default branch, last scanned SHA, owners, Deployments held for Units elsewhere; links to the Repository's own AGENTS.md/README rather than copying them.
   - `domains/<domain>.md`: each Domain and its Components and Units.
