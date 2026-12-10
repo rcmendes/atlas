@@ -24,6 +24,7 @@ import (
 	"github.com/apoema/atlas/internal/adapters/tauri"
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/domain"
+	"github.com/apoema/atlas/internal/maprepo"
 	"github.com/apoema/atlas/internal/mapwriter"
 	"github.com/apoema/atlas/internal/ports"
 	"github.com/apoema/atlas/internal/scan"
@@ -31,7 +32,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor; scanDeps sorts them by stage.
 var extractors = func() []ports.Extractor {
-	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
+	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
 }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
@@ -55,8 +56,8 @@ var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
 func scanDeps() scan.Deps {
 	return scan.Deps{
 		LoadWorkspace: config.Load,
-		OpenRepository: func(dir string, name domain.RepositoryName) (ports.RepositoryView, error) {
-			return gitrepo.Open(dir, name)
+		OpenRepository: func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error) {
+			return gitrepo.Open(dir, name, exclude)
 		},
 		ReadDescriptor: descriptor.Read,
 		ReadGlossary:   glossary.Read,
@@ -66,7 +67,8 @@ func scanDeps() scan.Deps {
 			sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 			return xs
 		},
-		ReadPrevious: mapwriter.ReadPrevious,
-		WriteMap:     mapwriter.Write,
+		ReadPrevious:  mapwriter.ReadPrevious,
+		WriteMap:      mapwriter.Write,
+		WriteScanTime: maprepo.WriteLocalScanTime,
 	}
 }

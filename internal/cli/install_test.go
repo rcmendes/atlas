@@ -64,7 +64,7 @@ func TestInstallWithoutMapWritesALocalOnlySkill(t *testing.T) {
 		t.Fatal(out)
 	}
 	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
-	for _, want := range []string{"local-only", "~/.atlas/work/work", ".atlas-scan", "24 hours"} {
+	for _, want := range []string{"local-only", "~/.atlas/work/work", ".atlas-scan", "modification time", "24 hours"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("local-only skill lacks %q:\n%s", want, skill)
 		}

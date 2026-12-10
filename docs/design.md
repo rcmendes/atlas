@@ -38,7 +38,7 @@ Atlas is its own tool (ADR-0001). GitNexus is a design reference only (noncommer
 - Matching order: contract files first (OpenAPI, proto, AsyncAPI, package names, pinned contracts) → Extracted; then configuration heuristics (base URLs, env var names, topic strings, connection names) → Inferred; anything left is an Unresolved use, listed rather than guessed.
 - **Internal** means provided inside the Workspace, recognised by an internal name prefix or an internal git organisation, both set in `workspace.yaml`. A dependency that looks Internal but has no provider is an Unresolved use.
 - **Pins**: the version a user fixes of a Library unit's package or an Interface's published contract. House pin conventions (for example a `contract.pin.json` plus `<name>-contract-v*` release tags) are declared as Convention rules.
-- **Bundles**: one Unit packages another's build output (for example a desktop shell bundling a web export).
+- **Bundles**: one Unit packages another's build output (for example a desktop shell bundling a web export). When a Flutter App unit's native-assets `hook/build.dart` uses `native_toolchain_rust` and names an in-Repository `Cargo.toml`, the App unit Bundles that Cargo Library unit: it packages the crate's compiled output rather than consuming a published package, so this is not a Depends on Relationship.
 - **External libraries**: name and Pin only, never scanned or traversed. **External systems**: name only, no Unit profile, linked to the Units that use them (`externalSystems` in `map.json`, a section of `INDEX.md`). A Library unit whose Calls reach a Unit's HTTP API is recorded as wrapping it (`wraps` / `wrappedBy`). Publishes / Consumes (Topics) and Shares data store are Inferred from Deployment config (compose `depends_on` to broker and data-store images) and broker env var names; the publish-versus-consume direction is not inferred. Entry points come from manifests (Cargo bin targets, Go `cmd/*/main.go`, npm `bin`/`main`/`start`, Dockerfile ENTRYPOINT/CMD executable, Dart/Flutter `main`).
 - Atlas never scans or traverses anything outside the Workspace.
 
@@ -70,15 +70,17 @@ Ecosystem order:
 ## 9. The Map
 
 - One Map repository per owner (personal and work never mixed), one folder per Workspace, each with a `workspace.yaml` listing Repositories by remote URL. The default Workspace folder is `~/.atlas/<name>/<name>`; scan takes `--name` or derives `<name>` from the `--root` folder, while `--workspace` can still point anywhere. Local runs take `--root <dir>` and look for a folder named after each Repository; missing ones are reported.
+- The Workspace folder may live inside one of the scanned Repositories (for example a Knowledge repository's own `atlas/` folder). The Map's folder is treated like an `exclude:` path for the scanned SHA: a Repository's recorded SHA is the newest commit that changed a mapped path, so commits that only write the Map never move it and unchanged facts produce no diff.
 - Layout per Workspace folder:
   - `INDEX.md`: the Map index, one line per Unit (name, kind, Domain, Repository, Capabilities) with its Components inline.
   - `units/<unit>.md`: frontmatter, Unit profile, Interfaces provided and used, Relationships, Entry points, Deployment, and one section per Component (Entry points, Interfaces, Domain, Requirement history).
   - `repositories/<name>.md`: Units held, default branch, last scanned SHA, owners, Deployments held for Units elsewhere; links to the Repository's own AGENTS.md/README rather than copying them.
   - `domains/<domain>.md`: each Domain and its Components and Units.
   - `map.json`: the same data, machine-readable.
-  - `.atlas-scan`: local-only Maps only, the RFC3339 time of the last scan; it is not written inside a git checkout, where git already versions freshness.
+  - `.atlas-scan`: local-only Maps only (no git remote), a constant-content marker whose file modification time is the last scan time. Remote-backed Maps use commit freshness instead, so CI does not gain the marker.
 - Every fact is tagged Extracted or Inferred and stamped with the Repository and commit SHA it came from.
-- Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map. A solo user can keep the same plain-file Map local-only: no remote, CI refresh, commit or push; freshness comes from `.atlas-scan` instead.
+- Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map. A solo user can keep the same plain-file Map local-only: no remote or CI refresh. `/atlas-enrich` in that mode leaves commit and push out, while `atlas scan --commit` can still record refreshes in local git history.
+- `atlas map init` creates the Map repository: the Workspace folder becomes a git repository with its contents committed. `--local` is a supported end state — no sharing, no CI refresh, no other machines — that still keeps every refresh reviewable through `atlas scan --commit`; `atlas map init --remote <url>` later pushes the existing history and updates the installed skills' config. Publishing (`--remote`, or `--github <owner>/<name>` which creates a private repository through `gh`) never happens without an explicit yes, because the Map names Repositories and Units and may be private.
 
 ## 10. How agents use it
 
@@ -94,7 +96,7 @@ Ecosystem order:
 
 ## 12. v1 scope
 
-`atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+`atlas scan` (with `--commit` to record the refresh in the Map repository), `atlas map init`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
 
 ## 13. Implementation
 

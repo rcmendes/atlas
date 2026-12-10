@@ -28,7 +28,14 @@ The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.m
 
 This Map is local-only: there is no remote copy or CI refresh.
 
-Read `{{.WorkspaceDir}}/.atlas-scan` before any Playbook and report the Map's last scan time in one line. If the file is missing or the time is more than 24 hours old, say the local Map is old and include that in Unknowns.
+Run once, before any Playbook:
+
+```sh
+scan_time=$(stat -c %y {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%dT%H:%M:%S' {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null)
+if [ -n "$scan_time" ]; then printf 'Map last scan: %s\n' "$scan_time"; else echo 'Map scan time unknown'; fi
+```
+
+Report the Map's last scan time in one line. `.atlas-scan` carries it as the file modification time, so refreshing the marker never changes otherwise deterministic Map content. If the file is missing or the time is more than 24 hours old, say the local Map is old and include that in Unknowns.
 
 The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If `map.json` is missing, say so and stop; never work from a missing Map silently.
 {{end}}
@@ -53,7 +60,7 @@ Input: a work description (feature, integration, refactoring or extension).
 
 Input: a Unit, Component or Interface that will change.
 
-1. Direct users: Units whose page lists it under Calls, Depends on, Publishes / Consumes (same Topic) or Shares data store (same store), or the Interface it provides.
+1. Direct users: Units whose page lists it under Calls, Depends on, Bundles, Publishes / Consumes (same Topic) or Shares data store (same store), or the Interface it provides.
 2. Client libraries are see-through. The Service unit's page lists them under "Wrapped by (Client libraries)" (and the library's page under "Wraps"; also `wraps` / `wrappedBy` in `map.json`). When a direct user is such a Client library, its users count as direct users of the API, written "via `orders-client` 2.3" (library and Pin).
 3. Indirect users: users of the direct users, up to two hops. Mark each as indirect and say through which Unit. Stop at two hops.
 4. Pins: for every user, the Pin it holds (package version or published contract version). A user pinned to an old version is not affected until it moves; say so.

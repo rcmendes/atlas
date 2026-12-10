@@ -14,6 +14,7 @@ import (
 	"github.com/apoema/atlas/internal/config"
 	"github.com/apoema/atlas/internal/domain"
 	"github.com/apoema/atlas/internal/enrich"
+	"github.com/apoema/atlas/internal/maprepo"
 	"github.com/apoema/atlas/internal/scan"
 )
 
@@ -23,15 +24,28 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := run(args, stdin, stdout, log); err != nil {
+	if err := run(args, stdin, stdout, stderr, log); err != nil {
 		fmt.Fprintln(stderr, err)
+		var failure scanFailureError
+		if errors.As(err, &failure) && stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, failure.summary)
+		}
 		return 1
 	}
 	return 0
 }
 
+// scanFailureError carries a partial scan Summary to the top level so its terminal table can be printed after the failure line.
+type scanFailureError struct {
+	err     error
+	summary scan.Summary
+}
+
+func (e scanFailureError) Error() string { return e.err.Error() }
+func (e scanFailureError) Unwrap() error { return e.err }
+
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--name <name>] [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan --root <dir> [--name <name>] [--workspace <dir>] [--commit]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -54,22 +68,23 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 // parseScanFlags parses scan's flags. --workspace can still be any folder; when it is
 // omitted the Workspace folder is ~/.atlas/<name>/<name>, with <name> from --name or the
 // root folder's name.
-func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
+func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err error) {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	root := fs.String("root", "", "folder holding a clone of each Repository")
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
 	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
+	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
 	if err := fs.Parse(args); err != nil || *root == "" || fs.NArg() > 0 {
-		return "", "", errUsage
+		return "", "", false, errUsage
 	}
 	rootAbs, err = filepath.Abs(*root)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	if *wsArg != "" {
 		wsAbs, err = filepath.Abs(*wsArg)
-		return rootAbs, wsAbs, err
+		return rootAbs, wsAbs, *commitArg, err
 	}
 	name := *nameArg
 	if name == "" {
@@ -77,25 +92,44 @@ func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
 	}
 	ws, err := domain.WorkspaceNameFrom(name)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	return rootAbs, domain.DefaultWorkspaceDir(home, ws), nil
+	return rootAbs, domain.DefaultWorkspaceDir(home, ws), *commitArg, nil
 }
 
-func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
 	switch {
+	case len(args) > 0 && args[0] == "version":
+		version(stdout)
+		return nil
+	case len(args) > 0 && args[0] == "doctor":
+		return doctor(args[1:], stdout)
+	case len(args) > 1 && args[0] == "map" && args[1] == "init":
+		return mapInit(args[2:], stdin, stdout, log)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		rootAbs, wsAbs, err := parseScanFlags(args[1:])
+		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
-		return scan.Run(rootAbs, wsAbs, log, scanDeps())
+		summary, scanErr := scan.RunWithSummary(rootAbs, wsAbs, log, scanDeps())
+		if scanErr != nil {
+			return scanFailureError{err: scanErr, summary: summary}
+		}
+		if commit {
+			if _, err := maprepo.CommitScanOutput(wsAbs); err != nil {
+				return err
+			}
+		}
+		if stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, summary)
+		}
+		return nil
 	case len(args) > 0 && args[0] == "repos":
 		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
 		if err != nil || fs.NArg() > 0 {
