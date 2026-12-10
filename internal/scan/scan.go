@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,36 +18,68 @@ import (
 
 // Deps are the adapters the use case needs, wired by the composition root.
 type Deps struct {
-	LoadWorkspace  func(dir string) (core.Workspace, error)
-	OpenRepository func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
-	ReadDescriptor func(ports.RepositoryView) (ports.Descriptor, error)
-	ReadGlossary   func(ports.RepositoryView) []domain.GlossaryTerm
+	LoadWorkspace    func(dir string) (core.Workspace, error)
+	OpenRepository   func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
+	ReadDescriptor   func(ports.RepositoryView) (ports.Descriptor, error)
+	ReadGlossary     func(ports.RepositoryView) []domain.GlossaryTerm
+	ReadProductAreas func(ports.RepositoryView) []domain.ProductArea
 	// PullRequests lists merged pull requests; it errors when GitHub access is unavailable.
 	PullRequests func(repo domain.RepositoryName, base string) ([]ports.PullRequest, error)
 	// Extractors returns the Ecosystem Extractors plus the Workspace's Convention rules, sorted by stage.
 	Extractors   func(rules []domain.ConventionRule) []ports.Extractor
 	ReadPrevious func(dir string) []core.MapUnit
 	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
+	// WriteScanTime records scan freshness for a local-only Map; nil means freshness is not recorded.
+	WriteScanTime func(dir string) error
+}
+
+// RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
+type RepositorySummary struct {
+	Name           domain.RepositoryName
+	Units          int
+	Components     int
+	Warnings       []string
+	ZeroUnitReason string
+}
+
+// Summary is the scan outcome rendered for people; structured logs remain the machine interface.
+type Summary struct {
+	Repositories        []RepositorySummary
+	UnitsMissingProfile int
 }
 
 // Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
 func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
+	_, err := RunWithSummary(root, wsDir, log, deps)
+	return err
+}
+
+// RunWithSummary is Run plus the per-Repository outcome a terminal UI renders.
+func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err error) {
 	cfg, err := deps.LoadWorkspace(wsDir)
 	if err != nil {
-		return err
+		return Summary{}, err
 	}
 	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
+	var areas []domain.ProductArea
 	var repos []core.Repository
 	var problems []string
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
 	viaPR, viaCommit, truncated := 0, 0, 0
 	xs := deps.Extractors(cfg.Conventions)
+	rows := make([]RepositorySummary, len(cfg.Repositories))
+	rowOf := map[domain.RepositoryName]int{}
+	for i, name := range cfg.Repositories {
+		rows[i].Name = name
+		rowOf[name] = i
+	}
 	for _, name := range cfg.Repositories {
 		dir := filepath.Join(root, name.Folder())
 		if _, err := os.Stat(dir); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
+			rows[rowOf[name]].ZeroUnitReason = "not cloned"
 			continue
 		}
 		ex := cfg.Exclude
@@ -56,17 +89,19 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 		view, err := deps.OpenRepository(dir, name, ex)
 		if err != nil {
 			problems = append(problems, err.Error())
+			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, err.Error())
 			continue
 		}
 		desc, err := deps.ReadDescriptor(view)
 		if err != nil {
-			return err
+			return Summary{}, err
 		}
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
 		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
+			areas = append(areas, deps.ReadProductAreas(view)...)
 		}
 		repos = append(repos, repo)
 		facts = append(facts, desc.Facts...)
@@ -78,40 +113,35 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 					if pr.FilesTruncated {
 						truncated++
 					}
-					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
+					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number}}, ex)...)
 				}
 				viaPR++
 			} else {
 				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
+				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, "pull request history unavailable; using commit messages")
 				viaCommit++
 			}
 			history, ok := view.(ports.CommitHistory)
 			if !ok {
-				return fmt.Errorf("%s: %s cannot list commits", name, dir)
+				return Summary{}, fmt.Errorf("%s: %s cannot list commits", name, dir)
 			}
 			cs, err := history.Commits()
 			if err != nil {
-				return err
+				return Summary{}, err
 			}
-			commits[name] = append(commits[name], cs...)
+			commits[name] = append(commits[name], mappedCommits(cs, ex)...)
 		}
-		filtered := ports.Filtered(view, cfg.Exclude)
+		filtered := ports.Filtered(view, ex)
 		for _, x := range xs {
 			fx, err := x.Extract(filtered, facts)
 			if err != nil {
-				return fmt.Errorf("%s: %s: %w", name, x.Name(), err)
+				return Summary{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 			}
 			facts = append(facts, fx...)
 		}
 	}
-	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
-	if len(problems) > 0 {
-		for _, p := range problems {
-			log.Warn("repository could not be opened", "problem", p)
-		}
-		return fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
-	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
+	facts = append(facts, core.InferDomainFacts(facts, areas)...)
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
 	prev := deps.ReadPrevious(wsDir)
 	core.ApplyAliases(prev, units)
@@ -121,16 +151,90 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 		}
 	}
 	core.CarryProfiles(prev, units)
+	summary.Repositories = rows
+	for _, u := range units {
+		i, ok := rowOf[u.Repository]
+		if !ok {
+			continue
+		}
+		summary.Repositories[i].Units++
+		summary.Repositories[i].Components += len(u.Components)
+		if core.ProfileProblem(u) == "missing" {
+			summary.UnitsMissingProfile++
+		}
+	}
+	for i := range summary.Repositories {
+		if summary.Repositories[i].Units == 0 && summary.Repositories[i].ZeroUnitReason == "" {
+			summary.Repositories[i].ZeroUnitReason = zeroUnitReason(views[summary.Repositories[i].Name], cfg.Exclude)
+		}
+	}
+	// A partial Map would overwrite the last good one and drop profiles, so write nothing.
+	if len(problems) > 0 {
+		for _, p := range problems {
+			log.Warn("repository could not be opened", "problem", p)
+		}
+		return summary, fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
+	}
 	var hist *core.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
 		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
-		return err
+		return summary, err
+	}
+	if deps.WriteScanTime != nil {
+		if err := deps.WriteScanTime(wsDir); err != nil {
+			return summary, err
+		}
 	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
-	return nil
+	return summary, nil
+}
+
+// zeroUnitReason explains an open Repository that yielded no Unit. Exclusion wins over recognition:
+// a recognised ecosystem manifest hidden by Workspace exclusions is actionable as an excluded path.
+func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
+	if view == nil {
+		return "not cloned"
+	}
+	recognised := func(files []string) int {
+		n := 0
+		for _, file := range files {
+			switch path.Base(file) {
+			case "Cargo.toml", "go.mod", "package.json", "pubspec.yaml", "tauri.conf.json":
+				n++
+			}
+		}
+		return n
+	}
+	if recognised(view.Files()) == 0 {
+		return "no recognised manifest"
+	}
+	if recognised(ports.Filtered(view, exclude).Files()) == 0 {
+		return "excluded path"
+	}
+	return "no recognised manifest"
+}
+
+// mappedCommits drops files Atlas never maps from Requirement citations, and drops commits left
+// with no mapped file. The Map folder itself is one of those files when it lives in the Repository.
+func mappedCommits(cs []domain.Commit, exclude []string) []domain.Commit {
+	out := make([]domain.Commit, 0, len(cs))
+	for _, c := range cs {
+		files := make([]string, 0, len(c.Files))
+		for _, f := range c.Files {
+			if !ports.Skipped(f, exclude) {
+				files = append(files, f)
+			}
+		}
+		if len(files) == 0 {
+			continue
+		}
+		c.Files = files
+		out = append(out, c)
+	}
+	return out
 }
 
 // mapFolderIn returns the Workspace folder's path relative to a Repository dir when the Map lives

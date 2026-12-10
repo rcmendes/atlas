@@ -50,3 +50,37 @@ func TestExcludePathsAreValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingWorkspaceYamlExplainsTheFix(t *testing.T) {
+	dir := t.TempDir()
+	_, err := config.Load(dir)
+	if err == nil {
+		t.Fatal("expected an error for a missing workspace.yaml")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"workspace.yaml",
+		dir,
+		"atlas init --root " + dir,
+		"README",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error %q missing %q", msg, want)
+		}
+	}
+}
+
+func TestMissingWorkspaceDirSaysTheDirDoesNotExist(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "does-not-exist")
+	_, err := config.Load(dir)
+	if err == nil {
+		t.Fatal("expected an error for a missing workspace dir")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "workspace.yaml not found") {
+		t.Fatalf("must not blame workspace.yaml when the folder does not exist: %q", msg)
+	}
+	if !strings.Contains(msg, dir) || !strings.Contains(msg, "does not exist") || !strings.Contains(msg, "check the path") {
+		t.Fatalf("unexpected error: %q", msg)
+	}
+}

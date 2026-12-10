@@ -1,27 +1,43 @@
 ---
 name: atlas
-description: Use before planning or scoping work across several Repositories of the {{WORKSPACE}} Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
+description: Use before planning or scoping work across several Repositories of the {{.Workspace}} Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
 ---
 
 # Atlas
 
-Atlas keeps a Map of the {{WORKSPACE}} Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history.
+Atlas keeps a Map of the {{.Workspace}} Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history.
 
 ## Config
 
-- Map repository: `{{MAP_URL}}`
-- Workspace: `{{WORKSPACE}}`
-- Local copy: `~/.atlas/{{WORKSPACE}}/`
+{{if .MapURL}}- Map repository: `{{.MapURL}}`
+{{else}}- Map repository: none (local-only)
+{{end}}- Workspace: `{{.Workspace}}`
+- Workspace folder: `{{.WorkspaceDir}}`
 
-## Before every Job: pull the Map
+{{if .MapURL}}## Before every Job: pull the Map
 
 Run once, before any Playbook:
 
 ```sh
-if [ -d ~/.atlas/{{WORKSPACE}}/.git ]; then git -C ~/.atlas/{{WORKSPACE}} pull --ff-only; else git clone {{MAP_URL}} ~/.atlas/{{WORKSPACE}}; fi
+if [ -d {{.WorkspaceDirShell}}/.git ]; then git -C {{.WorkspaceDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.WorkspaceDirShell}}; fi
 ```
 
-The Workspace folder is `~/.atlas/{{WORKSPACE}}/{{WORKSPACE}}/` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+{{else}}## Before every Job: check the local Map
+
+This Map is local-only: there is no remote copy or CI refresh.
+
+Run once, before any Playbook:
+
+```sh
+scan_time=$(stat -c %y {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%dT%H:%M:%S' {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null)
+if [ -n "$scan_time" ]; then printf 'Map last scan: %s\n' "$scan_time"; else echo 'Map scan time unknown'; fi
+```
+
+Report the Map's last scan time in one line. `.atlas-scan` carries it as the file modification time, so refreshing the marker never changes otherwise deterministic Map content. If the file is missing or the time is more than 24 hours old, say the local Map is old and include that in Unknowns.
+
+The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If `map.json` is missing, say so and stop; never work from a missing Map silently.
+{{end}}
 
 Rules for every Playbook:
 
@@ -53,7 +69,7 @@ Output: direct users (with Pins), indirect users (marked, with the route), Pins 
 
 ## Playbook 3: Scope definition
 
-Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief with exactly these five sections:
+Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from (the "Last scanned SHA" of the Repositories it relies on), then exactly these five sections:
 
 1. **Units and Components touched**: each marked modify, extend or new.
 2. **Interfaces changed or added**: with their users (direct, then indirect, with Pins).

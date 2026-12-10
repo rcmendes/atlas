@@ -125,6 +125,13 @@ _Avoid_: Embeds, wraps
 The knowledge base Atlas produces for a Workspace: every Unit with its Components, Unit profile, Interfaces, Relationships, Entry points, Domains and Requirement history.
 _Avoid_: Catalog, knowledge graph, knowledge base (in prose)
 
+**Map home**:
+The git repository plus folder that holds one Workspace's Map. It is either a dedicated Map repository — whose git root is the Workspace folder itself — or an in-Repository Map.
+_Avoid_: Map location, atlas folder (as a generic term)
+
+**In-Repository Map**:
+A Map home inside one of the Workspace's own Repositories, usually `.atlas/` at that Repository's root. The host Repository's remote must be listed in `workspace.yaml` because Unit keys are derived from remote names.
+
 **Map index**:
 The compact listing of every Unit in the Map, one line each, that an agent reads first to pick candidates.
 _Avoid_: Summary, table of contents

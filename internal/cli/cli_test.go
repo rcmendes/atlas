@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apoema/atlas/internal/cli"
 	"github.com/apoema/atlas/internal/domain"
@@ -59,6 +60,48 @@ func cleanRun(errOut string) bool {
 	return !strings.Contains(errOut, "level=WARN") && !strings.Contains(errOut, "level=ERROR")
 }
 
+func TestScanDefaultsWorkspaceFromRootFolderName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	parent := t.TempDir()
+	root := filepath.Join(parent, "acme")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(ws, "map.json")); err != nil {
+		t.Fatal("scan did not write the default Workspace folder:", err)
+	}
+}
+
+func TestScanNameChoosesDefaultWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root, ws, _ := fixture(t)
+	_ = ws // the explicit fixture Workspace is not used; the named default must be
+	named := filepath.Join(home, ".atlas", "platform", "platform")
+	write(t, filepath.Join(named, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+
+	var errb bytes.Buffer
+	if code := cli.Run([]string{"scan", "--root", root, "--name", "platform"}, &errb); code != 0 {
+		t.Fatal(code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(named, "map.json")); err != nil {
+		t.Fatal("scan did not write the --name default Workspace folder:", err)
+	}
+}
+
 func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	root, ws, sha := fixture(t)
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
@@ -88,6 +131,45 @@ func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
 	if err != nil || !strings.Contains(string(idx), "orders-api") || !strings.Contains(string(page), sha) {
 		t.Fatalf("%s\n%s %v", idx, page, err)
+	}
+}
+
+func TestLocalOnlyScanRecordsLastScanTime(t *testing.T) {
+	root, ws, _ := fixture(t)
+	start := time.Now().UTC().Add(-time.Second)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	info, err := os.Stat(filepath.Join(ws, ".atlas-scan"))
+	if err != nil {
+		t.Fatal("local-only scan did not record its scan time:", err)
+	}
+	stamp := info.ModTime().UTC()
+	if stamp.Before(start) || stamp.After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("scan time %s outside expected run window", stamp)
+	}
+}
+
+func TestLocalOnlyGitScanRecordsLastScanTime(t *testing.T) {
+	root, ws, _ := fixture(t)
+	git(t, ws, "init", "-q", "-b", "main", ".")
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); err != nil {
+		t.Fatal("a local-only git Map still needs its scan time:", err)
+	}
+}
+
+func TestScanWithAGitRemoteLeavesNoTimestampFileToCommit(t *testing.T) {
+	root, ws, _ := fixture(t)
+	git(t, ws, "init", "-q", "-b", "main", ".")
+	git(t, ws, "remote", "add", "origin", bareRemote(t))
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".atlas-scan")); !os.IsNotExist(err) {
+		t.Fatal("a remote-backed Map must not gain a scan-time file in CI")
 	}
 }
 
@@ -250,7 +332,7 @@ func TestReposRejectsMissingWorkspaceYaml(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	var errb bytes.Buffer
-	if cli.Run([]string{"scan"}, &errb) != 1 || !strings.Contains(errb.String(), "usage") {
+	if cli.Run([]string{"scan", "--bogus"}, &errb) != 1 || !strings.Contains(errb.String(), "usage") {
 		t.Fatal(errb.String())
 	}
 }
@@ -362,6 +444,110 @@ func TestDescriptorCorrectsUnitsAndDeclaresKnowledgeRepository(t *testing.T) {
 	atlas(root, ws)
 	if m, _ := readMap(t, ws); len(m.Units) != 0 || m.Repositories[0].Knowledge {
 		t.Fatalf("%+v", m)
+	}
+}
+
+func TestKnowledgeProductAreasInferComponentDomains(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	api := filepath.Join(root, "api")
+	git(t, root, "init", "-q", "-b", "main", api)
+	for p, c := range map[string]string{
+		"Cargo.toml":                       "[workspace]\nmembers = [\"crates/*\"]\n",
+		"crates/scheduling/Cargo.toml":     "[package]\nname = \"scheduling\"\n",
+		"crates/scheduling/src/lib.rs":     "",
+		"crates/portal/Cargo.toml":         "[package]\nname = \"portal-api\"\n",
+		"crates/portal/src/lib.rs":         "",
+		"crates/audit/Cargo.toml":          "[package]\nname = \"audit\"\n",
+		"crates/audit/src/lib.rs":          "",
+		"docs/product/areas/audit/spec.md": "# Audit is not Knowledge here\n",
+	} {
+		write(t, filepath.Join(api, p), c)
+	}
+	git(t, api, "add", ".")
+	git(t, api, "commit", "-q", "-m", "init")
+	hub := filepath.Join(root, "hub")
+	git(t, root, "init", "-q", "-b", "main", hub)
+	write(t, filepath.Join(hub, "docs/product/areas/scheduling/spec.md"), "# Scheduling\n")
+	write(t, filepath.Join(hub, "docs/product/areas/discovery-portal/acceptance.md"), "# Discovery and Portal\n")
+	git(t, hub, "add", ".")
+	git(t, hub, "commit", "-q", "-m", "areas")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/api.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
+		t.Fatal(code, err)
+	}
+
+	type unit struct {
+		Key        string
+		Domains    []string
+		Components []struct {
+			Key     string
+			Domains []string
+		}
+		Facts []struct {
+			Provenance string
+			Source     struct{ Extractor string }
+		}
+	}
+	readUnits := func() []unit {
+		raw := readFile(t, ws, "map.json")
+		var m struct{ Units []unit }
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Units
+	}
+	units := readUnits()
+	if len(units) != 1 || units[0].Key != "acme/api" {
+		t.Fatalf("%+v", units)
+	}
+	domains := map[string][]string{}
+	for _, c := range units[0].Components {
+		domains[c.Key] = c.Domains
+	}
+	if !slices.Equal(domains["acme/api/crates/scheduling"], []string{"scheduling"}) ||
+		!slices.Equal(domains["acme/api/crates/portal"], []string{"discovery-portal"}) ||
+		len(domains["acme/api/crates/audit"]) != 0 || len(units[0].Domains) != 0 {
+		t.Fatalf("%+v", units[0].Components)
+	}
+	inferred := 0
+	for _, f := range units[0].Facts {
+		if f.Provenance == "Inferred" && f.Source.Extractor == "product-areas" {
+			inferred++
+		}
+	}
+	if inferred != 2 {
+		t.Fatalf("want two inferred product-area facts: %+v", units[0].Facts)
+	}
+	idx := readFile(t, ws, "INDEX.md")
+	if !strings.Contains(idx, "- Domain: discovery-portal, scheduling - Repository: acme/api") {
+		t.Fatalf("INDEX does not roll Component Domains up to the Unit line:\n%s", idx)
+	}
+	for _, f := range []string{"scheduling.md", "discovery-portal.md"} {
+		if _, err := os.Stat(filepath.Join(ws, "domains", f)); err != nil {
+			t.Fatalf("domain page %s: %v", f, err)
+		}
+	}
+	page := readFile(t, ws, "units", "acme__api.md")
+	if !strings.Contains(page, "### scheduling (`acme/api/crates/scheduling`)\n\n- Domain: scheduling") ||
+		!strings.Contains(page, "### portal-api (`acme/api/crates/portal`)\n\n- Domain: discovery-portal") {
+		t.Fatalf("unit page lacks Component Domains:\n%s", page)
+	}
+	if !strings.Contains(page, "- Inferred: Domain `scheduling` on `acme/api/crates/scheduling` from product-areas") {
+		t.Fatalf("unit page does not explain the inferred Domain fact:\n%s", page)
+	}
+
+	write(t, filepath.Join(api, ".atlas.yaml"), "units:\n  - path: \"\"\n    components:\n      - path: crates/scheduling\n        domains: [Timetabling]\n")
+	commit(t, api)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	units = readUnits()
+	for _, c := range units[0].Components {
+		domains[c.Key] = c.Domains
+	}
+	if !slices.Equal(domains["acme/api/crates/scheduling"], []string{"Timetabling"}) ||
+		!slices.Equal(domains["acme/api/crates/portal"], []string{"discovery-portal"}) {
+		t.Fatalf("Descriptor must replace the inferred scheduling Domain only: %+v", units[0].Components)
 	}
 }
 

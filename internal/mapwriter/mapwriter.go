@@ -54,7 +54,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	for _, u := range units {
 		// One line per Unit: name, kind, Domain, Repository, Capabilities; Components stay inline below it.
 		fmt.Fprintf(&idx, "- [%s](units/%s) (%s) - Domain: %s - Repository: %s - Capabilities: %s",
-			u.DisplayName, UnitFile(u.Key), u.Kind, joinOrDash(u.Domains), u.Repository, capabilities(u))
+			u.DisplayName, UnitFile(u.Key), u.Kind, joinOrDash(indexDomains(u)), u.Repository, capabilities(u))
 		if u.Profile != nil && u.Profile.Stale {
 			idx.WriteString(" - **stale unit profile**")
 		}
@@ -97,11 +97,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		writeProfile(&b, u)
 		b.WriteString("\n## Facts\n\n")
 		for _, f := range u.Facts {
-			what := "unit `" + f.DisplayName + "`"
-			if f.DisplayName == "" {
-				what = "owner `" + f.Owner + "`"
-			}
-			fmt.Fprintf(&b, "- %s: %s from %s (%s) at %s@%s\n", f.Provenance, what, f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
+			fmt.Fprintf(&b, "- %s: %s from %s (%s) at %s@%s\n", f.Provenance, factDescription(f), f.Source.Extractor, f.Source.Location, f.Source.Repository, f.Source.SHA)
 		}
 		section := func(title string, n int, line func(i int) string) {
 			if n == 0 {
@@ -198,6 +194,29 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	return writeLayout(dir, repos, units)
 }
 
+// factDescription summarizes what a Unit fact contributes when it does not name the Unit itself.
+func factDescription(f domain.UnitFact) string {
+	if f.DisplayName != "" {
+		return "unit `" + f.DisplayName + "`"
+	}
+	if f.Owner != "" {
+		return "owner `" + f.Owner + "`"
+	}
+	var domains []string
+	for _, d := range f.Domains {
+		domains = append(domains, fmt.Sprintf("Domain `%s`", d))
+	}
+	for _, c := range f.Components {
+		for _, d := range c.Domains {
+			domains = append(domains, fmt.Sprintf("Domain `%s` on `%s`", d, c.Key))
+		}
+	}
+	if len(domains) > 0 {
+		return strings.Join(domains, ", ")
+	}
+	return "Map facts"
+}
+
 func keyList(ks []domain.UnitKey) string {
 	parts := make([]string, len(ks))
 	for i, k := range ks {
@@ -264,6 +283,30 @@ func writeFrontmatter(b *strings.Builder, u core.MapUnit) {
 		fmt.Fprintf(b, "domains: [%s]\n", strings.Join(qs, ", "))
 	}
 	b.WriteString("---\n\n")
+}
+
+// indexDomains is the Domain column of the index: direct Unit Domains plus the Domains of its Components,
+// so a Unit that spans Domains through its Components is still discoverable from the index. map.json keeps
+// the attachment level exact instead of copying Component Domains onto the Unit.
+func indexDomains(u core.MapUnit) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range u.Domains {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	for _, c := range u.Components {
+		for _, d := range c.Domains {
+			if !seen[d] {
+				seen[d] = true
+				out = append(out, d)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func joinOrDash(ss []string) string {

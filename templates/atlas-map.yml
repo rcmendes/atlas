@@ -1,5 +1,17 @@
-# Atlas Map workflow template. Copy to .github/workflows/atlas-map.yml in the Map repository.
-# The Map repository holds one folder per Workspace, each with a workspace.yaml.
+# Atlas Map workflow template. Copy to .github/workflows/atlas-map.yml in the Repository that hosts the Map,
+# and set MAP_HOME below. Two setups:
+#
+# 1. Map repository (default, MAP_HOME: "."): a git repository holding only Maps, one folder per Workspace,
+#    each with a workspace.yaml. Every Repository listed is cloned into a temporary root and scanned.
+#
+# 2. In-Repository Map (MAP_HOME: ".atlas", or whatever folder you chose): the Map is a folder at the root of
+#    a Repository of the Workspace, holding that Workspace's files directly (workspace.yaml, INDEX.md, units/,
+#    repositories/, domains/, map.json). The job runs in that host Repository's CI. It checks the host out,
+#    clones the other Repositories listed in workspace.yaml beside it, scans with the Map folder as
+#    --workspace (Atlas derives the root from the host's parent folder), and commits only the Map folder
+#    to the default branch with "[skip ci]" so the commit does not trigger more CI.
+#
+# Either way, a run with no fact changes makes no commit.
 name: atlas-map
 
 on:
@@ -18,6 +30,8 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     env:
+      # Map home: "." for a Map repository, the Map folder (for example ".atlas") for an in-Repository Map.
+      MAP_HOME: "."
       # Pinned Atlas release to install; bump deliberately, never @latest.
       ATLAS_VERSION: v0.1.0
       # Lets `gh` read merged pull requests (Requirement history); without it scan falls back to commit messages.
@@ -28,11 +42,13 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          fetch-depth: 0 # full history: Requirement history and the last-mapped-commit SHA of the host Repository
       - name: Install atlas
-        run: CGO_ENABLED=0 go install github.com/apoema/atlas/cmd/atlas@${ATLAS_VERSION}
+        # The install script downloads the pinned release binary — no Go toolchain needed in CI.
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Scan each Workspace
         run: |
           set -euo pipefail
@@ -40,9 +56,28 @@ jobs:
             git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
             git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
           fi
-          atlas="$(go env GOPATH)/bin/atlas"
-          map="$PWD"
-          for ws in "$map"/*/workspace.yaml; do
+          atlas=atlas
+          home="$PWD/$MAP_HOME"
+          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" enrich run --workspace "$1"; fi; }
+          if [ "$MAP_HOME" != "." ]; then
+            # In-Repository Map: the host is checked out as $PWD; clone its siblings next to it.
+            # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.
+            root="$(dirname "$PWD")"
+            "$atlas" repos --workspace "$home" | while IFS= read -r url; do
+              dest="$root/$(basename "$url" .git)"
+              if [ -d "$dest" ]; then
+                # Same remote ignoring scheme, user and .git; otherwise a different repository sits there.
+                norm() { echo "$1" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#\.git$##'; }
+                [ "$(norm "$(git -C "$dest" remote get-url origin)")" = "$(norm "$url")" ] || { echo "$dest is not a clone of $url" >&2; exit 1; }
+              else
+                git clone --quiet "$url" "$dest"
+              fi
+            done
+            "$atlas" scan --workspace "$home"
+            enrich "$home"
+            exit 0
+          fi
+          for ws in "$home"/*/workspace.yaml; do
             dir="$(dirname "$ws")"
             root="$(mktemp -d)"
             # Default branch only: a plain clone checks out the remote's default branch.
@@ -51,13 +86,14 @@ jobs:
               git clone --quiet "$url" "$root/$(basename "$url" .git)"
             done
             "$atlas" scan --root "$root" --workspace "$dir"
-            if [ -n "$ANTHROPIC_API_KEY" ]; then
-              "$atlas" enrich run --workspace "$dir"
-            fi
+            enrich "$dir"
           done
       - name: Commit the Map
+        if: github.ref_name == github.event.repository.default_branch
         run: |
           git config user.name "atlas[bot]"
           git config user.email "atlas@users.noreply.github.com"
-          git add -A
-          git diff --cached --quiet || { git commit -m "Update Map"; git push; }
+          msg="Update Map"
+          [ "$MAP_HOME" = "." ] || msg="Update Map [skip ci]"
+          git add -A -- "$MAP_HOME"
+          git diff --cached --quiet || { git commit -m "$msg"; git push; }
