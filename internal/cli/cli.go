@@ -25,10 +25,23 @@ func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	if err := run(args, stdin, stdout, stderr, log); err != nil {
 		fmt.Fprintln(stderr, err)
+		var failure scanFailureError
+		if errors.As(err, &failure) && stderrIsTerminal(stderr) {
+			renderScanSummary(stderr, failure.summary)
+		}
 		return 1
 	}
 	return 0
 }
+
+// scanFailureError carries a partial scan Summary to the top level so its terminal table can be printed after the failure line.
+type scanFailureError struct {
+	err     error
+	summary scan.Summary
+}
+
+func (e scanFailureError) Error() string { return e.err.Error() }
+func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas scan --root <dir> [--workspace <dir>]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install --map <url> --workspace <name> [--harness claude|codex|devin]\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
@@ -68,10 +81,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			return err
 		}
 		summary, scanErr := scan.Run(rootAbs, wsAbs, log, scanDeps())
+		if scanErr != nil {
+			return scanFailureError{err: scanErr, summary: summary}
+		}
 		if stderrIsTerminal(stderr) {
 			renderScanSummary(stderr, summary)
 		}
-		return scanErr
+		return nil
 	case len(args) > 0 && args[0] == "repos":
 		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
 		if err != nil || fs.NArg() > 0 {

@@ -106,3 +106,33 @@ func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestScanSummaryIncludesMissingCloneOnFailure(t *testing.T) {
+	withTerminalStderr(t)
+	root, ws := summaryFixture(t)
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/ghost.git\n")
+	var stderr bytes.Buffer
+	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	if code != 1 {
+		t.Fatal(code, stderr.String())
+	}
+	out := stderr.String()
+	line := ""
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "acme/ghost") {
+			line = l
+		}
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 4 || fields[1] != "0" || fields[2] != "0" || !strings.Contains(line, "not cloned") {
+		t.Fatalf("acme/ghost row = %q, want zero counts and not cloned in:\n%s", line, out)
+	}
+	failureAt := strings.Index(out, "repositories could not be opened")
+	tableAt := strings.Index(out, "Repository\t")
+	if tableAt < 0 {
+		tableAt = strings.Index(out, "Repository")
+	}
+	if failureAt < 0 || tableAt < failureAt {
+		t.Fatalf("summary table is not after the failure line (failure at %d, table at %d):\n%s", failureAt, tableAt, out)
+	}
+}
