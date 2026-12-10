@@ -12,10 +12,32 @@ import (
 	"github.com/rcmendes/atlas/internal/ports"
 )
 
-// TestMain makes GitHub unavailable by default so no test calls it.
+var realHome string
+
+// TestMain makes GitHub unavailable by default so no test calls it, and points
+// HOME at a throwaway directory so no test can rewrite the real ~/.claude or ~/.atlas.
 func TestMain(m *testing.M) {
 	cli.WithPullRequests(nil)
-	os.Exit(m.Run())
+	realHome, _ = os.UserHomeDir()
+	sandbox, err := os.MkdirTemp("", "atlas-test-home")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", sandbox)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(sandbox, ".config"))
+	code := m.Run()
+	os.RemoveAll(sandbox)
+	os.Exit(code)
+}
+
+func TestSuiteNeverResolvesTheRealHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home == realHome || !strings.HasPrefix(home, os.TempDir()) {
+		t.Fatalf("tests resolve HOME=%q (real home %q); isolate it in TestMain", home, realHome)
+	}
 }
 
 func prFixture(t *testing.T) (root, ws string) {
