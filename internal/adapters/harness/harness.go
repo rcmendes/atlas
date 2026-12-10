@@ -60,7 +60,12 @@ type MapConfig struct {
 // Install writes the skill and command into every selected harness found under home and
 // returns the files written. An empty only selects every harness; otherwise only the
 // named Keys are considered, and an unknown key is an error.
-func Install(home string, cfg MapConfig, only []string) ([]string, error) {
+//
+// A zero MapConfig installs the Workspace-agnostic skill, which finds an in-Repository Map
+// from the checkout. It never replaces a Workspace-specific skill: those are returned in
+// kept instead.
+func Install(home string, cfg MapConfig, only []string) (written, kept []string, err error) {
+	agnostic := cfg == MapConfig{}
 	want := map[string]bool{}
 	for _, k := range only {
 		want[k] = true
@@ -69,7 +74,7 @@ func Install(home string, cfg MapConfig, only []string) ([]string, error) {
 			known = known || h.Key == k
 		}
 		if !known {
-			return nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
+			return nil, nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
 		}
 	}
 	var selected []harness
@@ -78,40 +83,48 @@ func Install(home string, cfg MapConfig, only []string) ([]string, error) {
 			selected = append(selected, h)
 		}
 	}
-	view, err := newView(home, cfg)
-	if err != nil {
-		return nil, err
+	var view assetView
+	if !agnostic {
+		if view, err = newView(home, cfg); err != nil {
+			return nil, nil, err
+		}
 	}
-	var written []string
 	for _, h := range selected {
 		root := filepath.Join(home, filepath.FromSlash(h.Root))
 		if st, err := os.Stat(root); err != nil || !st.IsDir() {
 			continue
 		}
 		dir := filepath.Join(home, filepath.FromSlash(h.Dir))
-		files := map[string]string{
-			filepath.Join(dir, h.Skills, "atlas", "SKILL.md"): "assets/skill.md",
+		skillPath := filepath.Join(dir, h.Skills, "atlas", "SKILL.md")
+		if installed, err := os.ReadFile(skillPath); agnostic && err == nil && workspaceLine(string(installed)) != "" {
+			kept = append(kept, skillPath)
+			continue
 		}
+		prefix := "assets/"
+		if agnostic {
+			prefix = "assets/inrepo-"
+		}
+		files := map[string]string{skillPath: prefix + "skill.md"}
 		if h.Commands != "" {
-			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = "assets/enrich-command.md"
+			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = prefix + "enrich-command.md"
 		} else {
-			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
+			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = prefix + "enrich-skill.md"
 		}
 		for path, asset := range files {
 			body, err := render(asset, view)
 			if err != nil {
-				return written, err
+				return written, kept, err
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return written, err
+				return written, kept, err
 			}
 			if err := os.WriteFile(path, body, 0o644); err != nil {
-				return written, fmt.Errorf("%s: %w", h.Name, err)
+				return written, kept, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, path)
 		}
 	}
-	return written, nil
+	return written, kept, nil
 }
 
 type assetView struct {

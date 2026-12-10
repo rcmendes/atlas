@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,5 +164,150 @@ func TestInstallRejectsBadInputAndNoHarness(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude/skills")); err == nil {
 		t.Error("wrote despite invalid input")
+	}
+}
+
+func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	code, out := runInstall(t, home)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	for _, want := range []string{"git rev-parse --show-toplevel", ".atlas/workspace.yaml", "Never pull, clone or edit", "no Atlas Map was found", "local `.atlas/` always wins", "~/.atlas/workspaces.yaml", "ask which Workspace", "Last scanned SHA", "Playbook 3: Scope definition"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("skill lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"{{", "- Workspace: `"} {
+		if strings.Contains(skill, bad) {
+			t.Errorf("agnostic skill contains %q", bad)
+		}
+	}
+	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
+	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, "atlas enrich pending") || strings.Contains(cmd, "{{") {
+		t.Error(cmd)
+	}
+	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, "workspaces.yaml", "push", "remote show origin", "only for an In-Repository Map", "dedicated Map repository", "local folder"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("in-Repository /atlas-enrich lacks %q", want)
+		}
+	}
+	read(t, filepath.Join(home, ".agents/skills/atlas-enrich/SKILL.md"))
+}
+
+func TestInstallWithNoArgumentsKeepsAnotherProductsSetup(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	if code, out := runInstall(t, home, "--workspace", "work"); code != 0 {
+		t.Fatal(out)
+	}
+	before := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	code, out := runInstall(t, home)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	if read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")) != before || !strings.Contains(out, "kept") {
+		t.Errorf("overwrote a Workspace-specific skill: %s", out)
+	}
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// gitRepoWith makes a git repository whose files are the given path->content pairs.
+func gitRepoWith(t *testing.T, files map[string]string) (dir, url string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "maps")
+	os.MkdirAll(dir, 0o755)
+	gitRun(t, dir, "init", "-q", "-b", "main")
+	for p, c := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755)
+		os.WriteFile(filepath.Join(dir, p), []byte(c), 0o644)
+	}
+	gitRun(t, dir, "add", "-A")
+	gitRun(t, dir, "commit", "-q", "-m", "map")
+	return dir, "file://localhost" + dir
+}
+
+const wsYAML = "repositories:\n  - git@github.com:acme/api.git\n  - https://github.com/acme/web.git\n"
+
+func TestInstallMapRegistersAMapRepositoryWorkspaceAndRefreshes(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	dir, url := gitRepoWith(t, map[string]string{"work/workspace.yaml": wsYAML})
+	if code, out := runInstall(t, home, "--map", url, "--path", "work"); code != 0 {
+		t.Fatal(out)
+	}
+	reg := read(t, filepath.Join(home, ".atlas/workspaces.yaml"))
+	for _, want := range []string{"name: work", "home: " + url, "path: work", "git@github.com:acme/api.git", "https://github.com/acme/web.git"} {
+		if !strings.Contains(reg, want) {
+			t.Errorf("registry lacks %q:\n%s", want, reg)
+		}
+	}
+	read(t, filepath.Join(home, ".atlas/work/work/workspace.yaml"))
+	// A new commit adds a Repository; re-running refreshes the entry instead of duplicating it.
+	os.WriteFile(filepath.Join(dir, "work/workspace.yaml"), []byte(wsYAML+"  - git@github.com:acme/jobs.git\n"), 0o644)
+	gitRun(t, dir, "commit", "-qam", "more")
+	if code, out := runInstall(t, home, "--map", url, "--path", "work"); code != 0 {
+		t.Fatal(out)
+	}
+	reg = read(t, filepath.Join(home, ".atlas/workspaces.yaml"))
+	if !strings.Contains(reg, "acme/jobs.git") || strings.Count(reg, "name: work") != 1 {
+		t.Errorf("entry not refreshed in place:\n%s", reg)
+	}
+	if !strings.Contains(read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")), "workspaces.yaml") {
+		t.Error("skill does not look the Workspace up in the list")
+	}
+}
+
+func TestInstallMapRegistersAnInRepositoryMapHostedInAnotherRepository(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	_, url := gitRepoWith(t, map[string]string{".atlas/workspace.yaml": wsYAML})
+	if code, out := runInstall(t, home, "--map", url, "--path", ".atlas"); code != 0 {
+		t.Fatal(out)
+	}
+	reg := read(t, filepath.Join(home, ".atlas/workspaces.yaml"))
+	if !strings.Contains(reg, "name: maps") || !strings.Contains(reg, "path: .atlas") {
+		t.Errorf("registry:\n%s", reg)
+	}
+	read(t, filepath.Join(home, ".atlas/maps/.atlas/workspace.yaml"))
+}
+
+func TestInstallMapLocalFolderIsUsedInPlace(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	dir := filepath.Join(t.TempDir(), "solo")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(wsYAML), 0o644)
+	if code, out := runInstall(t, home, "--map", dir); code != 0 {
+		t.Fatal(out)
+	}
+	reg := read(t, filepath.Join(home, ".atlas/workspaces.yaml"))
+	if !strings.Contains(reg, "name: solo") || !strings.Contains(reg, "home: "+dir) {
+		t.Errorf("registry:\n%s", reg)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".atlas/solo")); err == nil {
+		t.Error("cloned a local folder")
+	}
+}
+
+func TestInstallMapRejectsAMapWithoutWorkspaceYaml(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	_, url := gitRepoWith(t, map[string]string{"README.md": "x"})
+	if code, _ := runInstall(t, home, "--map", url, "--path", "work"); code == 0 {
+		t.Error("should fail")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".atlas/workspaces.yaml")); err == nil {
+		t.Error("registered a Workspace that has no Map")
 	}
 }

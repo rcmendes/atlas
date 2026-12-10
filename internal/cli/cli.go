@@ -45,7 +45,7 @@ func (e scanFailureError) Error() string { return e.err.Error() }
 func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
-	errUsage = errors.New("usage: atlas scan --root <dir> [--name <name>] [--workspace <dir>] [--commit]\n       atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n       atlas init --root <dir> [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]\n       atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n       atlas init [--root <dir>] [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--workspace <dir>]\n       atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]\n       atlas install --map <url|dir> [--path <folder>]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
@@ -75,12 +75,14 @@ func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err erro
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
 	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
 	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
-	if err := fs.Parse(args); err != nil || *root == "" || fs.NArg() > 0 {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*root == "" && *wsArg == "" && *nameArg == "") {
 		return "", "", false, errUsage
 	}
-	rootAbs, err = filepath.Abs(*root)
-	if err != nil {
-		return "", "", false, err
+	// An empty rootAbs means the caller infers it from the Workspace folder's host Repository.
+	if *root != "" {
+		if rootAbs, err = filepath.Abs(*root); err != nil {
+			return "", "", false, err
+		}
 	}
 	if *wsArg != "" {
 		wsAbs, err = filepath.Abs(*wsArg)
@@ -88,6 +90,9 @@ func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err erro
 	}
 	name := *nameArg
 	if name == "" {
+		if rootAbs == "" {
+			return "", "", false, errUsage
+		}
 		name = filepath.Base(rootAbs)
 	}
 	ws, err := domain.WorkspaceNameFrom(name)
@@ -118,6 +123,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
+		if err == nil && rootAbs == "" {
+			rootAbs, err = inferScanRoot(wsAbs)
+		}
 		if err != nil {
 			return err
 		}

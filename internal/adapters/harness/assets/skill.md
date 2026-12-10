@@ -23,7 +23,7 @@ Run once, before any Playbook:
 if [ -d {{.CheckoutDirShell}}/.git ]; then git -C {{.CheckoutDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.CheckoutDirShell}}; fi
 ```
 
-The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If the pull fails, say so and stop; never work from a stale or missing Map silently.
+The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level. If the pull fails, say so and stop; never work from a stale or missing Map silently.
 {{else}}## Before every Job: check the local Map
 
 This Map is local-only: there is no remote copy or CI refresh.
@@ -70,7 +70,7 @@ Output: direct users (with Pins), indirect users (marked, with the route), Pins 
 
 ## Playbook 3: Scope definition
 
-Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief with exactly these five sections:
+Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from (the "Last scanned SHA" of the Repositories it relies on), then exactly these five sections:
 
 1. **Units and Components touched**: each marked modify, extend or new.
 2. **Interfaces changed or added**: with their users (direct, then indirect, with Pins).

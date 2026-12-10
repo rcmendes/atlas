@@ -17,11 +17,28 @@ import (
 func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	mapArg := fs.String("map", "", "Map repository URL")
+	mapArg := fs.String("map", "", "Map repository URL (with --workspace), or Map home URL/folder to register (alone)")
+	pathArg := fs.String("path", "", "with --map alone: folder of the Map inside its home (default: the Workspace name)")
 	wsArg := fs.String("workspace", "", "Workspace name, or absolute/~/ path to its folder")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errUsage
+	}
+	if *pathArg != "" && (*mapArg == "" || *wsArg != "") {
+		return errUsage
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	registered := *mapArg != "" && *wsArg == "" // Workspace-agnostic skill plus a list entry
+	if registered {
+		e, err := registerMap(home, *mapArg, *pathArg)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "registered", e.Name, "in", filepath.Join(home, ".atlas", "workspaces.yaml"))
+		*mapArg = ""
 	}
 	var mapURL domain.MapURL
 	if strings.TrimSpace(*mapArg) != "" {
@@ -31,13 +48,12 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 			return err
 		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	ws, wsDir, err := installWorkspace(*wsArg, home)
-	if err != nil {
-		return err
+	var ws domain.WorkspaceName
+	var wsDir string
+	if *mapArg != "" || *wsArg != "" { // neither flag: Workspace-agnostic install
+		if ws, wsDir, err = installWorkspace(*wsArg, home); err != nil {
+			return err
+		}
 	}
 	var only []string
 	for _, k := range strings.Split(*harnessArg, ",") {
@@ -45,11 +61,14 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 			only = append(only, k)
 		}
 	}
-	written, err := harness.Install(home, harness.MapConfig{MapURL: mapURL, Workspace: ws, WorkspaceDir: wsDir}, only)
+	written, kept, err := harness.Install(home, harness.MapConfig{MapURL: mapURL, Workspace: ws, WorkspaceDir: wsDir}, only)
 	if err != nil {
 		return err
 	}
-	if len(written) == 0 {
+	for _, f := range kept {
+		fmt.Fprintln(stdout, "kept", f, "(Workspace-specific)")
+	}
+	if len(written) == 0 && len(kept) == 0 {
 		return fmt.Errorf("no supported harness found under %s", home)
 	}
 	for _, f := range written {

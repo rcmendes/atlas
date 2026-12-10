@@ -140,3 +140,20 @@ func TopLevel(dir string) string {
 	}
 	return filepath.Clean(out)
 }
+
+// Sync clones url into dir, or fast-forwards an existing clone. shortcut: whole-repository
+// clone; use a sparse checkout when a Map repository gets heavy.
+func Sync(url, dir string) error {
+	if IsRepo(dir) {
+		_, err := git(dir, "pull", "-q", "--ff-only")
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command("git", "clone", "-q", url, dir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
