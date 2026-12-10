@@ -190,7 +190,7 @@ func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
 	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, "atlas enrich pending") || strings.Contains(cmd, "{{") {
 		t.Error(cmd)
 	}
-	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, "workspaces.yaml", "push"} {
+	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, "workspaces.yaml", "push", "remote show origin", "only for an In-Repository Map", "dedicated Map repository", "local folder"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("in-Repository /atlas-enrich lacks %q", want)
 		}
