@@ -15,3 +15,10 @@ func WithGitHubCreator(fake func(ownerName string) (string, error)) func() {
 	ghCreateRepo = fake
 	return func() { ghCreateRepo = old }
 }
+
+// WithRunCmd replaces time-boxed external commands until the returned func is called.
+func WithRunCmd(fake func(name string, args ...string) error) func() {
+	old := runCmd
+	runCmd = fake
+	return func() { runCmd = old }
+}

@@ -13,9 +13,10 @@ import (
 	"github.com/apoema/atlas/internal/maprepo"
 )
 
-// healthy builds a machine where every doctor check passes: a Workspace with a scanned local
-// Map, the skill installed into Claude Code, and every external command succeeding. Tests break
-// one thing at a time. runs records the external commands doctor ran.
+// healthy builds a machine whose blocking doctor checks pass: a Workspace with a scanned local
+// Map, the skill installed into Claude Code, and every external command succeeding. Its dedicated
+// Map layout still gets the explicit scan-root warning. Tests break one thing at a time. runs
+// records the external commands doctor ran.
 func healthy(t *testing.T, workspaceYAML string) (home string, runs *[]string) {
 	t.Helper()
 	home = t.TempDir()
@@ -72,8 +73,11 @@ func TestDoctorPassesOnAHealthyInstallAndSaysWhatItChecked(t *testing.T) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "FAIL") || strings.Contains(out, "warn") {
-		t.Errorf("healthy install reported a problem:\n%s", out)
+	if strings.Contains(out, "FAIL") {
+		t.Errorf("healthy install reported a blocking problem:\n%s", out)
+	}
+	if strings.Contains(out, "warn") && !strings.Contains(out, "scan root cannot be determined") {
+		t.Errorf("healthy install reported an unexpected warning:\n%s", out)
 	}
 }
 
@@ -189,6 +193,207 @@ func TestDoctorChecksThatTheMapRemoteResolves(t *testing.T) {
 	}
 }
 
+func initDoctorRepo(t *testing.T, root, name, remote string) string {
+	t.Helper()
+	repo := filepath.Join(root, name)
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"remote", "add", "origin", remote},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, step...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", step, err, out)
+		}
+	}
+	return repo
+}
+
+func TestDoctorFailsWhenAListedRepositoryIsMissingUnderTheInferableScanRoot(t *testing.T) {
+	healthy(t, "")
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	ws := filepath.Join(orders, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"
+	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := runDoctor(t, "--workspace", ws)
+	if err == nil {
+		t.Fatalf("want a blocking failure for the missing clone:\n%s", out)
+	}
+	for _, want := range []string{"acme/billing", root, "not cloned", "Repository clones"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferableScanRoot(t *testing.T) {
+	healthy(t, "")
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	initDoctorRepo(t, root, "billing", "https://github.com/acme/billing.git")
+	ws := filepath.Join(orders, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"
+	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := runDoctor(t, "--workspace", ws)
+	if err != nil {
+		t.Fatalf("all clones present, want exit 0: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "pass  Repository clones") || !strings.Contains(out, root) {
+		t.Fatalf("want a passing Repository clones line naming the root:\n%s", out)
+	}
+}
+
+func TestDoctorReportsExplicitlyWhenTheScanRootCannotBeDetermined(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	out, err := runDoctor(t, "--workspace", ws)
+	if err != nil {
+		t.Fatalf("an undeterminable scan root is not itself a blocking failure: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "scan root") || !strings.Contains(out, "cannot be determined") || !strings.Contains(out, "Repository clones") {
+		t.Fatalf("want an explicit Repository clones report when the root is unknown:\n%s", out)
+	}
+	if strings.Contains(out, "pass  Repository clones") {
+		t.Fatalf("doctor must not silently pass a check it could not run:\n%s", out)
+	}
+}
+
+func TestDoctorFlagsARegisteredRemoteMapHomeMissingItsWorkspaceFolder(t *testing.T) {
+	home, _ := healthy(t, "")
+	remote := filepath.Join(t.TempDir(), "map-home")
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", remote}, step...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", step, err, out)
+		}
+	}
+	url := "file://localhost" + remote
+	reg := "workspaces:\n  - name: work\n    home: " + url + "\n    path: work\n    repositories:\n      - git@github.com:acme/orders.git\n"
+	if err := os.WriteFile(filepath.Join(home, ".atlas", "workspaces.yaml"), []byte(reg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = func(name string, args ...string) error {
+		if name == "git" && len(args) > 0 && (args[0] == "ls-remote" || args[0] == "clone") {
+			return exec.Command(name, args...).Run()
+		}
+		return nil
+	}
+
+	out, err := runDoctor(t)
+	if err == nil {
+		t.Fatalf("want a blocking doctor failure for the missing Workspace folder:\n%s", out)
+	}
+	for _, want := range []string{"registered Workspace work", "remote Map home", url, "path work", "workspace.yaml"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func commitDoctorFixture(t *testing.T, repo string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		p := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range [][]string{{"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "files"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, step...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", step, err, out)
+		}
+	}
+}
+
+func localGitCommandsOnly(name string, args ...string) error {
+	if name == "git" && len(args) > 0 && (args[0] == "ls-remote" || args[0] == "clone") {
+		local := false
+		for _, arg := range args {
+			local = local || strings.HasPrefix(arg, "file://")
+		}
+		if !local {
+			return errors.New("test refuses a non-local git remote")
+		}
+		return exec.Command(name, args...).Run()
+	}
+	return nil
+}
+
+func TestDoctorAcceptsRegisteredWorkspaceFoldersAtDedicatedRootAndInRepositoryPath(t *testing.T) {
+	home, _ := healthy(t, "")
+	base := t.TempDir()
+	dedicated := filepath.Join(base, "dedicated")
+	inrepo := filepath.Join(base, "inrepo")
+	for _, repo := range []string{dedicated, inrepo} {
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("git", "-C", repo, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+	}
+	commitDoctorFixture(t, dedicated, map[string]string{"workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n"})
+	commitDoctorFixture(t, inrepo, map[string]string{".atlas/workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n"})
+	reg := "workspaces:\n"
+	reg += "  - name: dedicated\n    home: file://localhost" + dedicated + "\n    path: .\n    repositories:\n      - git@github.com:acme/orders.git\n"
+	reg += "  - name: inrepo\n    home: file://localhost" + inrepo + "\n    path: .atlas\n    repositories:\n      - git@github.com:acme/orders.git\n"
+	if err := os.WriteFile(filepath.Join(home, ".atlas", "workspaces.yaml"), []byte(reg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = localGitCommandsOnly
+
+	out, err := runDoctor(t)
+	if err != nil {
+		t.Fatalf("registered Workspace folders exist, want exit 0: %v\n%s", err, out)
+	}
+	for _, want := range []string{"registered Workspace dedicated", "registered Workspace inrepo", "contains path"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorFlagsARegisteredMapURLThatDoesNotResolve(t *testing.T) {
+	home, _ := healthy(t, "")
+	reg := "workspaces:\n  - name: missing\n    home: file://localhost" + filepath.Join(t.TempDir(), "absent") + "\n    path: .\n    repositories:\n      - git@github.com:acme/orders.git\n"
+	if err := os.WriteFile(filepath.Join(home, ".atlas", "workspaces.yaml"), []byte(reg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = localGitCommandsOnly
+
+	out, err := runDoctor(t)
+	if err == nil || !strings.Contains(out, "registered Workspace missing") || !strings.Contains(out, "does not resolve") {
+		t.Fatalf("want the registered Map URL flagged as non-resolving, got %v\n%s", err, out)
+	}
+}
+
 func TestDoctorWorkspaceFlagChecksThatFolderOnly(t *testing.T) {
 	home, _ := healthy(t, "")
 	other := filepath.Join(t.TempDir(), "ws")
@@ -201,9 +406,94 @@ func TestDoctorWorkspaceFlagChecksThatFolderOnly(t *testing.T) {
 	}
 }
 
+func TestDoctorFailsWhenAnInstalledMapURLDoesNotResolve(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	if _, _, err := harness.Install(home, harness.MapConfig{MapURL: "git@github.com:acme/teamigo-hub.git", Workspace: "acme", WorkspaceDir: ws}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = func(name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "ls-remote" {
+			return errors.New("repository not found")
+		}
+		return nil
+	}
+
+	out, err := runDoctor(t)
+	if err == nil || !strings.Contains(out, "teamigo-hub") || !strings.Contains(out, "does not resolve") {
+		t.Fatalf("want the configured Map URL flagged as non-resolving, got %v\n%s", err, out)
+	}
+}
+
+func TestDoctorFlagsAnInstalledRemoteMapHomeThatLacksTheWorkspaceFolder(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	remote := filepath.Join(t.TempDir(), "dedicated-map")
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", remote, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	commitDoctorFixture(t, remote, map[string]string{"README.md": "not a Workspace folder\n"})
+	url := "file://localhost" + remote
+	if _, _, err := harness.Install(home, harness.MapConfig{MapURL: domain.MapURL(url), Workspace: "acme", WorkspaceDir: ws}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = localGitCommandsOnly
+
+	out, err := runDoctor(t)
+	if err == nil {
+		t.Fatalf("want a blocking failure for a remote Map home without the Workspace folder:\n%s", out)
+	}
+	for _, want := range []string{"remote Map home", url, "Workspace folder", "workspace.yaml"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorAcceptsAnInstalledDedicatedMapWhoseRemoteRootIsTheWorkspaceFolder(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	remote := filepath.Join(t.TempDir(), "dedicated-map")
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", remote, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	commitDoctorFixture(t, remote, map[string]string{"workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n"})
+	url := "file://localhost" + remote
+	if _, _, err := harness.Install(home, harness.MapConfig{MapURL: domain.MapURL(url), Workspace: "acme", WorkspaceDir: ws}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runCmd = localGitCommandsOnly
+
+	out, err := runDoctor(t)
+	if err != nil {
+		t.Fatalf("remote root is the Workspace folder, want exit 0: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "FAIL") {
+		t.Fatalf("canonical dedicated Map layout reported a failure:\n%s", out)
+	}
+}
+
 func TestDoctorFailsWhenTheSkillMapURLIsNotTheMapsOrigin(t *testing.T) {
 	home, _ := healthy(t, "")
 	ws := domain.DefaultWorkspaceDir(home, "acme")
+	// This test is about URL matching, not remote contents: its synthetic URLs are made to
+	// clone as a canonical dedicated Map root.
+	runCmd = func(name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "clone" {
+			dest := args[len(args)-1]
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dest, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644)
+		}
+		return nil
+	}
 	if out, err := exec.Command("git", "-C", ws, "remote", "add", "origin", "git@github.com:acme/teamigo.git").CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
