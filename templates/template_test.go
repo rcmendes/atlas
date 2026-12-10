@@ -30,7 +30,7 @@ func TestWorkflowTemplate(t *testing.T) {
 		t.Error("cannot commit the Map")
 	}
 	s := string(raw)
-	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, "enrich run", "git push", "scan --root", "repos --workspace", "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `scan --workspace "$home"`, `ATLAS_VERSION="$ATLAS_VERSION"`} {
+	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, "enrich run", "git push", "scan --root", "repos --workspace", "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `scan --workspace "$home"`, `ATLAS_VERSION="$ATLAS_VERSION"`, "fetch-depth: 0", "github.event.repository.default_branch", "remote get-url origin"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("template missing %q", want)
 		}

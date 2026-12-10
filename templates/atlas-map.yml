@@ -42,6 +42,8 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history: Requirement history and the last-mapped-commit SHA of the host Repository
       - name: Install atlas
         # The install script downloads the pinned release binary — no Go toolchain needed in CI.
         run: |
@@ -62,7 +64,14 @@ jobs:
             # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.
             root="$(dirname "$PWD")"
             "$atlas" repos --workspace "$home" | while IFS= read -r url; do
-              [ -d "$root/$(basename "$url" .git)" ] || git clone --quiet "$url" "$root/$(basename "$url" .git)"
+              dest="$root/$(basename "$url" .git)"
+              if [ -d "$dest" ]; then
+                # Same remote ignoring scheme, user and .git; otherwise a different repository sits there.
+                norm() { echo "$1" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#\.git$##'; }
+                [ "$(norm "$(git -C "$dest" remote get-url origin)")" = "$(norm "$url")" ] || { echo "$dest is not a clone of $url" >&2; exit 1; }
+              else
+                git clone --quiet "$url" "$dest"
+              fi
             done
             "$atlas" scan --workspace "$home"
             enrich "$home"
@@ -80,6 +89,7 @@ jobs:
             enrich "$dir"
           done
       - name: Commit the Map
+        if: github.ref_name == github.event.repository.default_branch
         run: |
           git config user.name "atlas[bot]"
           git config user.email "atlas@users.noreply.github.com"
