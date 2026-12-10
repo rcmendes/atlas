@@ -214,3 +214,33 @@ func TestWorkspaceYamlFlagsKnowledgeRepository(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestPendingAllAndUnitListUpToDateProfiles(t *testing.T) {
+	_, ws := scanned(t)
+	enrich(t, ws, goodProfile, "apply", "acme/orders")
+	for _, args := range [][]string{{"pending", "--all"}, {"pending", "--unit", "acme/orders"}} {
+		code, out, errs := enrich(t, ws, "", args...)
+		var p pending
+		if code != 0 || json.Unmarshal([]byte(out), &p) != nil || len(p.Units) != 1 || p.Units[0].Reason != "requested" {
+			t.Fatal(args, code, out, errs)
+		}
+	}
+	if code, _, errs := enrich(t, ws, "", "pending", "--unit", "nope"); code != 1 || !strings.Contains(errs, "unknown unit") {
+		t.Fatal(code, errs)
+	}
+}
+
+func TestPendingAllSkipsDescriptorProfiles(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - path: \"\"\n    profile:\n      purpose: Stated by people\n      capabilities: [Place orders]\n      owning_team: team-sales\n      stack: [Rust]\n")
+	commit(t, repo)
+	atlas(root, ws)
+	for _, args := range [][]string{{"pending", "--all"}, {"pending", "--unit", "acme/orders"}} {
+		code, out, errs := enrich(t, ws, "", args...)
+		var p pending
+		if code != 0 || json.Unmarshal([]byte(out), &p) != nil || len(p.Units) != 0 {
+			t.Fatal(args, code, out, errs)
+		}
+	}
+}

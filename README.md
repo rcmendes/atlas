@@ -59,9 +59,9 @@ atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/
                                                   # turn the Workspace folder into the Map repository,
                                                   # locally or published after an explicit yes
 atlas repos [--workspace <dir>]                   # list the Workspace's Repository remote URLs (for CI)
-atlas enrich pending [--workspace <dir>]          # JSON list of Units needing a Unit profile (Agent mode)
+atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]  # JSON list of Units needing a Unit profile (Agent mode)
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
-atlas enrich run [--workspace <dir>]              # headless API-mode Enrichment
+atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]      # headless API-mode Enrichment
 atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 atlas version                                     # print the release version and commit
