@@ -56,6 +56,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) err
 	case len(args) > 0 && args[0] == "version":
 		version(stdout)
 		return nil
+	case len(args) > 0 && args[0] == "doctor":
+		return doctor(args[1:], stdout)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
