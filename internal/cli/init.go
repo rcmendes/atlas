@@ -49,7 +49,7 @@ func printInitReport(stdout io.Writer, result bootstrap.Result) {
 		fmt.Fprintf(stdout, "inferred internal.git_orgs: %s (%d of %d remotes)\n", strings.Join(d.InternalOrgs, ", "), d.OrgCount, d.RemoteCount)
 	}
 	for _, k := range d.Knowledge {
-		fmt.Fprintf(stdout, "proposed knowledge: %s (%s); uncomment knowledge in workspace.yaml to use it\n", k.Remote, strings.Join(k.Indicators, ", "))
+		fmt.Fprintf(stdout, "proposed knowledge: %s (%s); review workspace.yaml before relying on it\n", k.Remote, strings.Join(k.Indicators, ", "))
 	}
 	if len(d.Skipped) != 0 {
 		fmt.Fprintln(stdout, "skipped folders:")

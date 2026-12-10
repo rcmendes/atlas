@@ -67,7 +67,7 @@ func TestInitGeneratesWorkspaceYAMLFromOneLevelOfClones(t *testing.T) {
 	}
 }
 
-func TestInitInfersMajorityGitOrgAndProposesKnowledgeWithoutEnablingIt(t *testing.T) {
+func TestInitInfersMajorityGitOrgAndProposesKnowledgeVisibly(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	initRepo(t, root, "orders", "git@github.com:acme/orders.git")
 	initRepo(t, root, "billing", "git@github.com:acme/billing.git")
@@ -85,8 +85,8 @@ func TestInitInfersMajorityGitOrgAndProposesKnowledgeWithoutEnablingIt(t *testin
 	if !strings.Contains(text, "internal:\n  git_orgs: [acme]\n") {
 		t.Fatalf("workspace.yaml lacks inferred git org:\n%s", text)
 	}
-	if !strings.Contains(text, "# knowledge:\n#   - git@github.com:acme/product-docs.git") {
-		t.Fatalf("knowledge candidate is not a visible proposal:\n%s", text)
+	if !strings.Contains(text, "knowledge:\n  - git@github.com:acme/product-docs.git") {
+		t.Fatalf("knowledge candidate is not listed under knowledge:\n%s", text)
 	}
 	cfg, err := config.Load(ws)
 	if err != nil {
@@ -95,10 +95,10 @@ func TestInitInfersMajorityGitOrgAndProposesKnowledgeWithoutEnablingIt(t *testin
 	if len(cfg.InternalOrgs) != 1 || cfg.InternalOrgs[0] != "acme" {
 		t.Fatalf("InternalOrgs=%v", cfg.InternalOrgs)
 	}
-	if len(cfg.Knowledge) != 0 {
-		t.Fatalf("a guessed Knowledge repository must not be enabled silently: %v", cfg.Knowledge)
+	if len(cfg.Knowledge) != 1 || cfg.Knowledge[0] != "acme/product-docs" {
+		t.Fatalf("Knowledge=%v", cfg.Knowledge)
 	}
-	for _, want := range []string{"inferred internal.git_orgs: acme", "proposed knowledge", "product-docs", "uncomment"} {
+	for _, want := range []string{"inferred internal.git_orgs: acme", "proposed knowledge", "product-docs", "review workspace.yaml"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}

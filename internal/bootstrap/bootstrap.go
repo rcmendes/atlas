@@ -220,10 +220,10 @@ func Render(d Discovery) string {
 	}
 	if len(d.Knowledge) != 0 {
 		b.WriteString("\n# Knowledge repositories hold the PRD, glossary and ADRs. Atlas detected\n")
-		b.WriteString("# the candidate(s) below; uncomment only after reviewing them.\n")
-		b.WriteString("# knowledge:\n")
+		b.WriteString("# the candidate(s) below; review them before relying on Enrichment.\n")
+		b.WriteString("knowledge:\n")
 		for _, k := range d.Knowledge {
-			b.WriteString("#   - ")
+			b.WriteString("  - ")
 			b.WriteString(yamlScalar(k.Remote))
 			b.WriteString("\n")
 		}
