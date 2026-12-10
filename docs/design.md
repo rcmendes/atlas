@@ -79,6 +79,7 @@ Ecosystem order:
   - `map.json`: the same data, machine-readable.
 - Every fact is tagged Extracted or Inferred and stamped with the Repository and commit SHA it came from.
 - Built by a nightly scheduled CI job (plus manual dispatch) scanning default branches only. Scans and Agent-mode runs commit directly to the Map repository's default branch; corrections go through Descriptors, never by editing the Map.
+- `atlas map init` creates the Map repository: the Workspace folder becomes a git repository with its contents committed. `--local` is a supported end state — no sharing, no CI refresh, no other machines — that still keeps every refresh reviewable through `atlas scan --commit`; `atlas map init --remote <url>` later pushes the existing history and updates the installed skills' config. Publishing (`--remote`, or `--github <owner>/<name>` which creates a private repository through `gh`) never happens without an explicit yes, because the Map names Repositories and Units and may be private.
 
 ## 10. How agents use it
 
@@ -94,7 +95,7 @@ Ecosystem order:
 
 ## 12. v1 scope
 
-`atlas scan`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+`atlas scan` (with `--commit` to record the refresh in the Map repository), `atlas map init`, `atlas enrich pending|apply`, `atlas install`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
 
 ## 13. Implementation
 
