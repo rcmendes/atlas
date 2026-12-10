@@ -53,10 +53,9 @@ func registerMap(home, mapArg, pathArg string) (registryEntry, error) {
 		}
 	}
 	if p == "" {
-		p = string(name)
-		if _, err := os.Stat(filepath.Join(dir, "workspace.yaml")); err == nil && local {
-			p = "." // a local Workspace folder is the Map itself
-		}
+		// A dedicated Map repository is the Workspace folder itself: the Map sits at its
+		// root. --path stays for homes that genuinely hold several Workspace folders.
+		p = "."
 	}
 	if filepath.IsAbs(p) || strings.HasPrefix(path.Clean(p), "..") {
 		return registryEntry{}, fmt.Errorf("--path %q must be a folder inside the Map home", p)

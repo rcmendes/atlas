@@ -10,7 +10,6 @@ Atlas keeps a Map of the {{.Workspace}} Workspace: Software units, their Compone
 ## Config
 
 {{if .MapURL}}- Map repository: `{{.MapURL}}`
-- Map checkout: `{{.CheckoutDir}}`
 {{else}}- Map repository: none (local-only)
 {{end}}- Workspace: `{{.Workspace}}`
 - Workspace folder: `{{.WorkspaceDir}}`
@@ -20,7 +19,7 @@ Atlas keeps a Map of the {{.Workspace}} Workspace: Software units, their Compone
 Run once, before any Playbook:
 
 ```sh
-if [ -d {{.CheckoutDirShell}}/.git ]; then git -C {{.CheckoutDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.CheckoutDirShell}}; fi
+if [ -d {{.WorkspaceDirShell}}/.git ]; then git -C {{.WorkspaceDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.WorkspaceDirShell}}; fi
 ```
 
 The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level. If the pull fails, say so and stop; never work from a stale or missing Map silently.

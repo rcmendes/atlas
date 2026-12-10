@@ -126,7 +126,7 @@ The knowledge base Atlas produces for a Workspace: every Unit with its Component
 _Avoid_: Catalog, knowledge graph, knowledge base (in prose)
 
 **Map home**:
-The git repository plus folder that holds one Workspace's Map. It is either a folder in a dedicated Map repository or an in-Repository Map.
+The git repository plus folder that holds one Workspace's Map. It is either a dedicated Map repository — whose git root is the Workspace folder itself — or an in-Repository Map.
 _Avoid_: Map location, atlas folder (as a generic term)
 
 **In-Repository Map**:
