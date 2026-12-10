@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/adapters/harness"
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/adapters/harness"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // install writes the atlas skill and /atlas-enrich command into each harness found under the home folder.

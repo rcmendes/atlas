@@ -4,7 +4,7 @@ import (
 	"hash/fnv"
 	"sort"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // BenchmarkCase is a past Requirement with the Repositories and Components its changes touched as ground truth.

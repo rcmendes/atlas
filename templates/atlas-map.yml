@@ -47,7 +47,7 @@ jobs:
       - name: Install atlas
         # The install script downloads the pinned release binary — no Go toolchain needed in CI.
         run: |
-          curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
+          curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Scan each Workspace
         run: |

@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/mapwriter"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/mapwriter"
 )
 
 const benchmarkUsage = "usage: atlas benchmark cases [--workspace <dir>]\n" +

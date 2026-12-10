@@ -12,7 +12,7 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 //go:embed assets/*.md

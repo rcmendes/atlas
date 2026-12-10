@@ -6,8 +6,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Extractor reads OpenAPI/Swagger documents: each one is an HTTP Interface provided by the Unit that holds it.

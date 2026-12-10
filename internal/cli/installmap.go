@@ -9,9 +9,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/apoema/atlas/internal/config"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // registryEntry is one Workspace in ~/.atlas/workspaces.yaml: the Map home (git URL or local

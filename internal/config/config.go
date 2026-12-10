@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/apoema/atlas/internal/core"
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // Workspace and Enrichment live in core so use cases can depend on them without importing this adapter.

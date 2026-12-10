@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 // runCLI executes the CLI with explicit stdin and streams.

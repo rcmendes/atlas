@@ -1,14 +1,14 @@
 #!/bin/sh
 # One-line installer for the atlas release binaries:
 #
-#	curl -fsSL https://raw.githubusercontent.com/apoema/atlas/main/install.sh | sh
+#	curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | sh
 #
 # Environment:
 #   ATLAS_VERSION  release tag to install (default: the latest release)
 #   ATLAS_PREFIX   install directory for the binary (default: ~/.local/bin)
 set -eu
 
-REPO="apoema/atlas"
+REPO="rcmendes/atlas"
 PREFIX="${ATLAS_PREFIX:-$HOME/.local/bin}"
 
 os=$(uname -s | tr '[:upper:]' '[:lower:]')

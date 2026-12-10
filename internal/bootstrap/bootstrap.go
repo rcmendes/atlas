@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // Repository is one clone discovered directly under the root.

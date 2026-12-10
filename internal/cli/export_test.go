@@ -1,6 +1,6 @@
 package cli
 
-import "github.com/apoema/atlas/internal/ports"
+import "github.com/rcmendes/atlas/internal/ports"
 
 // WithExtractors adds extractors to the scan until the returned func is called.
 func WithExtractors(extra ...ports.Extractor) func() {

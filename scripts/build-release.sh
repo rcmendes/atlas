@@ -22,7 +22,7 @@ dist="$PWD/dist"
 rm -rf "$dist"
 mkdir -p "$dist"
 
-ldflags="-X github.com/apoema/atlas/internal/buildinfo.Version=$VERSION -X github.com/apoema/atlas/internal/buildinfo.Commit=$COMMIT"
+ldflags="-X github.com/rcmendes/atlas/internal/buildinfo.Version=$VERSION -X github.com/rcmendes/atlas/internal/buildinfo.Commit=$COMMIT"
 
 for platform in $PLATFORMS; do
 	os="${platform%/*}"

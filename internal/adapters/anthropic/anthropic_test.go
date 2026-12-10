@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/anthropic"
+	"github.com/rcmendes/atlas/internal/adapters/anthropic"
 )
 
 func TestProfileCallsMessagesAPIAndUnfencesJSON(t *testing.T) {

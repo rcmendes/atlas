@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 const page1 = `{"data":{"repository":{"pullRequests":{"nodes":[` +

@@ -6,7 +6,7 @@ import "runtime/debug"
 
 // Version and Commit are set at build time:
 //
-//	go build -ldflags "-X github.com/apoema/atlas/internal/buildinfo.Version=v0.1.0 -X github.com/apoema/atlas/internal/buildinfo.Commit=$(git rev-parse HEAD)"
+//	go build -ldflags "-X github.com/rcmendes/atlas/internal/buildinfo.Version=v0.1.0 -X github.com/rcmendes/atlas/internal/buildinfo.Commit=$(git rev-parse HEAD)"
 //
 // Release tarballs and the install script rely on them; "dev" marks a build
 // straight from a checkout.

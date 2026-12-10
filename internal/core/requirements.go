@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // touches reports whether any file lies at or under dir ("" means the whole Repository).

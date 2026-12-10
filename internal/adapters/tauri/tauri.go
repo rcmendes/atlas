@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // Extractor reads tauri.conf.json: the Unit holding it is a desktop App, and a frontend build output inside

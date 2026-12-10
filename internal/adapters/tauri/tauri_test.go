@@ -3,9 +3,9 @@ package tauri_test
 import (
 	"testing"
 
-	"github.com/apoema/atlas/internal/adapters/tauri"
-	"github.com/apoema/atlas/internal/domain"
-	"github.com/apoema/atlas/internal/testutil"
+	"github.com/rcmendes/atlas/internal/adapters/tauri"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func unit(key, path string) domain.UnitFact {

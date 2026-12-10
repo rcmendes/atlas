@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/apoema/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // RepositoryView is a read-only view of a Repository's default branch at one commit.

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/buildinfo"
-	"github.com/apoema/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/buildinfo"
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 func TestVersionPrintsVersionAndCommit(t *testing.T) {

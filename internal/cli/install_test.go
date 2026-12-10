@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apoema/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 func runInstall(t *testing.T, home string, args ...string) (int, string) {
