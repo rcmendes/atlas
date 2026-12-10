@@ -164,10 +164,8 @@ type assetView struct {
 	MapURL            string
 	Workspace         string
 	WorkspaceDir      string
-	CheckoutDir       string
 	MapURLShell       string
 	WorkspaceDirShell string
-	CheckoutDirShell  string
 }
 
 func newView(home string, cfg MapConfig) (assetView, error) {
@@ -181,15 +179,12 @@ func newView(home string, cfg MapConfig) (assetView, error) {
 	if err != nil {
 		return assetView{}, err
 	}
-	checkout := filepath.Dir(wsAbs)
 	return assetView{
 		MapURL:            string(cfg.MapURL),
 		Workspace:         string(cfg.Workspace),
 		WorkspaceDir:      displayPath(home, wsAbs),
-		CheckoutDir:       displayPath(home, checkout),
 		MapURLShell:       shellQuote(string(cfg.MapURL)),
 		WorkspaceDirShell: shellQuote(wsAbs),
-		CheckoutDirShell:  shellQuote(checkout),
 	}, nil
 }
 

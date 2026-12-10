@@ -130,7 +130,7 @@ Install the agent skill into every harness found on the machine (or pick with `-
 atlas install --map https://github.com/you/maps.git --workspace my-workspace
 ```
 
-`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the parent `~/.atlas/<name>/` is the local clone of the Map repository and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
+`atlas install --workspace <name>` uses the same default Workspace folder, `~/.atlas/<name>/<name>/`. With `--map`, the Workspace folder itself is the local clone of the Map repository — a dedicated Map repository has the Workspace folder as its git root — and the skill pulls it before each Job. If the scan wrote the Workspace somewhere else, pass that absolute or `~/` path to `atlas install --workspace`; the installed skill uses exactly that folder, so the skill and CLI cannot disagree.
 
 For a solo, local-only Map, omit `--map`:
 
