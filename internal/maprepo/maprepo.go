@@ -100,6 +100,18 @@ func RemoteURL(dir string) string {
 	return out
 }
 
+const scanTimeMarker = "scan time is this file's modification time\n"
+
+// WriteLocalScanTime marks when a local-only Map was last scanned. The marker's content is
+// constant so unchanged facts still produce no git diff; the file's modification time carries
+// the timestamp. A Map with an origin remote uses commit freshness instead, so CI does not gain it.
+func WriteLocalScanTime(dir string) error {
+	if RemoteURL(dir) != "" {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(dir, ".atlas-scan"), []byte(scanTimeMarker), 0o644)
+}
+
 // ErrEmpty is returned when committing scan output outside a git repository.
 var ErrNoRepo = errors.New("the Workspace folder is not a git repository; run atlas map init first")
 
@@ -127,4 +139,21 @@ func TopLevel(dir string) string {
 		return dir
 	}
 	return filepath.Clean(out)
+}
+
+// Sync clones url into dir, or fast-forwards an existing clone. shortcut: whole-repository
+// clone; use a sparse checkout when a Map repository gets heavy.
+func Sync(url, dir string) error {
+	if IsRepo(dir) {
+		_, err := git(dir, "pull", "-q", "--ff-only")
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command("git", "clone", "-q", url, dir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

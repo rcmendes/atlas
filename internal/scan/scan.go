@@ -29,6 +29,8 @@ type Deps struct {
 	Extractors   func(rules []domain.ConventionRule) []ports.Extractor
 	ReadPrevious func(dir string) []core.MapUnit
 	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
+	// WriteScanTime records scan freshness for a local-only Map; nil means freshness is not recorded.
+	WriteScanTime func(dir string) error
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -111,7 +113,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 					if pr.FilesTruncated {
 						truncated++
 					}
-					commits[name] = append(commits[name], domain.Commit{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number})
+					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number}}, ex)...)
 				}
 				viaPR++
 			} else {
@@ -127,9 +129,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			if err != nil {
 				return Summary{}, err
 			}
-			commits[name] = append(commits[name], cs...)
+			commits[name] = append(commits[name], mappedCommits(cs, ex)...)
 		}
-		filtered := ports.Filtered(view, cfg.Exclude)
+		filtered := ports.Filtered(view, ex)
 		for _, x := range xs {
 			fx, err := x.Extract(filtered, facts)
 			if err != nil {
@@ -181,6 +183,11 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
 		return summary, err
 	}
+	if deps.WriteScanTime != nil {
+		if err := deps.WriteScanTime(wsDir); err != nil {
+			return summary, err
+		}
+	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil
 }
@@ -208,6 +215,26 @@ func zeroUnitReason(view ports.RepositoryView, exclude []string) string {
 		return "excluded path"
 	}
 	return "no recognised manifest"
+}
+
+// mappedCommits drops files Atlas never maps from Requirement citations, and drops commits left
+// with no mapped file. The Map folder itself is one of those files when it lives in the Repository.
+func mappedCommits(cs []domain.Commit, exclude []string) []domain.Commit {
+	out := make([]domain.Commit, 0, len(cs))
+	for _, c := range cs {
+		files := make([]string, 0, len(c.Files))
+		for _, f := range c.Files {
+			if !ports.Skipped(f, exclude) {
+				files = append(files, f)
+			}
+		}
+		if len(files) == 0 {
+			continue
+		}
+		c.Files = files
+		out = append(out, c)
+	}
+	return out
 }
 
 // mapFolderIn returns the Workspace folder's path relative to a Repository dir when the Map lives

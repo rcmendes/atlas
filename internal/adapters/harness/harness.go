@@ -3,11 +3,13 @@
 package harness
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/template"
 
 	"github.com/apoema/atlas/internal/domain"
 )
@@ -46,10 +48,24 @@ func Keys() []string {
 	return keys
 }
 
+// MapConfig is the Map location written into the installed skill and command. An empty
+// MapURL means the Map is local-only: agents read WorkspaceDir in place and never clone,
+// pull, commit or push.
+type MapConfig struct {
+	MapURL       domain.MapURL
+	Workspace    domain.WorkspaceName
+	WorkspaceDir string
+}
+
 // Install writes the skill and command into every selected harness found under home and
 // returns the files written. An empty only selects every harness; otherwise only the
 // named Keys are considered, and an unknown key is an error.
-func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []string) ([]string, error) {
+//
+// A zero MapConfig installs the Workspace-agnostic skill, which finds an in-Repository Map
+// from the checkout. It never replaces a Workspace-specific skill: those are returned in
+// kept instead.
+func Install(home string, cfg MapConfig, only []string) (written, kept []string, err error) {
+	agnostic := cfg == MapConfig{}
 	want := map[string]bool{}
 	for _, k := range only {
 		want[k] = true
@@ -58,7 +74,7 @@ func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []
 			known = known || h.Key == k
 		}
 		if !known {
-			return nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
+			return nil, nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
 		}
 	}
 	var selected []harness
@@ -67,37 +83,116 @@ func Install(home string, mapURL domain.MapURL, ws domain.WorkspaceName, only []
 			selected = append(selected, h)
 		}
 	}
-	repl := strings.NewReplacer("{{MAP_URL}}", string(mapURL), "{{WORKSPACE}}", string(ws))
-	var written []string
+	var view assetView
+	if !agnostic {
+		if view, err = newView(home, cfg); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, h := range selected {
 		root := filepath.Join(home, filepath.FromSlash(h.Root))
 		if st, err := os.Stat(root); err != nil || !st.IsDir() {
 			continue
 		}
 		dir := filepath.Join(home, filepath.FromSlash(h.Dir))
-		files := map[string]string{
-			filepath.Join(dir, h.Skills, "atlas", "SKILL.md"): "assets/skill.md",
+		skillPath := filepath.Join(dir, h.Skills, "atlas", "SKILL.md")
+		if installed, err := os.ReadFile(skillPath); agnostic && err == nil && workspaceLine(string(installed)) != "" {
+			kept = append(kept, skillPath)
+			continue
 		}
+		prefix := "assets/"
+		if agnostic {
+			prefix = "assets/inrepo-"
+		}
+		files := map[string]string{skillPath: prefix + "skill.md"}
 		if h.Commands != "" {
-			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = "assets/enrich-command.md"
+			files[filepath.Join(dir, h.Commands, "atlas-enrich.md")] = prefix + "enrich-command.md"
 		} else {
-			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = "assets/enrich-skill.md"
+			files[filepath.Join(dir, h.Skills, "atlas-enrich", "SKILL.md")] = prefix + "enrich-skill.md"
 		}
 		for path, asset := range files {
-			body, err := assets.ReadFile(asset)
+			body, err := render(asset, view)
 			if err != nil {
-				return written, err
+				return written, kept, err
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return written, err
+				return written, kept, err
 			}
-			if err := os.WriteFile(path, []byte(repl.Replace(string(body))), 0o644); err != nil {
-				return written, fmt.Errorf("%s: %w", h.Name, err)
+			if err := os.WriteFile(path, body, 0o644); err != nil {
+				return written, kept, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, path)
 		}
 	}
-	return written, nil
+	return written, kept, nil
+}
+
+type assetView struct {
+	MapURL            string
+	Workspace         string
+	WorkspaceDir      string
+	CheckoutDir       string
+	MapURLShell       string
+	WorkspaceDirShell string
+	CheckoutDirShell  string
+}
+
+func newView(home string, cfg MapConfig) (assetView, error) {
+	if cfg.Workspace == "" {
+		return assetView{}, fmt.Errorf("workspace name is required")
+	}
+	if cfg.WorkspaceDir == "" {
+		return assetView{}, fmt.Errorf("workspace folder is required")
+	}
+	wsAbs, err := filepath.Abs(cfg.WorkspaceDir)
+	if err != nil {
+		return assetView{}, err
+	}
+	checkout := filepath.Dir(wsAbs)
+	return assetView{
+		MapURL:            string(cfg.MapURL),
+		Workspace:         string(cfg.Workspace),
+		WorkspaceDir:      displayPath(home, wsAbs),
+		CheckoutDir:       displayPath(home, checkout),
+		MapURLShell:       shellQuote(string(cfg.MapURL)),
+		WorkspaceDirShell: shellQuote(wsAbs),
+		CheckoutDirShell:  shellQuote(checkout),
+	}, nil
+}
+
+func render(asset string, view assetView) ([]byte, error) {
+	body, err := assets.ReadFile(asset)
+	if err != nil {
+		return nil, err
+	}
+	tpl, err := template.New(filepath.Base(asset)).Option("missingkey=error").Parse(string(body))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", asset, err)
+	}
+	var out bytes.Buffer
+	if err := tpl.Execute(&out, view); err != nil {
+		return nil, fmt.Errorf("%s: %w", asset, err)
+	}
+	return out.Bytes(), nil
+}
+
+// displayPath is for prose and Config lines. Shell commands use the absolute shell-quoted
+// path instead, so a quoted tilde is never passed to git or the atlas CLI.
+func displayPath(home, path string) string {
+	home = filepath.Clean(home)
+	path = filepath.Clean(path)
+	if path == home {
+		return "~"
+	}
+	prefix := home + string(filepath.Separator)
+	if strings.HasPrefix(path, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(path, prefix)
+	}
+	return path
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
 // workspaceLine reads the Workspace name back from an installed skill's Config section.
@@ -112,9 +207,34 @@ func workspaceLine(body string) domain.WorkspaceName {
 	return ""
 }
 
+// workspaceFolderLine reads the exact Workspace folder back from an installed skill's Config.
+func workspaceFolderLine(body string) string {
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, "- Workspace folder: `") && strings.HasSuffix(l, "`") {
+			return strings.TrimSuffix(strings.TrimPrefix(l, "- Workspace folder: `"), "`")
+		}
+	}
+	return ""
+}
+
+func configuredWorkspaceDir(home, installed string, ws domain.WorkspaceName) string {
+	p := workspaceFolderLine(installed)
+	if p == "" {
+		return domain.DefaultWorkspaceDir(home, ws)
+	}
+	if p == "~" {
+		return home
+	}
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, strings.TrimPrefix(p, "~/"))
+	}
+	return p
+}
+
 // Rewire regenerates the atlas skill and command of every harness that already has them,
 // pointing the Config at url — for example after a local Map is published to a remote.
-// Harnesses without the skill are left alone; nothing is created.
+// Harnesses without the skill are left alone; nothing is created. The Workspace folder already
+// written in the skill is preserved, so a custom Map location is not reset to the default.
 func Rewire(home string, url domain.MapURL) ([]string, error) {
 	var written []string
 	for _, h := range harnesses {
@@ -132,6 +252,10 @@ func Rewire(home string, url domain.MapURL) ([]string, error) {
 		if ws == "" {
 			continue
 		}
+		view, err := newView(home, MapConfig{MapURL: url, Workspace: ws, WorkspaceDir: configuredWorkspaceDir(home, string(installed), ws)})
+		if err != nil {
+			return written, err
+		}
 		files := map[string]string{
 			skillPath: "assets/skill.md",
 		}
@@ -144,12 +268,11 @@ func Rewire(home string, url domain.MapURL) ([]string, error) {
 			if _, err := os.Stat(path); err != nil {
 				continue
 			}
-			body, err := assets.ReadFile(asset)
+			body, err := render(asset, view)
 			if err != nil {
 				return written, err
 			}
-			repl := strings.NewReplacer("{{MAP_URL}}", string(url), "{{WORKSPACE}}", string(ws))
-			if err := os.WriteFile(path, []byte(repl.Replace(string(body))), 0o644); err != nil {
+			if err := os.WriteFile(path, body, 0o644); err != nil {
 				return written, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, path)

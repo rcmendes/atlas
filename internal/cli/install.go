@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/apoema/atlas/internal/adapters/harness"
@@ -16,23 +17,43 @@ import (
 func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	mapArg := fs.String("map", "", "Map repository URL")
-	wsArg := fs.String("workspace", "", "Workspace name (its folder in the Map)")
+	mapArg := fs.String("map", "", "Map repository URL (with --workspace), or Map home URL/folder to register (alone)")
+	pathArg := fs.String("path", "", "with --map alone: folder of the Map inside its home (default: the Workspace name)")
+	wsArg := fs.String("workspace", "", "Workspace name, or absolute/~/ path to its folder")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errUsage
 	}
-	mapURL, err := domain.MapURLFrom(*mapArg)
-	if err != nil {
-		return err
-	}
-	ws, err := domain.WorkspaceNameFrom(*wsArg)
-	if err != nil {
-		return err
+	if *pathArg != "" && (*mapArg == "" || *wsArg != "") {
+		return errUsage
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
+	}
+	registered := *mapArg != "" && *wsArg == "" // Workspace-agnostic skill plus a list entry
+	if registered {
+		e, err := registerMap(home, *mapArg, *pathArg)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "registered", e.Name, "in", filepath.Join(home, ".atlas", "workspaces.yaml"))
+		*mapArg = ""
+	}
+	var mapURL domain.MapURL
+	if strings.TrimSpace(*mapArg) != "" {
+		var err error
+		mapURL, err = domain.MapURLFrom(*mapArg)
+		if err != nil {
+			return err
+		}
+	}
+	var ws domain.WorkspaceName
+	var wsDir string
+	if *mapArg != "" || *wsArg != "" { // neither flag: Workspace-agnostic install
+		if ws, wsDir, err = installWorkspace(*wsArg, home); err != nil {
+			return err
+		}
 	}
 	var only []string
 	for _, k := range strings.Split(*harnessArg, ",") {
@@ -40,11 +61,14 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 			only = append(only, k)
 		}
 	}
-	written, err := harness.Install(home, mapURL, ws, only)
+	written, kept, err := harness.Install(home, harness.MapConfig{MapURL: mapURL, Workspace: ws, WorkspaceDir: wsDir}, only)
 	if err != nil {
 		return err
 	}
-	if len(written) == 0 {
+	for _, f := range kept {
+		fmt.Fprintln(stdout, "kept", f, "(Workspace-specific)")
+	}
+	if len(written) == 0 && len(kept) == 0 {
 		return fmt.Errorf("no supported harness found under %s", home)
 	}
 	for _, f := range written {
@@ -52,4 +76,35 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	}
 	log.Info("install completed", "map", mapURL, "workspace", ws, "files", len(written))
 	return nil
+}
+
+// installWorkspace resolves --workspace as either a Workspace name, using the shared
+// ~/.atlas/<name>/<name> default, or an absolute/~ path to a Workspace folder elsewhere.
+// Relative paths are rejected because an installed skill must not depend on the caller's cwd.
+func installWorkspace(arg, home string) (domain.WorkspaceName, string, error) {
+	if !strings.Contains(arg, "/") {
+		ws, err := domain.WorkspaceNameFrom(arg)
+		if err != nil {
+			return "", "", err
+		}
+		return ws, domain.DefaultWorkspaceDir(home, ws), nil
+	}
+	var dir string
+	switch {
+	case arg == "~" || strings.HasPrefix(arg, "~/"):
+		dir = filepath.Join(home, strings.TrimPrefix(arg, "~/"))
+	case filepath.IsAbs(arg):
+		dir = arg
+	default:
+		return "", "", fmt.Errorf("invalid workspace path %q: use a Workspace name, an absolute path, or ~/path", arg)
+	}
+	dir, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		return "", "", err
+	}
+	ws, err := domain.WorkspaceNameFrom(filepath.Base(dir))
+	if err != nil {
+		return "", "", err
+	}
+	return ws, dir, nil
 }

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -29,4 +30,10 @@ func WorkspaceNameFrom(s string) (WorkspaceName, error) {
 		return "", fmt.Errorf("invalid workspace name %q: use letters, digits, '.', '_' or '-'", s)
 	}
 	return WorkspaceName(s), nil
+}
+
+// DefaultWorkspaceDir is the one default Workspace location shared by the CLI and the skill:
+// ~/.atlas/<name>/<name> for a Workspace named <name>.
+func DefaultWorkspaceDir(home string, name WorkspaceName) string {
+	return filepath.Join(home, ".atlas", string(name), string(name))
 }
