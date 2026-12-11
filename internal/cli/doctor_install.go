@@ -273,10 +273,7 @@ func componentlessUnitsCheck(dir string) []checkResult {
 // local-only scan recorded; any other layout gets a non-blocking warning, not a misleading pass.
 func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 	res := checkResult{name: "Repository clones"}
-	root, err := inferScanRoot(wsDir)
-	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
-		root, err = recorded, nil
-	}
+	root, err := scanRootFor(wsDir)
 	if err != nil {
 		res.warn = true
 		res.fix = fmt.Sprintf("scan root cannot be determined for %s (%s); doctor cannot verify Repository clones without it; run a local-only scan with --root to record it. Run scans with `atlas scan --root <dir> --workspace %s`, or use an in-Repository Map whose host origin is listed in workspace.yaml", wsDir, err, wsDir)
@@ -325,10 +322,7 @@ func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
 	if ws.RequirementPattern != nil {
 		return nil
 	}
-	root, err := inferScanRoot(wsDir)
-	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
-		root, err = recorded, nil
-	}
+	root, err := scanRootFor(wsDir)
 	if err != nil {
 		return nil // repositoryClonesCheck already explains the unknown root
 	}
@@ -337,4 +331,13 @@ func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
 		return nil
 	}
 	return []checkResult{{name: "Requirement pattern", warn: true, fix: "workspace.yaml sets no requirements.pattern but history shows IDs: " + describeProposal(p) + "; add it under `requirements: pattern:` in " + filepath.Join(wsDir, "workspace.yaml") + " and run `atlas scan`"}}
+}
+
+// scanRootFor is the folder holding the Workspace's clones: inferred for an in-Repository Map, else the root a local-only scan recorded.
+func scanRootFor(wsDir string) (string, error) {
+	root, err := inferScanRoot(wsDir)
+	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
+		return recorded, nil
+	}
+	return root, err
 }

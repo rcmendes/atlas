@@ -106,7 +106,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 			fmt.Fprintln(stdout, "Detected "+describeProposal(p))
 			if strings.EqualFold(ask("Add it to "+filepath.Join(ws, "workspace.yaml")+"? (y/n)", "y"), "y") {
 				if err := writeRequirementPattern(ws, p.Pattern); err != nil {
-					return err
+					fmt.Fprintln(stdout, "not written:", err)
 				}
 			}
 		}

@@ -31,7 +31,7 @@ func TestSetupYesWritesTheDetectedRequirementPattern(t *testing.T) {
 	if !strings.Contains(yaml, "\nrequirements:\n    pattern: (?i)") || !strings.Contains(yaml, "acme") || !strings.Contains(yaml, "adr") {
 		t.Errorf("pattern not written:\n%s", yaml)
 	}
-	if !strings.Contains(out, "Detected requirements.pattern") || !strings.Contains(out, "unmatched") {
+	if !strings.Contains(out, "Detected requirements.pattern") || !strings.Contains(out, "stay unmatched") {
 		t.Errorf("proposal not shown with its match count and unmatched commits:\n%s", out)
 	}
 }

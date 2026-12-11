@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -43,18 +44,22 @@ func detectRequirementPattern(root string, repos []domain.RepositoryName) (core.
 func describeProposal(p core.RequirementProposal) string {
 	s := fmt.Sprintf("requirements.pattern %s matches %d of %d sampled commits and pull requests (e.g. %s)", p.Pattern, p.Matches, p.Total, strings.Join(p.Examples, ", "))
 	if len(p.Unmatched) > 0 {
-		s += "; others stay unmatched, e.g. " + fmt.Sprintf("%q", p.Unmatched)
+		s += fmt.Sprintf("; %d stay unmatched (plain #123 numbers, other shapes), e.g. %q", p.Total-p.Matches, p.Unmatched)
 	}
 	return s
 }
 
 // writeRequirementPattern appends the confirmed pattern to workspace.yaml.
 func writeRequirementPattern(wsDir, pattern string) error {
+	file := filepath.Join(wsDir, "workspace.yaml")
+	if raw, err := os.ReadFile(file); err == nil && regexp.MustCompile(`(?m)^requirements:`).Match(raw) {
+		return fmt.Errorf("%s already has a requirements: section; add `pattern: %s` to it by hand", file, pattern)
+	}
 	block, err := yaml.Marshal(map[string]any{"requirements": map[string]string{"pattern": pattern}})
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(wsDir, "workspace.yaml"), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
