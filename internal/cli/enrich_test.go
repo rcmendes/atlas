@@ -244,3 +244,33 @@ func TestPendingAllSkipsDescriptorProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestGlossaryChangeMakesProfilesStale(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\n")
+	write(t, filepath.Join(repo, "GLOSSARY.md"), "**Order**:\nA customer purchase.\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("unchanged glossary must not make a profile stale: %+v", p)
+	}
+	write(t, filepath.Join(repo, "GLOSSARY.md"), "**Order**:\nA customer purchase, paid or not.\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 1 || p.Units[0].Reason != "glossary changed" {
+		t.Fatalf("%+v", p)
+	}
+	// Rewriting the profile clears it.
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}

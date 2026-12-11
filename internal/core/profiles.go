@@ -18,6 +18,22 @@ type StoredProfile struct {
 	Stale       bool              `json:"stale,omitempty"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
 	TreeHash    string            `json:"treeHash,omitempty"`
+	// GlossaryHash is GlossaryHash(terms) when the profile was written; empty on profiles stored before it existed.
+	GlossaryHash string `json:"glossaryHash,omitempty"`
+	// StaleReason is "glossary changed" when only the glossary made the profile stale; empty otherwise.
+	StaleReason string `json:"staleReason,omitempty"`
+}
+
+// GlossaryHash hashes the glossary terms enrichment is given, independent of their order. It is never empty.
+// shortcut: every Unit profile goes stale on any glossary change, not just those the term touches; refine if that is too noisy.
+func GlossaryHash(terms []domain.GlossaryTerm) string {
+	lines := make([]string, len(terms))
+	for i, t := range terms {
+		lines[i] = fmt.Sprintf("%q %q %q", t.Repository, t.Term, t.Definition)
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:8])
 }
 
 // fingerprint hashes what a Unit profile depends on: Components, Interfaces and dependencies by name.
@@ -78,7 +94,7 @@ func fingerprint(u MapUnit) string {
 // CarryProfiles carries Unit profiles forward from the previous Map and flags the stale ones. A Descriptor's profile
 // (already on the Unit) is never replaced. A profile goes stale only when the Unit's tree changed and its fingerprint
 // changed since the profile was written; it stays stale until rewritten.
-func CarryProfiles(prev, units []MapUnit) {
+func CarryProfiles(prev, units []MapUnit, glossaryHash string) {
 	old := map[domain.UnitKey]MapUnit{}
 	for _, p := range prev {
 		old[p.Key] = p
@@ -101,6 +117,11 @@ func CarryProfiles(prev, units []MapUnit) {
 		// An unknown tree ("") cannot prove the files are unchanged, so only the fingerprint decides.
 		treeSame := sp.TreeHash != "" && sp.TreeHash == u.TreeHash
 		sp.Stale = !treeSame && sp.Fingerprint != u.Fingerprint
+		sp.StaleReason = ""
+		// A profile stored without a glossary hash predates it; it is not made stale by the glossary.
+		if !sp.Stale && sp.GlossaryHash != "" && sp.GlossaryHash != glossaryHash {
+			sp.Stale, sp.StaleReason = true, "glossary changed"
+		}
 		u.Profile = &sp
 	}
 }
@@ -112,6 +133,8 @@ func ProfileProblem(u MapUnit) string {
 		return "missing"
 	case u.Profile.Provenance == domain.Descriptor:
 		return ""
+	case u.Profile.Stale && u.Profile.StaleReason != "":
+		return u.Profile.StaleReason
 	case u.Profile.Stale:
 		return "stale"
 	}
@@ -119,7 +142,7 @@ func ProfileProblem(u MapUnit) string {
 }
 
 // ApplyProfile records an agent-written profile on u after checking it has one section per Component of u.
-func ApplyProfile(u *MapUnit, p domain.UnitProfile) error {
+func ApplyProfile(u *MapUnit, p domain.UnitProfile, glossaryHash string) error {
 	if u.Profile != nil && u.Profile.Provenance == domain.Descriptor {
 		return fmt.Errorf("%s: its Unit profile is stated in a Descriptor and is never overwritten", u.Key)
 	}
@@ -146,6 +169,6 @@ func ApplyProfile(u *MapUnit, p domain.UnitProfile) error {
 		sort.Strings(problems)
 		return fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
-	u.Profile = &StoredProfile{UnitProfile: p, Provenance: domain.Inferred, Fingerprint: u.Fingerprint, TreeHash: u.TreeHash}
+	u.Profile = &StoredProfile{UnitProfile: p, Provenance: domain.Inferred, Fingerprint: u.Fingerprint, TreeHash: u.TreeHash, GlossaryHash: glossaryHash}
 	return nil
 }

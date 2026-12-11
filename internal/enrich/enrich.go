@@ -96,7 +96,7 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 	if i < 0 {
 		return fmt.Errorf("unknown unit %q: not in the Map", key)
 	}
-	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
+	if err := applyProfileJSON(&m.Units[i], stdin, core.GlossaryHash(m.Glossary())); err != nil {
 		return err
 	}
 	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
@@ -107,14 +107,14 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
-func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
+func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string) error {
 	var p domain.UnitProfile
 	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("invalid unit profile JSON: %w", err)
 	}
-	if err := core.ApplyProfile(u, p); err != nil {
+	if err := core.ApplyProfile(u, p, glossaryHash); err != nil {
 		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
 	}
 	return nil
@@ -151,7 +151,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		if err == nil {
 			for i := range m.Units {
 				if m.Units[i].Key == pu.Key {
-					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw))
+					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw), core.GlossaryHash(glossary))
 				}
 			}
 		}
