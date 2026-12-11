@@ -27,7 +27,7 @@ func TestSetupYesWritesTheDetectedRequirementPattern(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	yaml := read(t, filepath.Join(home, ".atlas", "acme", "acme", "workspace.yaml"))
+	yaml := read(t, filepath.Join(home, ".atlas", "acme", "workspace.yaml"))
 	if !strings.Contains(yaml, "\nrequirements:\n    pattern: (?i)") || !strings.Contains(yaml, "acme") || !strings.Contains(yaml, "adr") {
 		t.Errorf("pattern not written:\n%s", yaml)
 	}
@@ -46,7 +46,7 @@ func TestSetupDeclinedProposalLeavesWorkspaceYamlWithoutPattern(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	if strings.Contains(read(t, filepath.Join(home, ".atlas", "acme", "acme", "workspace.yaml")), "\nrequirements:") {
+	if strings.Contains(read(t, filepath.Join(home, ".atlas", "acme", "workspace.yaml")), "\nrequirements:") {
 		t.Error("pattern written without confirmation")
 	}
 }

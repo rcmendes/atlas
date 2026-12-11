@@ -68,11 +68,20 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return firstNonEmpty(strings.TrimSpace(line), def)
 	}
 
+	reg, err := readRegistry(home)
+	if err != nil {
+		return err
+	}
 	if top, ok := monoRepoRoot(rootAbs); ok {
 		if *mapArg != "" || *local {
 			return errors.New("--map and --local publish a dedicated Map; a single Repository keeps its in-Repository Map at .atlas, versioned and shared with the Repository itself")
 		}
-		return setupInRepository(top, name, *harnessArg, ask, stdout, log)
+		return setupInRepository(home, reg, top, name, *harnessArg, ask, stdout, log)
+	}
+	// Checked before anything is written: a joined Map may already be cloned at ~/.atlas/<name>.
+	legacy := domain.LegacyWorkspaceDir(home, name)
+	if err := reg.claim(string(name), ws, legacy, maprepo.RemoteURL(ws), maprepo.RemoteURL(legacy)); err != nil {
+		return err
 	}
 
 	d, err := bootstrap.Discover(rootAbs)
@@ -90,6 +99,12 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return errors.New("aborted: no files were written")
 	}
 
+	if err := moveLegacyMapFolder(legacy, ws, stdout); err != nil {
+		return err
+	}
+	if _, err := rehome(home, legacy, ws); err != nil { // an entry v0.16 `install --map <dir>` wrote
+		return err
+	}
 	// A re-run merges into workspace.yaml, so hand edits survive; the diff is printed.
 	result, err := bootstrap.Update(rootAbs, ws)
 	if err := reportWrite(stdout, result, err); err != nil {
@@ -105,6 +120,14 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 				}
 			}
 		}
+	}
+
+	entry := registryEntry{Name: string(name), Home: ws, Path: ".", Root: rootAbs}
+	if u := maprepo.RemoteURL(ws); u != "" {
+		entry.Home = remoteHome(u)
+	}
+	if err := listAndInstall(home, entry, ws, ask("Harnesses to install into (claude,codex,devin; empty = every one found)", *harnessArg), stdout, log); err != nil {
+		return err
 	}
 
 	summary, scanErr := scan.RunWithSummary(rootAbs, ws, log, scanDeps())
@@ -137,15 +160,8 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if mapURL != "" {
 		mapArgs = []string{"--workspace", ws, "--remote", mapURL, "--yes"}
 	}
+	// Publishing repoints the Workspace list entry (see repointWorkspace).
 	if err := mapInit(mapArgs, strings.NewReader(""), stdout, log); err != nil {
-		return err
-	}
-
-	installArgs := []string{"--workspace", string(name), "--harness", ask("Harnesses to install into (claude,codex,devin; empty = every one found)", *harnessArg)}
-	if mapURL != "" {
-		installArgs = append(installArgs, "--map", mapURL)
-	}
-	if err := installOrNote(installArgs, stdout, log); err != nil {
 		return err
 	}
 	where := "local only"
@@ -213,10 +229,14 @@ func sameFolder(a, b string) bool {
 // and nothing to publish — the Map is versioned and shared with the Repository itself.
 // The scan uses the same root inference as atlas scan without --root, and the installed
 // skill is the Workspace-agnostic one that finds .atlas from the checkout.
-func setupInRepository(top string, name domain.WorkspaceName, harnessArg string, ask func(prompt, def string) string, stdout io.Writer, log *slog.Logger) error {
+func setupInRepository(home string, reg registry, top string, name domain.WorkspaceName, harnessArg string, ask func(prompt, def string) string, stdout io.Writer, log *slog.Logger) error {
 	ws := filepath.Join(top, ".atlas")
 	d, err := bootstrap.DiscoverRepository(top)
 	if err != nil {
+		return err
+	}
+	origin := d.Repositories[0].Remote
+	if err := reg.claim(string(name), origin); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s is one git Repository (%s); the in-Repository Map lives at %s\n", top, d.Repositories[0].Remote, ws)
@@ -233,17 +253,55 @@ func setupInRepository(top string, name domain.WorkspaceName, harnessArg string,
 	if err != nil {
 		return err
 	}
+	entry := registryEntry{Name: string(name), Home: origin, Path: ".atlas", Root: scanRoot}
+	if err := listAndInstall(home, entry, ws, ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg), stdout, log); err != nil {
+		return err
+	}
 	summary, scanErr := scan.RunWithSummary(scanRoot, ws, log, scanDeps())
 	if scanErr != nil {
 		return scanFailureError{err: scanErr, summary: summary}
 	}
-
-	installArgs := []string{"--harness", ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg)}
-	if err := installOrNote(installArgs, stdout, log); err != nil {
-		return err
-	}
 	fmt.Fprintf(stdout, "\nWorkspace %s: %s (in-Repository Map, versioned with the Repository; commit it yourself)\n", name, ws)
 	renderScanSummary(stdout, summary)
+	return nil
+}
+
+// listAndInstall records the Workspace in the Workspace list and installs the skill. Setup
+// runs it before the scan, so a scan that stops (for example on a missing clone) still leaves
+// the Workspace reachable and no v0.16 skill pointing at a Map folder that has moved.
+func listAndInstall(home string, e registryEntry, ws, harnesses string, stdout io.Writer, log *slog.Logger) error {
+	if err := recordWorkspace(home, e, ws, ws); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "listed", e.Name, "in", registryFile(home))
+	return installOrNote([]string{"--harness", harnesses}, stdout, log)
+}
+
+// moveLegacyMapFolder moves a v0.16 Map folder from ~/.atlas/<name>/<name> up to
+// ~/.atlas/<name>, keeping its git history, before setup writes there. It refuses when the
+// parent holds anything else, so nothing is overwritten or swallowed by the new repository.
+func moveLegacyMapFolder(legacy, ws string, stdout io.Writer) error {
+	if _, err := os.Stat(filepath.Join(legacy, "workspace.yaml")); err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(ws)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 {
+		return fmt.Errorf("cannot move the Map from %s up to %s: %s holds other files; move or remove them, then run setup again", legacy, ws, ws)
+	}
+	tmp := ws + ".moving"
+	if err := os.Rename(legacy, tmp); err != nil {
+		return err
+	}
+	if err := os.Remove(ws); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, ws); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "moved the Map from %s to %s\n", legacy, ws)
 	return nil
 }
 

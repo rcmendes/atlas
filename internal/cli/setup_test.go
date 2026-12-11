@@ -41,14 +41,17 @@ func TestSetupYesLeavesAScannedLocalMapAndAnInstalledSkill(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	ws := filepath.Join(home, ".atlas", "acme")
 	for _, f := range []string{"workspace.yaml", "map.json", ".git"} {
 		if _, err := os.Stat(filepath.Join(ws, f)); err != nil {
 			t.Errorf("setup did not leave %s: %v", f, err)
 		}
 	}
-	if !strings.Contains(read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")), "~/.atlas/acme/acme") {
-		t.Error("skill is not wired to the Workspace folder")
+	if _, err := os.Stat(filepath.Join(home, ".claude/skills/atlas/SKILL.md")); err != nil {
+		t.Error("skill not installed:", err)
+	}
+	if e := workspaceList(t, home)["acme"]; e.Home != ws || e.Root != root {
+		t.Errorf("Workspace list entry = %+v; want home %s and root %s", e, ws, root)
 	}
 	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich"} {
 		if !strings.Contains(out, want) {
@@ -69,7 +72,7 @@ func TestSetupWithoutAnyHarnessKeepsWorkspaceAndExitsZeroWithNextStep(t *testing
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "acme", "map.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "map.json")); err != nil {
 		t.Errorf("Map not written: %v", err)
 	}
 	if !strings.Contains(out, "atlas install --harness") {

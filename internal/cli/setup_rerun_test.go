@@ -28,15 +28,15 @@ func TestSetupRerunUpdatesInPlaceAndKeepsTheRemoteMap(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("re-run, exit %d: %s %s", code, out, errOut)
 	}
-	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	ws := filepath.Join(home, ".atlas", "acme")
 	if !strings.Contains(read(t, filepath.Join(ws, "workspace.yaml")), "shipping") {
 		t.Error("re-run did not update workspace.yaml")
 	}
 	if got, want := git(t, ws, "rev-parse", "HEAD"), git(t, bare, "rev-parse", "refs/heads/main"); got != want {
 		t.Errorf("remote Map is behind the local one: %s vs %s", want, got)
 	}
-	if !strings.Contains(read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")), remote) {
-		t.Error("skill lost the Map remote on re-run")
+	if got := workspaceList(t, home)["acme"].Home; got != remote {
+		t.Errorf("Workspace list entry lost the Map remote on re-run: %q", got)
 	}
 	if n := strings.Count(git(t, ws, "log", "--oneline"), "\n") + 1; n != 2 {
 		t.Errorf("want 2 commits (initial + refresh), got %d", n)
@@ -49,7 +49,7 @@ func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code != 0 {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
-	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	ws := filepath.Join(home, ".atlas", "acme")
 	file := filepath.Join(ws, "workspace.yaml")
 	// Hand edits: a comment inside the list and an exclude.
 	edited := strings.Replace(read(t, file), "  - git@github.com:acme/orders.git\n",
@@ -80,7 +80,7 @@ func TestSetupRerunKeepsAndFlagsARepositoryWithNoClone(t *testing.T) {
 	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code != 0 {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
-	file := filepath.Join(home, ".atlas", "acme", "acme", "workspace.yaml")
+	file := filepath.Join(home, ".atlas", "acme", "workspace.yaml")
 	edited := strings.Replace(read(t, file), "repositories:\n", "repositories:\n  - git@github.com:acme/legacy.git\n", 1)
 	write(t, file, edited)
 
@@ -127,7 +127,7 @@ func TestSetupInteractiveEnterTakesEveryDefault(t *testing.T) {
 			t.Errorf("output lacks the %q decision:\n%s", want, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "acme", "map.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "map.json")); err != nil {
 		t.Error(err)
 	}
 }

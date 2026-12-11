@@ -147,7 +147,7 @@ func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 	}
 }
 
-func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndUpdatesSkill(t *testing.T) {
+func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList(t *testing.T) {
 	ws := wsFolder(t)
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
@@ -155,9 +155,7 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndUpdatesSkill(t *testing.
 		t.Fatalf("%s %s", out, errOut)
 	}
 	t.Setenv("HOME", home)
-	if code, out := runInstall(t, home, "--map", "git@github.com:acme/old-map.git", "--workspace", "work"); code != 0 {
-		t.Fatal(out)
-	}
+	write(t, filepath.Join(home, ".atlas", "workspaces.yaml"), "workspaces:\n  - name: work\n    home: "+ws+"\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n")
 	// A second commit exists only locally; the later push must carry the whole history.
 	write(t, filepath.Join(ws, "INDEX.md"), "# Map\n")
 	git(t, ws, "add", ".")
@@ -170,9 +168,8 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndUpdatesSkill(t *testing.
 	if n := git(t, filepath.Dir(remote), "-C", remote, "rev-list", "--count", "main"); n != "2" {
 		t.Errorf("remote should hold both commits, has %s", n)
 	}
-	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
-	if !strings.Contains(skill, remote) {
-		t.Errorf("skill config should now use the remote URL:\n%s", skill)
+	if got := workspaceList(t, home)["work"].Home; got != "file://localhost"+remote {
+		t.Errorf("Workspace list entry should now use the remote URL, has %q", got)
 	}
 	// Re-running init is idempotent: no extra commit, still one remote.
 	code, out, errOut = runCLI([]string{"map", "init", "--workspace", ws, "--remote", remote}, "yes\n")

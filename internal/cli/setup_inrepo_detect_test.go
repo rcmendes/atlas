@@ -49,7 +49,7 @@ func TestSetupFolderOfClonesInsideAGitWorkTreeStaysDedicated(t *testing.T) {
 	if !strings.Contains(out, "Found 2 repositories") {
 		t.Errorf("sibling clones were not discovered:\n%s", out)
 	}
-	ws := filepath.Join(home, ".atlas", "code", "code")
+	ws := filepath.Join(home, ".atlas", "code")
 	if _, err := os.Stat(filepath.Join(ws, "map.json")); err != nil {
 		t.Error("dedicated Map was not written:", err)
 	}

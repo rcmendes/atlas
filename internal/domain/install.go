@@ -32,8 +32,13 @@ func WorkspaceNameFrom(s string) (WorkspaceName, error) {
 	return WorkspaceName(s), nil
 }
 
-// DefaultWorkspaceDir is the one default Workspace location shared by the CLI and the skill:
-// ~/.atlas/<name>/<name> for a Workspace named <name>.
+// DefaultWorkspaceDir is the one Map folder location per Workspace, shared by the CLI and the
+// skill: ~/.atlas/<name>, whether setup created the Map there or the skill cloned it (ADR-0010).
 func DefaultWorkspaceDir(home string, name WorkspaceName) string {
-	return filepath.Join(home, ".atlas", string(name), string(name))
+	return filepath.Join(home, ".atlas", string(name))
+}
+
+// LegacyWorkspaceDir is the v0.16 location ~/.atlas/<name>/<name>, which setup moves up.
+func LegacyWorkspaceDir(home string, name WorkspaceName) string {
+	return filepath.Join(DefaultWorkspaceDir(home, name), string(name))
 }

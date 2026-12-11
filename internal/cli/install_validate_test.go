@@ -10,34 +10,6 @@ import (
 	"testing"
 )
 
-func TestInstallValidatesAResolvingMapURLBeforeWritingConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old := runCmd
-	t.Cleanup(func() { runCmd = old })
-	var checked []string
-	runCmd = func(name string, args ...string) error {
-		if name == "git" && len(args) > 0 && args[0] == "ls-remote" {
-			checked = append(checked, strings.Join(args, " "))
-		}
-		return nil
-	}
-
-	var out strings.Builder
-	if err := install([]string{"--map", "git@github.com:acme/map.git", "--workspace", "work"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
-		t.Fatal(err)
-	}
-	if len(checked) != 1 || checked[0] != "ls-remote git@github.com:acme/map.git" {
-		t.Fatalf("want one ls-remote validation before writing, got %v", checked)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".claude/skills/atlas/SKILL.md")); err != nil {
-		t.Fatal("resolving URL was not written:", err)
-	}
-}
-
 func TestInstallRegistrationRejectsAMapURLThatDoesNotResolveBeforeWritingRegistry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -81,7 +53,7 @@ func TestInstallRejectsAMapURLThatDoesNotResolveBeforeWritingConfig(t *testing.T
 	}
 
 	var out strings.Builder
-	err := install([]string{"--map", "git@github.com:acme/teamigo-hub.git", "--workspace", "work"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := install([]string{"--map", "git@github.com:acme/teamigo-hub.git"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil {
 		t.Fatal("want install to reject a Map URL that git ls-remote cannot resolve")
 	}
