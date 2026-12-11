@@ -30,7 +30,8 @@ func TestProfileCallsMessagesAPIAndUnfencesJSON(t *testing.T) {
 	if err != nil || string(out) != `{"purpose":"p"}` {
 		t.Fatal(string(out), err)
 	}
-	if gotKey != "test-key" || !strings.Contains(gotBody, `"model":"some-model"`) || !strings.Contains(gotBody, "a/b") {
+	// 16000 leaves room for adaptive thinking, which counts against max_tokens, before the profile JSON.
+	if gotKey != "test-key" || !strings.Contains(gotBody, `"model":"some-model"`) || !strings.Contains(gotBody, `"max_tokens":16000`) || !strings.Contains(gotBody, "a/b") {
 		t.Fatal(gotKey, gotBody)
 	}
 }

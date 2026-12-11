@@ -147,6 +147,19 @@ func TestDoctorFailsWhenGitIsMissing(t *testing.T) {
 	}
 }
 
+func TestDoctorChecksTheKeyOnlyWhenWorkspaceYamlConfiguresEnrichment(t *testing.T) {
+	healthy(t, "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	if out, err := runDoctor(t); err != nil || strings.Contains(out, "Enrichment API key") {
+		t.Errorf("no enrichment block is Agent mode, not a failure: %v\n%s", err, out)
+	}
+	healthy(t, "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  model: claude-opus-5-5\n")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	if out, err := runDoctor(t); err == nil || !strings.Contains(out, "export ANTHROPIC_API_KEY") {
+		t.Errorf("a model-only block needs the default key: %v\n%s", err, out)
+	}
+}
+
 func TestDoctorFailsWhenEnrichmentIsConfiguredWithoutItsKey(t *testing.T) {
 	healthy(t, "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: m\n  api_key_env: ATLAS_DOCTOR_TEST_KEY\n")
 	t.Setenv("ATLAS_DOCTOR_TEST_KEY", "")

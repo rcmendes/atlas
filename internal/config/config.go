@@ -74,18 +74,12 @@ func Load(dir string) (Workspace, error) {
 		}
 		w.RequirementPattern = re
 	}
-	if e := doc.Enrichment; e.Provider != "" || e.Model != "" || e.APIKeyEnv != "" {
-		if e.Provider != "anthropic" {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: enrichment.provider: %q is not supported (use anthropic)", e.Provider)
-		}
-		if strings.TrimSpace(e.Model) == "" {
-			return Workspace{}, errors.New("invalid workspace.yaml: enrichment.model: required")
-		}
-		if e.APIKeyEnv == "" {
-			e.APIKeyEnv = "ANTHROPIC_API_KEY"
-		}
-		w.Enrichment = Enrichment{Provider: e.Provider, Model: e.Model, APIKeyEnv: e.APIKeyEnv}
+	// Every key is optional: Enrichment.Effective fills in the provider, model and key variable.
+	if e := doc.Enrichment; e.Provider != "" && e.Provider != "anthropic" {
+		return Workspace{}, fmt.Errorf("invalid workspace.yaml: enrichment.provider: %q is not supported (use anthropic)", e.Provider)
 	}
+	e := doc.Enrichment
+	w.Enrichment = Enrichment{Provider: e.Provider, Model: strings.TrimSpace(e.Model), APIKeyEnv: e.APIKeyEnv}
 	for i, p := range doc.Exclude {
 		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
 		if p == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") {

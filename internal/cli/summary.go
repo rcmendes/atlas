@@ -46,5 +46,10 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	if s.UnitsMissingProfile == 1 {
 		need = "1 Unit lacks a Unit profile"
 	}
-	fmt.Fprintf(w, "Next step: run /atlas-enrich in your agent, or `atlas enrich run`; %s.\n", need)
+	// Setup never enriches on its own: API mode costs money, so it is only suggested when the key is set.
+	step := "run /atlas-enrich in your agent"
+	if e := s.Enrichment.Effective(); os.Getenv(e.APIKeyEnv) != "" {
+		step = "run `atlas enrich run` (API mode, " + e.APIKeyEnv + " is set)"
+	}
+	fmt.Fprintf(w, "Next step: %s; %s.\n", step, need)
 }

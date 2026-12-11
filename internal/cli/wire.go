@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -41,14 +40,13 @@ var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRe
 	return ghpr.Reader{}.MergedPullRequests(name, base)
 }
 
-// newProvider is a variable so tests can supply a fake provider; the API key comes from the environment.
+// newProvider is a variable so tests can supply a fake provider; the API key comes from the
+// environment, and workspace.yaml's enrichment block only overrides the defaults.
 var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
-	if e.Provider == "" {
-		return nil, errors.New("no enrichment provider: set enrichment.provider and enrichment.model in workspace.yaml")
-	}
+	e = e.Effective()
 	key := os.Getenv(e.APIKeyEnv)
 	if key == "" {
-		return nil, fmt.Errorf("environment variable %s is not set", e.APIKeyEnv)
+		return nil, fmt.Errorf("environment variable %s is not set: export it for API-mode Enrichment, or run /atlas-enrich in your agent (Agent mode)", e.APIKeyEnv)
 	}
 	return anthropic.Of(e.Model, key, "")
 }

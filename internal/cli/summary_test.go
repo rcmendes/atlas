@@ -105,6 +105,7 @@ func TestScanSummaryStaysOutOfPipedStderr(t *testing.T) {
 
 func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 	withTerminalStderr(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	root, ws := summaryFixture(t)
 	var stderr bytes.Buffer
 	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
@@ -115,11 +116,27 @@ func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 	for _, want := range []string{
 		"Repository", "Units found", "Components", "Warnings",
 		"acme/orders", "1",
-		"Next step:", "/atlas-enrich", "atlas enrich run", "1 Unit lacks a Unit profile",
+		"Next step:", "/atlas-enrich", "1 Unit lacks a Unit profile",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "atlas enrich run") {
+		t.Errorf("with no API key the next step is Agent mode only:\n%s", out)
+	}
+}
+
+func TestScanNextStepIsAPIModeWhenTheKeyIsSet(t *testing.T) {
+	withTerminalStderr(t)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	root, ws := summaryFixture(t)
+	var stderr bytes.Buffer
+	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	if out := stderr.String(); !strings.Contains(out, "Next step: run `atlas enrich run`") || strings.Contains(out, "/atlas-enrich") {
+		t.Errorf("with ANTHROPIC_API_KEY set the next step is API mode:\n%s", out)
 	}
 }
 

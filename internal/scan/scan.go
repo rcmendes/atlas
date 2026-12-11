@@ -46,6 +46,8 @@ type RepositorySummary struct {
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
+	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
+	Enrichment core.Enrichment
 }
 
 // Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
@@ -156,6 +158,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	}
 	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
 	summary.Repositories = rows
+	summary.Enrichment = cfg.Enrichment
 	for _, u := range units {
 		i, ok := rowOf[u.Repository]
 		if !ok {
