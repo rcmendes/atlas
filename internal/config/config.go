@@ -30,7 +30,7 @@ func Load(dir string) (Workspace, error) {
 		if st, statErr := os.Stat(dir); statErr != nil || !st.IsDir() {
 			return Workspace{}, fmt.Errorf("workspace folder %s does not exist: check the path passed to --workspace", dir)
 		}
-		return Workspace{}, fmt.Errorf("workspace.yaml not found in %s: run `atlas init --root %s` or create it; see README Workspace section", dir, dir)
+		return Workspace{}, fmt.Errorf("workspace.yaml not found in %s: create the Workspace with `atlas setup <folder of clones>`, or `atlas setup <repository>` for an In-Repository Map", dir)
 	} else if err != nil {
 		return Workspace{}, err
 	}

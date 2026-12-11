@@ -25,6 +25,11 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	if err := run(args, stdin, stdout, stderr, log); err != nil {
+		var help helpError
+		if errors.As(err, &help) {
+			fmt.Fprint(stdout, help.text)
+			return 0
+		}
 		fmt.Fprintln(stderr, err)
 		var failure scanFailureError
 		if errors.As(err, &failure) && stderrIsTerminal(stderr) {
@@ -49,17 +54,70 @@ var (
 	errNoMap = enrich.ErrNoMap
 )
 
+// commandList is what bare `atlas`, `atlas -h` and `atlas help` print.
+const commandList = `usage: atlas <command> [flags]; run atlas <command> -h for its flags
+
+  atlas setup <root>   set up a Workspace: write workspace.yaml, scan, list it, install the skill
+  atlas scan           scan the Workspace's clones and write the Map
+  atlas enrich         write Unit profiles: pending and apply (Agent mode), run (API mode)
+  atlas install        install the atlas skill; --map lists a Map kept elsewhere
+  atlas init           write workspace.yaml from a folder of clones or one Repository
+  atlas map init       make the Map folder a git repository, local or published
+  atlas repos          list the Workspace's Repository remote URLs (for CI)
+  atlas benchmark      measure Discovery quality on past Requirements
+  atlas doctor         check the install and print a fix per failure
+  atlas version        print the release version and commit
+`
+
+// helpError carries one command's help, asked for with -h or --help; RunIO prints it on
+// stdout and exits 0.
+type helpError struct{ text string }
+
+func (e helpError) Error() string { return e.text }
+
+func isHelp(arg string) bool { return arg == "-h" || arg == "-help" || arg == "--help" }
+
+// newFlagSet returns a quiet flag set: parseArgs reports errors and help itself.
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+// parseArgs parses args into fs. -h or --help returns a helpError with the command's usage
+// lines and flags; any other parse error is errUsage.
+func parseArgs(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		var b strings.Builder
+		for _, l := range strings.Split(errUsage.Error(), "\n") {
+			l = strings.TrimPrefix(strings.TrimSpace(l), "usage: ")
+			if l == "atlas "+fs.Name() || strings.HasPrefix(l, "atlas "+fs.Name()+" ") {
+				b.WriteString("usage: " + l + "\n")
+			}
+		}
+		b.WriteString("\nflags:\n")
+		fs.SetOutput(&b)
+		fs.PrintDefaults()
+		fs.SetOutput(io.Discard)
+		return helpError{b.String()}
+	}
+	if err != nil {
+		return errUsage
+	}
+	return nil
+}
+
 // parseFlags parses the --workspace flag (plus any extra the caller registers) and returns its absolute path.
 // Any parse error is reported as usage.
 func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.FlagSet, string, error) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet(name)
 	ws := fs.String("workspace", ".", "Workspace folder")
 	if extra != nil {
 		extra(fs)
 	}
-	if err := fs.Parse(args); err != nil {
-		return nil, "", errUsage
+	if err := parseArgs(fs, args); err != nil {
+		return nil, "", err
 	}
 	wsAbs, err := filepath.Abs(*ws)
 	return fs, wsAbs, err
@@ -69,13 +127,15 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 // omitted the Workspace folder is ~/.atlas/<name>/<name>, with <name> from --name or the
 // root folder's name.
 func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err error) {
-	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet("scan")
 	root := fs.String("root", "", "folder holding a clone of each Repository")
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
 	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
 	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*root == "" && *wsArg == "" && *nameArg == "") {
+	if err := parseArgs(fs, args); err != nil {
+		return "", "", false, err
+	}
+	if fs.NArg() > 0 || (*root == "" && *wsArg == "" && *nameArg == "") {
 		return "", "", false, errUsage
 	}
 	// An empty rootAbs means the caller infers it from the Workspace folder's host Repository.
@@ -108,6 +168,9 @@ func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err erro
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
 	switch {
+	case len(args) == 0 || isHelp(args[0]) || args[0] == "help":
+		fmt.Fprint(stdout, commandList)
+		return nil
 	case len(args) > 0 && args[0] == "version":
 		version(stdout)
 		return nil
@@ -154,10 +217,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		rest := args[2:]
 		unit := ""
 		if args[1] == "apply" {
-			if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			switch {
+			case len(rest) != 0 && !strings.HasPrefix(rest[0], "-"):
+				unit, rest = rest[0], rest[1:]
+			case len(rest) == 0 || !isHelp(rest[0]):
 				return errUsage
 			}
-			unit, rest = rest[0], rest[1:]
 		}
 		var sel enrich.Selection
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {

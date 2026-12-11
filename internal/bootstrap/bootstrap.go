@@ -239,7 +239,7 @@ func Render(d Discovery) string {
 	b.WriteString("\n# Optional: recognize Requirement IDs in commits and pull requests.\n")
 	b.WriteString("# requirements:\n#   pattern: 'REQ-\\d+'\n")
 	b.WriteString("\n# Optional: headless API-mode Enrichment.\n")
-	b.WriteString("# enrichment:\n#   provider: anthropic\n#   model: claude-sonnet-4-5\n#   api_key_env: ANTHROPIC_API_KEY\n")
+	b.WriteString("# enrichment:\n#   provider: anthropic\n#   model: claude-sonnet-5-5\n#   api_key_env: ANTHROPIC_API_KEY\n")
 	return b.String()
 }
 

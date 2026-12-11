@@ -22,8 +22,7 @@ import (
 // same code its own command runs, so every piece also works alone; setup only decides the
 // defaults and asks about them. Re-running converges on the same result.
 func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
-	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet("setup")
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
 	mapArg := fs.String("map", "", "publish the Map to this existing remote URL")
 	local := fs.Bool("local", false, "keep the Map local, with no remote")
@@ -95,7 +94,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if len(d.InternalOrgs) != 0 {
 		fmt.Fprintf(stdout, "Internal orgs: %s\n", strings.Join(d.InternalOrgs, ", "))
 	}
-	if !strings.EqualFold(ask("Write "+filepath.Join(ws, "workspace.yaml")+" from these? (y/n)", "y"), "y") {
+	if !confirmed(ask("Write "+filepath.Join(ws, "workspace.yaml")+" from these? (y/n)", "y")) {
 		return errors.New("aborted: no files were written")
 	}
 
@@ -111,16 +110,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return err
 	}
 
-	if cfg, err := config.Load(ws); err == nil && cfg.RequirementPattern == nil {
-		if p, ok := detectRequirementPattern(rootAbs, cfg.Repositories); ok {
-			fmt.Fprintln(stdout, "Detected "+describeProposal(p))
-			if strings.EqualFold(ask("Add it to "+filepath.Join(ws, "workspace.yaml")+"? (y/n)", "y"), "y") {
-				if err := writeRequirementPattern(ws, p.Pattern); err != nil {
-					fmt.Fprintln(stdout, "not written:", err)
-				}
-			}
-		}
-	}
+	proposeRequirementPattern(rootAbs, ws, ask, stdout)
 
 	entry := registryEntry{Name: string(name), Home: ws, Path: ".", Root: rootAbs}
 	if u := maprepo.RemoteURL(ws); u != "" {
@@ -186,8 +176,8 @@ func parseSetupRoot(fs *flag.FlagSet, args []string) (string, error) {
 			root, args = args[0], args[1:]
 			continue
 		}
-		if err := fs.Parse(args); err != nil {
-			return "", errUsage
+		if err := parseArgs(fs, args); err != nil {
+			return "", err
 		}
 		args = fs.Args()
 	}
@@ -240,7 +230,7 @@ func setupInRepository(home string, reg registry, top string, name domain.Worksp
 		return err
 	}
 	fmt.Fprintf(stdout, "%s is one git Repository (%s); the in-Repository Map lives at %s\n", top, d.Repositories[0].Remote, ws)
-	if !strings.EqualFold(ask("Write "+filepath.Join(ws, "workspace.yaml")+" for this Repository? (y/n)", "y"), "y") {
+	if !confirmed(ask("Write "+filepath.Join(ws, "workspace.yaml")+" for this Repository? (y/n)", "y")) {
 		return errors.New("aborted: no files were written")
 	}
 
@@ -253,6 +243,7 @@ func setupInRepository(home string, reg registry, top string, name domain.Worksp
 	if err != nil {
 		return err
 	}
+	proposeRequirementPattern(scanRoot, ws, ask, stdout)
 	entry := registryEntry{Name: string(name), Home: origin, Path: ".atlas", Root: scanRoot}
 	if err := listAndInstall(home, entry, ws, ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg), stdout, log); err != nil {
 		return err
@@ -303,6 +294,31 @@ func moveLegacyMapFolder(legacy, ws string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "moved the Map from %s to %s\n", legacy, ws)
 	return nil
+}
+
+// confirmed reads a y/n answer: y or yes in any case.
+func confirmed(answer string) bool {
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "y" || a == "yes"
+}
+
+// proposeRequirementPattern offers the Requirement ID pattern found in the clones' history
+// when workspace.yaml sets none, and writes it on a yes.
+func proposeRequirementPattern(root, ws string, ask func(prompt, def string) string, stdout io.Writer) {
+	cfg, err := config.Load(ws)
+	if err != nil || cfg.RequirementPattern != nil {
+		return
+	}
+	p, ok := detectRequirementPattern(root, cfg.Repositories)
+	if !ok {
+		return
+	}
+	fmt.Fprintln(stdout, "Detected "+describeProposal(p))
+	if confirmed(ask("Add it to "+filepath.Join(ws, "workspace.yaml")+"? (y/n)", "y")) {
+		if err := writeRequirementPattern(ws, p.Pattern); err != nil {
+			fmt.Fprintln(stdout, "not written:", err)
+		}
+	}
 }
 
 func firstNonEmpty(ss ...string) string {

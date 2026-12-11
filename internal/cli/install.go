@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,13 +20,15 @@ func (e errNoHarness) Error() string { return "no supported harness found under 
 // install writes the atlas skill and /atlas-enrich command into each harness found under the
 // home folder. With --map it first lists a Map home kept elsewhere in the Workspace list.
 func install(args []string, stdout io.Writer, log *slog.Logger) error {
-	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet("install")
 	mapArg := fs.String("map", "", "Map home to list in the Workspace list: a git URL or an absolute folder")
 	pathArg := fs.String("path", "", "with --map: the Map folder inside its home (default: the root, for a dedicated Map repository)")
 	nameArg := fs.String("name", "", "with --map: the Workspace name (default: from the URL or --path)")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	if err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
 		return errUsage
 	}
 	mapHome := strings.TrimSpace(*mapArg)
