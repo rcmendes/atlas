@@ -61,12 +61,16 @@ func TestMissingWorkspaceYamlExplainsTheFix(t *testing.T) {
 	for _, want := range []string{
 		"workspace.yaml",
 		dir,
-		"atlas init --root " + dir,
-		"README",
+		"atlas setup <folder of clones>",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("error %q missing %q", msg, want)
 		}
+	}
+	// It used to suggest `atlas init --root <this folder>`, which is not a folder of clones,
+	// and to cite a README section that does not exist.
+	if strings.Contains(msg, "--root "+dir) || strings.Contains(msg, "README") {
+		t.Fatalf("error %q gives a wrong next step", msg)
 	}
 }
 

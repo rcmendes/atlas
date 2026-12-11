@@ -2,7 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"flag"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,8 +34,7 @@ func benchmark(args []string, stdout io.Writer) error {
 			rest = rest[1:]
 		}
 	}
-	fs := flag.NewFlagSet("benchmark", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet("benchmark")
 	ws := fs.String("workspace", ".", "Workspace folder holding the Map")
 	out := fs.String("out", "", "folder for the Map with the Requirements hidden")
 	answers := fs.String("answers", "", "JSON file of Discovery answers by Requirement ID")
@@ -48,7 +47,14 @@ func benchmark(args []string, stdout io.Writer) error {
 		prefixes = append(prefixes, s)
 		return nil
 	})
-	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
+	if err := parseArgs(fs, rest); err != nil {
+		var help helpError
+		if errors.As(err, &help) {
+			return err
+		}
+		return fmt.Errorf("%s", benchmarkUsage)
+	}
+	if fs.NArg() > 0 {
 		return fmt.Errorf("%s", benchmarkUsage)
 	}
 	wsAbs, _ := filepath.Abs(*ws)

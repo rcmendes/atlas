@@ -210,3 +210,19 @@ func TestInstallScriptHintsWhenPrefixNotOnPath(t *testing.T) {
 		t.Fatalf("want a PATH hint naming %s, got\n%s", dir, out)
 	}
 }
+
+func TestInstallScriptPrintsTheExactProfileLineForTheShell(t *testing.T) {
+	release := t.TempDir()
+	bin := fakeWeb(t, release, []string{"darwin_arm64"})
+	for shell, profile := range map[string]string{"/bin/zsh": "/.zshrc", "/usr/local/bin/bash": "/.bashrc", "/usr/bin/fish": "your shell profile"} {
+		out, err := runInstall(t, bin, "FAKE_OS=Darwin", "FAKE_MACHINE=arm64", "SHELL="+shell)
+		if err != nil {
+			t.Fatalf("install failed: %v\n%s", err, out)
+		}
+		_, binary := installedBinary(t, out)
+		want := `echo 'export PATH="` + filepath.Dir(binary) + `:$PATH"' >> `
+		if !strings.Contains(out, want) || !strings.Contains(out, profile) {
+			t.Errorf("%s: want %q into %s, got\n%s", shell, want, profile, out)
+		}
+	}
+}

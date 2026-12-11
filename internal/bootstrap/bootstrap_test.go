@@ -52,6 +52,9 @@ func TestRenderLeavesOptionalBlocksAsComments(t *testing.T) {
 	if strings.Contains(got, "\nrequirements:\n") || strings.Contains(got, "\nenrichment:\n") {
 		t.Fatalf("optional blocks must stay commented:\n%s", got)
 	}
+	if !strings.Contains(got, "#   model: claude-sonnet-5-5\n") {
+		t.Errorf("the enrichment example should suggest the current Sonnet model:\n%s", got)
+	}
 }
 
 func TestMergeProposesInternalAndKnowledgeOnlyWhenAbsent(t *testing.T) {

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,14 +59,16 @@ The folder is still a git repository, so changes stay reviewable and atlas scan 
 Add a remote later with: atlas map init --remote <url>`
 
 func mapInit(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
-	fs := flag.NewFlagSet("map init", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlagSet("map init")
 	ws := fs.String("workspace", ".", "Workspace folder that becomes the Map repository")
 	local := fs.Bool("local", false, "Keep the Map local: git history, no remote")
 	remote := fs.String("remote", "", "Push the Map to this existing remote URL")
 	github := fs.String("github", "", "Create the GitHub repository <owner>/<name> with gh and push")
 	yes := fs.Bool("yes", false, "Skip the publish confirmation (the explicit yes, for scripts and CI)")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	if err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
 		return errUsage
 	}
 	modes := 0

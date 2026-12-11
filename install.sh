@@ -60,8 +60,14 @@ echo "install: atlas installed to $PREFIX/atlas"
 case ":$PATH:" in
 *":$PREFIX:"*) ;;
 *)
-	echo "install: note: $PREFIX is not on PATH in this shell."
-	echo "install: add it permanently, then verify with: atlas doctor"
-	echo "install:   export PATH=\"$PREFIX:\$PATH\""
+	# The same line atlas doctor prints: the profile file follows the login shell.
+	case "${SHELL##*/}" in
+	zsh) profile="$HOME/.zshrc" ;;
+	bash) profile="$HOME/.bashrc" ;;
+	*) profile="your shell profile" ;;
+	esac
+	echo "install: note: $PREFIX is not on PATH in this shell. Add it permanently with:"
+	echo "install:   echo 'export PATH=\"$PREFIX:\$PATH\"' >> $profile"
+	echo "install: then open a new shell and verify with: atlas doctor"
 	;;
 esac
