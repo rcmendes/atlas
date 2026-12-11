@@ -385,3 +385,32 @@ func TestInstallMapRejectsAMapWithoutWorkspaceYaml(t *testing.T) {
 		t.Error("registered a Workspace that has no Map")
 	}
 }
+
+func TestInstallNameFlagNamesTheWorkspaceOfAnInRepositoryMap(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	mapDir := filepath.Join(home, ".atlas", "teramigo", "teramigo-hub", "atlas")
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/hub.git", "--workspace", mapDir, "--name", "teramigo")
+	if code != 0 {
+		t.Fatal(out)
+	}
+	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
+	for _, want := range []string{"Workspace: `teramigo`", "Workspace folder: `~/.atlas/teramigo/teramigo-hub/atlas`"} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("skill lacks %q:\n%s", want, skill)
+		}
+	}
+}
+
+func TestInstallWithoutNameDoesNotCallAnInRepositoryMapFolderTheWorkspace(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	mapDir := filepath.Join(home, ".atlas", "teramigo", "teramigo-hub", "atlas")
+	code, out := runInstall(t, home, "--map", "git@github.com:acme/hub.git", "--workspace", mapDir)
+	if code != 0 {
+		t.Fatal(out)
+	}
+	if skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md")); !strings.Contains(skill, "Workspace: `teramigo-hub`") {
+		t.Error("skill still names the in-repository folder as the Workspace:\n" + skill)
+	}
+}
