@@ -212,6 +212,7 @@ func workspaceChecks(dir string) []checkResult {
 	}
 	out := []checkResult{{name: name, ok: true, detail: fmt.Sprintf("workspace.yaml valid, %d repositories", len(ws.Repositories))}}
 	out = append(out, repositoryClonesCheck(dir, ws))
+	out = append(out, requirementPatternCheck(dir, ws)...)
 	if e := ws.Enrichment; e.Provider != "" && os.Getenv(e.APIKeyEnv) == "" {
 		out = append(out, checkResult{name: "Enrichment API key", fix: "export " + e.APIKeyEnv + " (workspace.yaml selects API-mode Enrichment)"})
 	}
@@ -316,4 +317,24 @@ func configuredMapURL(body string) string {
 
 func configuredWorkspaceFolder(body string) string {
 	return harness.ConfiguredValue(body, "- Workspace folder: `")
+}
+
+// requirementPatternCheck warns when workspace.yaml has no requirements.pattern although the
+// clones' history cites IDs, which leaves Requirement history, and so `atlas benchmark`, empty.
+func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
+	if ws.RequirementPattern != nil {
+		return nil
+	}
+	root, err := inferScanRoot(wsDir)
+	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
+		root, err = recorded, nil
+	}
+	if err != nil {
+		return nil // repositoryClonesCheck already explains the unknown root
+	}
+	p, ok := detectRequirementPattern(root, ws.Repositories)
+	if !ok {
+		return nil
+	}
+	return []checkResult{{name: "Requirement pattern", warn: true, fix: "workspace.yaml sets no requirements.pattern but history shows IDs: " + describeProposal(p) + "; add it under `requirements: pattern:` in " + filepath.Join(wsDir, "workspace.yaml") + " and run `atlas scan`"}}
 }

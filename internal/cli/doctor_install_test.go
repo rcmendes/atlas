@@ -12,6 +12,7 @@ import (
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/ports"
 )
 
 // healthy builds a machine whose blocking doctor checks pass: a Workspace with a scanned local
@@ -592,5 +593,32 @@ func TestDoctorPassesUnitComponentsCheckWhenEveryUnitHasComponents(t *testing.T)
 	out, _ := runDoctor(t)
 	if strings.Contains(out, "Units without Components") && !strings.Contains(out, "pass  Units without Components") {
 		t.Errorf("want a pass line or none:\n%s", out)
+	}
+}
+
+func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
+	healthy(t, "")
+	old := pullRequests
+	pullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) { return nil, errors.New("no access") }
+	defer func() { pullRequests = old }()
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	for _, s := range []string{"acme-1a2b a", "Acme-3c4d b", "acme-5e6f c"} {
+		if out, err := exec.Command("git", "-C", orders, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", s).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	ws := filepath.Join(orders, ".atlas")
+	os.MkdirAll(ws, 0o755)
+	for f, body := range map[string]string{"workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n", "map.json": "{}"} {
+		os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644)
+	}
+
+	out, err := runDoctor(t, "--workspace", ws)
+	if err != nil {
+		t.Fatalf("a warning must not fail doctor: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "warn  Requirement pattern") || !strings.Contains(out, "acme-1a2b") {
+		t.Fatalf("want a warning naming the proposal:\n%s", out)
 	}
 }
