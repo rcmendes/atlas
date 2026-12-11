@@ -574,9 +574,14 @@ func TestDoctorReportsUnitsWithoutComponentsWithAKindSpecificHint(t *testing.T) 
 	if err != nil {
 		t.Fatalf("a Unit without Components must not fail doctor: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Units without Components", "acme/desk", "Tauri", "acme/mobile", "Flutter", "acme/crate", "Rust crate", "acme/misc"} {
+	for _, want := range []string{"Units without Components", "acme/desk", "Tauri", "acme/misc"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"acme/mobile", "acme/crate"} { // Flutter and Rust-crate Units are expected whole (ADR 0008)
+		if strings.Contains(out, not) {
+			t.Errorf("%s must not be warned about:\n%s", not, out)
 		}
 	}
 	if strings.Contains(out, "acme/api") {

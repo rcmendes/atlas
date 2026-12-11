@@ -64,7 +64,7 @@ atlas repos [--workspace <dir>]                   # list the Workspace's Reposit
 atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]  # JSON list of Units needing a Unit profile (Agent mode)
 atlas enrich apply <unit> [--workspace <dir>]     # write one Unit profile from stdin (Agent mode)
 atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]      # headless API-mode Enrichment
-atlas install [--map <url>] --workspace <name|dir> [--harness claude|codex|devin]
+atlas install [--map <url>] --workspace <name|dir> [--name <name>] [--harness claude|codex|devin]
 atlas install --map <url|dir> [--path <folder>]   # register a Map kept outside the current Repository
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
 atlas version                                     # print the release version and commit

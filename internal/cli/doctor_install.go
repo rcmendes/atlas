@@ -237,7 +237,8 @@ func workspaceChecks(dir string) []checkResult {
 
 // componentlessUnitsCheck warns about Units whose profile will have no per-Component sections.
 // The hint comes from the extractors that saw the Unit; no extractor emits Components for Tauri,
-// Flutter or Rust crates (docs/adr/0008).
+// Flutter or Rust crates (docs/adr/0008): Flutter and Rust-crate Units are expected to be whole, so only
+// Tauri apps and Units of other kinds are warned about.
 func componentlessUnitsCheck(dir string) []checkResult {
 	m, ok := mapwriter.Read(dir)
 	if !ok {
@@ -245,8 +246,8 @@ func componentlessUnitsCheck(dir string) []checkResult {
 	}
 	hints := map[string]string{
 		"tauri": "Tauri app: Components are not extracted, so describe its commands and windows in the profile or a Descriptor",
-		"pub":   "Flutter/Dart package: Components are not extracted, so declare feature areas in a Descriptor",
-		"cargo": "Rust crate: Components are not extracted (workspace members are separate Units), so declare modules in a Descriptor",
+		"pub":   "",
+		"cargo": "",
 	}
 	var lines []string
 	for _, u := range m.Units {
@@ -259,6 +260,9 @@ func componentlessUnitsCheck(dir string) []checkResult {
 				hint = hints[e]
 				break
 			}
+		}
+		if hint == "" {
+			continue
 		}
 		lines = append(lines, fmt.Sprintf("%s (%s)", u.Key, hint))
 	}
