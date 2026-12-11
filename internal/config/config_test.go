@@ -88,3 +88,29 @@ func TestMissingWorkspaceDirSaysTheDirDoesNotExist(t *testing.T) {
 		t.Fatalf("unexpected error: %q", msg)
 	}
 }
+
+func TestEnrichmentBlockIsOptionalAndOverridesOnlyWhatItSets(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("")
+	if w, err := config.Load(dir); err != nil || w.Enrichment.Configured() {
+		t.Fatalf("no block: want unconfigured Enrichment, got %+v %v", w.Enrichment, err)
+	}
+	write("enrichment:\n  model: claude-opus-5-5\n")
+	w, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("a model-only block must be valid: %v", err)
+	}
+	if e := w.Enrichment.Effective(); e.Provider != "anthropic" || e.Model != "claude-opus-5-5" || e.APIKeyEnv != "ANTHROPIC_API_KEY" {
+		t.Errorf("Effective() = %+v", e)
+	}
+	write("enrichment:\n  provider: openai\n")
+	if _, err := config.Load(dir); err == nil || !strings.Contains(err.Error(), "enrichment.provider") {
+		t.Errorf("an unsupported provider must still be refused, got %v", err)
+	}
+}

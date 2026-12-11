@@ -19,11 +19,34 @@ type Workspace struct {
 	// Exclude lists Repository-relative paths (prefixes or path.Match globs) Atlas never maps, in every Repository.
 	Exclude     []string
 	Conventions []domain.ConventionRule
-	// Enrichment configures API-mode Enrichment; zero when not configured. The API key is never stored here.
+	// Enrichment holds what workspace.yaml's enrichment block sets; zero when it has none. The
+	// API key is never stored here.
 	Enrichment Enrichment
 }
 
 // Enrichment names the provider and model, and the environment variable that holds the API key.
 type Enrichment struct {
 	Provider, Model, APIKeyEnv string
+}
+
+// DefaultEnrichmentModel is the model API-mode Enrichment uses when workspace.yaml names none:
+// the current Sonnet.
+const DefaultEnrichmentModel = "claude-sonnet-5-5"
+
+// Configured reports whether workspace.yaml has an enrichment block.
+func (e Enrichment) Configured() bool { return e != Enrichment{} }
+
+// Effective fills what workspace.yaml left out, so ANTHROPIC_API_KEY alone selects API mode:
+// Anthropic, DefaultEnrichmentModel and the ANTHROPIC_API_KEY environment variable.
+func (e Enrichment) Effective() Enrichment {
+	if e.Provider == "" {
+		e.Provider = "anthropic"
+	}
+	if e.Model == "" {
+		e.Model = DefaultEnrichmentModel
+	}
+	if e.APIKeyEnv == "" {
+		e.APIKeyEnv = "ANTHROPIC_API_KEY"
+	}
+	return e
 }

@@ -168,7 +168,8 @@ func workspaceChecks(dir string) []checkResult {
 	out := []checkResult{{name: name, ok: true, detail: fmt.Sprintf("workspace.yaml valid, %d repositories", len(ws.Repositories))}}
 	out = append(out, repositoryClonesCheck(dir, ws))
 	out = append(out, requirementPatternCheck(dir, ws)...)
-	if e := ws.Enrichment; e.Provider != "" && os.Getenv(e.APIKeyEnv) == "" {
+	// Without an enrichment block a missing key only means Agent mode, which needs none.
+	if e := ws.Enrichment.Effective(); ws.Enrichment.Configured() && os.Getenv(e.APIKeyEnv) == "" {
 		out = append(out, checkResult{name: "Enrichment API key", fix: "export " + e.APIKeyEnv + " (workspace.yaml selects API-mode Enrichment)"})
 	}
 	if st, err := os.Stat(filepath.Join(dir, "map.json")); err != nil {

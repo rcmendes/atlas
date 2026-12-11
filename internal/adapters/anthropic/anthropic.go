@@ -42,7 +42,8 @@ func Of(model, apiKey, baseURL string) (Provider, error) {
 
 func (p Provider) Profile(ctx context.Context, unitContext []byte) ([]byte, error) {
 	body, _ := json.Marshal(map[string]any{
-		"model": p.model, "max_tokens": 4096, "system": system,
+		// Adaptive thinking, on by default for current models, counts against max_tokens.
+		"model": p.model, "max_tokens": 16000, "system": system,
 		"messages": []map[string]string{{"role": "user", "content": string(unitContext)}},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/v1/messages", bytes.NewReader(body))

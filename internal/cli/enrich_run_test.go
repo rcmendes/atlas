@@ -116,8 +116,14 @@ func TestEnrichRunNeedsProviderConfigAndKeyFromEnv(t *testing.T) {
 	if _, err := newProvider(config.Enrichment{Provider: "anthropic", Model: "m", APIKeyEnv: "ATLAS_TEST_KEY_UNSET"}); err == nil || !strings.Contains(err.Error(), "ATLAS_TEST_KEY_UNSET") {
 		t.Fatal(err)
 	}
-	if _, err := newProvider(config.Enrichment{}); err == nil {
-		t.Fatal("unconfigured provider accepted")
+	// With no enrichment block, ANTHROPIC_API_KEY alone selects API mode.
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	if _, err := newProvider(config.Enrichment{}); err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") || !strings.Contains(err.Error(), "/atlas-enrich") {
+		t.Fatalf("no key: want ANTHROPIC_API_KEY and the Agent-mode alternative named, got %v", err)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	if _, err := newProvider(config.Enrichment{}); err != nil {
+		t.Fatalf("ANTHROPIC_API_KEY alone should be enough: %v", err)
 	}
 	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: nope\n  model: m\n"), 0o644)
 	if code, _, errs := runEnrich(t, ws); code != 1 || !strings.Contains(errs, "enrichment.provider") {

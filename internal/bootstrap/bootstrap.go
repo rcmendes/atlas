@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 )
 
@@ -238,8 +239,8 @@ func Render(d Discovery) string {
 	}
 	b.WriteString("\n# Optional: recognize Requirement IDs in commits and pull requests.\n")
 	b.WriteString("# requirements:\n#   pattern: 'REQ-\\d+'\n")
-	b.WriteString("\n# Optional: headless API-mode Enrichment.\n")
-	b.WriteString("# enrichment:\n#   provider: anthropic\n#   model: claude-sonnet-5-5\n#   api_key_env: ANTHROPIC_API_KEY\n")
+	b.WriteString("\n# API-mode Enrichment (atlas enrich run) needs only ANTHROPIC_API_KEY; these are the\n# defaults. Uncomment a line to override it.\n")
+	b.WriteString("# enrichment:\n#   provider: anthropic\n#   model: " + core.DefaultEnrichmentModel + "\n#   api_key_env: ANTHROPIC_API_KEY\n")
 	return b.String()
 }
 
