@@ -40,20 +40,18 @@ func initWorkspace(args []string, stdout io.Writer) error {
 		return err
 	}
 	result, err := bootstrap.Write(rootAbs, wsAbs, *force)
-	if result.Diff != "" {
-		fmt.Fprint(stdout, result.Diff)
-	}
-	if err != nil {
-		return err
-	}
-	printInitReport(stdout, result)
-	return nil
+	return reportWrite(stdout, result, err)
 }
 
-// writeRepositoryMap is the mono-repo half of atlas init, shared with atlas setup: it writes
-// workspace.yaml for the single Repository at dir and reports every inference on stdout.
+// writeRepositoryMap is the mono-repo half of atlas init: it writes workspace.yaml for the
+// single Repository at dir and reports every inference on stdout.
 func writeRepositoryMap(dir, wsAbs string, force bool, stdout io.Writer) error {
 	result, err := bootstrap.WriteRepository(dir, wsAbs, force)
+	return reportWrite(stdout, result, err)
+}
+
+// reportWrite prints a workspace.yaml write: its diff, then, when it succeeded, every inference.
+func reportWrite(stdout io.Writer, result bootstrap.Result, err error) error {
 	if result.Diff != "" {
 		fmt.Fprint(stdout, result.Diff)
 	}
@@ -77,6 +75,9 @@ func printInitReport(stdout io.Writer, result bootstrap.Result) {
 	}
 	for _, k := range d.Knowledge {
 		fmt.Fprintf(stdout, "proposed knowledge: %s (%s); review workspace.yaml before relying on it\n", k.Remote, strings.Join(k.Indicators, ", "))
+	}
+	for _, m := range result.Missing {
+		fmt.Fprintf(stdout, "%s: no clone found; kept in workspace.yaml: clone it under the root, or remove it from workspace.yaml if it is gone\n", m)
 	}
 	if len(d.Skipped) != 0 {
 		fmt.Fprintln(stdout, "skipped folders:")
