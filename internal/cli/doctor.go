@@ -110,7 +110,7 @@ var runCmd = func(name string, args ...string) error {
 
 // doctor prints one line per check, pass, warn or FAIL with a fix, and returns a non-nil
 // error when any blocking check fails. --workspace limits the Workspace checks to one folder;
-// otherwise every Workspace under ~/.atlas is checked.
+// otherwise every Workspace in the Workspace list whose Map folder is on this machine is checked.
 func doctor(args []string, stdout io.Writer) error {
 	fs, wsArg, err := parseFlags("doctor", args, nil)
 	if err != nil || fs.NArg() > 0 {
@@ -121,9 +121,12 @@ func doctor(args []string, stdout io.Writer) error {
 	if flagSet(fs, "workspace") {
 		wsDirs = []string{wsArg}
 	} else {
-		wsDirs, _ = filepath.Glob(filepath.Join(env.home, ".atlas", "*", "*", "workspace.yaml"))
-		for i, f := range wsDirs {
-			wsDirs[i] = filepath.Dir(f)
+		reg, _ := readRegistry(env.home) // registryChecks reports an unreadable list
+		for _, e := range reg.Workspaces {
+			dir := e.mapFolder(env.home)
+			if _, err := os.Stat(filepath.Join(dir, "workspace.yaml")); err == nil {
+				wsDirs = append(wsDirs, dir)
+			}
 		}
 	}
 	failed := false

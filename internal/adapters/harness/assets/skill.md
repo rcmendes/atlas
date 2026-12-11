@@ -1,43 +1,34 @@
 ---
 name: atlas
-description: Use before planning or scoping work across several Repositories of the {{.Workspace}} Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
+description: Use before planning or scoping work across several Repositories of a Workspace. Reads the Atlas Map to find which Units, Components and Repositories a piece of work touches (Discovery), who uses an Interface or Library unit (Impact analysis), and writes a Scope brief (Scope definition).
 ---
 
 # Atlas
 
-Atlas keeps a Map of the {{.Workspace}} Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history.
+Atlas keeps a Map of a Workspace: Software units, their Components, Interfaces and Relationships, Unit profiles and Requirement history. This skill is not tied to one Workspace: it finds the Map of the Workspace you are working in, from the Repository's own `.atlas/` or from the Workspace list.
 
-## Config
-
-{{if .MapURL}}- Map repository: `{{.MapURL}}`
-{{else}}- Map repository: none (local-only)
-{{end}}- Workspace: `{{.Workspace}}`
-- Workspace folder: `{{.WorkspaceDir}}`
-
-{{if .MapURL}}## Before every Job: pull the Map
+## Before every Job: find the Map
 
 Run once, before any Playbook:
 
 ```sh
-if [ -d {{.WorkspaceDirShell}}/.git ]; then git -C {{.WorkspaceDirShell}} pull --ff-only; else git clone {{.MapURLShell}} {{.WorkspaceDirShell}}; fi
+top=$(git rev-parse --show-toplevel) && test -f "$top/.atlas/workspace.yaml" && echo "Map: $top/.atlas"
 ```
 
-The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level. If the pull fails, say so and stop; never work from a stale or missing Map silently.
-{{else}}## Before every Job: check the local Map
+If it prints a path, that local `.atlas/` always wins: it is the Map folder (call it `<map>`). Read it from the working tree as it is. Never pull, clone or edit it.
 
-This Map is local-only: there is no remote copy or CI refresh.
+If it prints nothing, find the Workspace in the Workspace list, `~/.atlas/workspaces.yaml` (missing: say no Atlas Map was found and stop). Each entry has `name`, `home`, `path`, `repositories` and, on a machine that scans it, `root`:
 
-Run once, before any Playbook:
+1. If the current folder is in a git work tree with an `origin` (`git remote get-url origin`), an entry matches when one of its `repositories` is that origin, ignoring scheme, user, host separator (`:` or `/`) and a trailing `.git`.
+2. If the current folder is not in a git work tree, an entry matches when the current folder is its `root` or inside it (the folder holding the Workspace's clones). Name the Workspace you matched this way in one line. A Repository whose origin no entry lists never matches by `root`.
+3. No entry matches: say no Workspace in `~/.atlas/workspaces.yaml` lists this Repository or folder, suggest `atlas setup <folder of clones>` or `atlas install --map <url|dir>`, and stop. Several match: name them and ask which Workspace to use; do not pick one.
+4. One entry matches. If `home` is an absolute folder, `<map>` is `<home>/<path>` read in place, with no clone or pull. If `path` is not `.`, the entry has a `root`, and `<root>/<host>/<path>/workspace.yaml` exists (`<host>`: the last segment of `home`, without `.git`), the Map is In-Repository and its host is cloned here: `<map>` is `<root>/<host>/<path>`, read in place. Otherwise, if `home` is a git URL, run `if [ -d ~/.atlas/<name>/.git ]; then git -C ~/.atlas/<name> pull --ff-only; else git clone <home> ~/.atlas/<name>; fi`, then `<map>` is `~/.atlas/<name>/<path>`. If the clone or pull fails, say so and stop. Never edit `<map>`.
 
-```sh
-scan_time=$(stat -c %y {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%dT%H:%M:%S' {{.WorkspaceDirShell}}/.atlas-scan 2>/dev/null)
-if [ -n "$scan_time" ]; then printf 'Map last scan: %s\n' "$scan_time"; else echo 'Map scan time unknown'; fi
-```
+`<map>` holds `workspace.yaml`, `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If `map.json` is missing, say so and stop; never work from a missing Map silently. In `INDEX.md`, a Unit's Domain column rolls up its direct Domains and its Components' Domains; the Unit page and `map.json` keep the exact attachment level.
 
-Report the Map's last scan time in one line. `.atlas-scan` carries it as the file modification time, so refreshing the marker never changes otherwise deterministic Map content. If the file is missing or the time is more than 24 hours old, say the local Map is old and include that in Unknowns.
+A folder `home` is a local-only Map with no CI refresh. Report its last scan time in one line: `stat -c %y "<map>/.atlas-scan" 2>/dev/null || stat -f '%Sm' -t '%Y-%m-%dT%H:%M:%S' "<map>/.atlas-scan"`. The marker's modification time is the scan time. If it is missing or more than 24 hours old, say the local Map is old and include that in Unknowns.
 
-The Workspace folder is `{{.WorkspaceDir}}` (call it `<map>`). It holds `INDEX.md`, `units/<unit>.md`, `repositories/<name>.md`, `domains/<domain>.md` and `map.json`. If `map.json` is missing, say so and stop; never work from a missing Map silently.
-{{end}}
+Name the Map's commit SHA: the "Last scanned SHA" line of `<map>/repositories/<current repository>.md`. State it in one line, and compare it with `git rev-parse HEAD`: when they differ, say the Map may be behind the checkout and include that in Unknowns.
 
 Rules for every Playbook:
 
@@ -69,7 +60,7 @@ Output: direct users (with Pins), indirect users (marked, with the route), Pins 
 
 ## Playbook 3: Scope definition
 
-Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from (the "Last scanned SHA" of the Repositories it relies on), then exactly these five sections:
+Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from, then exactly these five sections:
 
 1. **Units and Components touched**: each marked modify, extend or new.
 2. **Interfaces changed or added**: with their users (direct, then indirect, with Pins).

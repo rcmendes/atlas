@@ -16,11 +16,7 @@ var enrichPaths = map[string]string{
 }
 
 func TestEnrichCommandForwardsArgumentsPerHarness(t *testing.T) {
-	for name, args := range map[string][]string{
-		"workspace":  {"--workspace", "work"},
-		"in-repo":    nil,
-		"local-only": {"--map", "git@github.com:acme/map.git", "--workspace", "work"},
-	} {
+	for name, args := range map[string][]string{"skill only": nil} {
 		home := t.TempDir()
 		for _, d := range []string{".claude", ".config/devin", ".codex"} {
 			os.MkdirAll(filepath.Join(home, d), 0o755)

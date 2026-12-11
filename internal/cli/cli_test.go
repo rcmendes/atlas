@@ -73,7 +73,7 @@ func TestScanDefaultsWorkspaceFromRootFolderName(t *testing.T) {
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	ws := filepath.Join(home, ".atlas", "acme", "acme")
+	ws := filepath.Join(home, ".atlas", "acme")
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 
 	var errb bytes.Buffer
@@ -90,7 +90,7 @@ func TestScanNameChoosesDefaultWorkspace(t *testing.T) {
 	t.Setenv("HOME", home)
 	root, ws, _ := fixture(t)
 	_ = ws // the explicit fixture Workspace is not used; the named default must be
-	named := filepath.Join(home, ".atlas", "platform", "platform")
+	named := filepath.Join(home, ".atlas", "platform")
 	write(t, filepath.Join(named, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 
 	var errb bytes.Buffer

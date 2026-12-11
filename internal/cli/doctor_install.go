@@ -28,16 +28,10 @@ func installChecks(env pathEnv, wsDirs []string) []checkResult {
 		toolCheck("git", []string{"--version"}, "install git (https://git-scm.com) and open a new shell", false),
 		toolCheck("gh", []string{"auth", "status"}, "run `gh auth login`; pull request history needs it", true),
 	}
-	var origins []string
-	for _, dir := range wsDirs {
-		if u := maprepo.RemoteURL(dir); u != "" {
-			origins = append(origins, u)
-		}
-	}
-	out = append(out, harnessChecks(env.home, origins)...)
+	out = append(out, harnessChecks(env.home)...)
 	out = append(out, registryChecks(env.home)...)
 	if len(wsDirs) == 0 {
-		return append(out, checkResult{name: "Workspace", fix: "no Workspace found under ~/.atlas; run `atlas setup <root>`"})
+		return append(out, checkResult{name: "Workspace", fix: "no Workspace in ~/.atlas/workspaces.yaml has its Map folder on this machine; run `atlas setup <root>`, or `atlas install --map <url|dir>` for a Map kept elsewhere"})
 	}
 	for _, dir := range wsDirs {
 		out = append(out, workspaceChecks(dir)...)
@@ -66,9 +60,7 @@ func registryChecks(home string) []checkResult {
 	if err != nil {
 		return []checkResult{{name: "registered Workspaces", fix: "cannot read " + file + ": " + err.Error()}}
 	}
-	var reg struct {
-		Workspaces []registryEntry `yaml:"workspaces"`
-	}
+	var reg registry
 	if err := yaml.Unmarshal(raw, &reg); err != nil {
 		return []checkResult{{name: "registered Workspaces", fix: "invalid " + file + ": " + err.Error()}}
 	}
@@ -89,6 +81,12 @@ func registryChecks(home string) []checkResult {
 				res.ok = true
 				res.detail = "local Map home contains path " + e.Path
 			}
+			out = append(out, res)
+			continue
+		}
+		// The clone the skill pulls must come from the listed home, or agents read another Map.
+		if clone := e.mapFolder(home); maprepo.IsRepo(clone) && maprepo.RemoteURL(clone) != "" && !sameHome(maprepo.RemoteURL(clone), e.Home) {
+			res.fix = fmt.Sprintf("%s is listed with Map home %s, but its Map folder %s pulls from %s; run `atlas install --map %s` again, or fix the folder's origin", e.Name, e.Home, clone, maprepo.RemoteURL(clone), maprepo.RemoteURL(clone))
 			out = append(out, res)
 			continue
 		}
@@ -131,34 +129,15 @@ func remoteWorkspaceFolderProblem(home, wsPath string) string {
 	return ""
 }
 
-// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found,
-// carry no unrendered placeholder (what a hand-copied or half-written install leaves), point at a
-// resolving Map repository, and (for a Workspace-specific remote) find the Workspace folder at the
-// dedicated Map's remote root. When a local clone is present, the configured URL must also match its origin.
-func harnessChecks(home string, origins []string) []checkResult {
+// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found
+// and carry no unrendered placeholder (what a hand-copied or half-written install leaves). The
+// files name no Map: where each Workspace lives is checked through the Workspace list.
+func harnessChecks(home string) []checkResult {
 	targets := harness.Targets(home)
 	if len(targets) == 0 {
 		return []checkResult{{name: "agent harness", fix: "no Claude Code, Codex or Devin folder found under " + home + "; install one, then run `atlas install`"}}
 	}
 	var out []checkResult
-	resolved := map[string]bool{}
-	resolves := func(url string) bool {
-		ok, seen := resolved[url]
-		if !seen {
-			ok = runCmd("git", "ls-remote", url) == nil
-			resolved[url] = ok
-		}
-		return ok
-	}
-	workspaceProblems := map[string]string{}
-	remoteWorkspaceProblem := func(url string) string {
-		problem, seen := workspaceProblems[url]
-		if !seen {
-			problem = remoteWorkspaceFolderProblem(url, ".")
-			workspaceProblems[url] = problem
-		}
-		return problem
-	}
 	for _, t := range targets {
 		res := checkResult{name: t.Name + " skill and /atlas-enrich", ok: true, detail: "installed"}
 		for _, f := range t.Files {
@@ -168,30 +147,6 @@ func harnessChecks(home string, origins []string) []checkResult {
 				res.ok, res.fix = false, f+" is missing; run `atlas install`"
 			case strings.Contains(string(body), "CHANGE-ME") || strings.Contains(string(body), "{{"):
 				res.ok, res.fix = false, f+" still has a placeholder value; run `atlas install` again"
-			default:
-				text := string(body)
-				url := configuredMapURL(text)
-				if url == "" {
-					break
-				}
-				where := configuredWorkspaceFolder(text)
-				if where == "" {
-					where = "<workspace>"
-				}
-				matchesOrigin := false
-				for _, origin := range origins {
-					matchesOrigin = matchesOrigin || url == origin
-				}
-				switch {
-				case !resolves(url):
-					res.ok, res.fix = false, f+" uses Map URL "+url+", which does not resolve; correct the URL and run `atlas install --map <url> --workspace "+where+"`"
-				case len(origins) != 0 && !matchesOrigin:
-					res.ok, res.fix = false, f+" points at "+url+", not the Map's origin "+origins[0]+"; run `atlas install --map "+origins[0]+" --workspace <name>`"
-				default:
-					if missing := remoteWorkspaceProblem(url); missing != "" {
-						res.ok, res.fix = false, fmt.Sprintf("%s uses remote Map home %s, which does not contain the configured Workspace folder at its root (%s); publish the Workspace folder from %s or correct the URL and run `atlas install --map <url> --workspace %s`", f, url, missing, where, where)
-					}
-				}
 			}
 			if !res.ok {
 				break
@@ -228,7 +183,7 @@ func workspaceChecks(dir string) []checkResult {
 	case url == "":
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "local-only (no remote)"})
 	case runCmd("git", "ls-remote", url) != nil:
-		out = append(out, checkResult{name: "Map repository", fix: "origin " + url + " does not resolve; fix the URL with `git remote set-url origin <url>` and run `atlas install --map <url> --workspace " + dir + "`"})
+		out = append(out, checkResult{name: "Map repository", fix: "origin " + url + " does not resolve; fix the URL with `git remote set-url origin <url>` and run `atlas install --map <url>`"})
 	default:
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "origin " + url + " resolves"})
 	}
@@ -309,17 +264,6 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 	return res
 }
 
-// configuredMapURL reads the remote Map URL from an installed Workspace-specific skill. The
-// local-only form has no backticked URL and therefore returns empty, as do Workspace-agnostic
-// skills and enrich commands.
-func configuredMapURL(body string) string {
-	return harness.ConfiguredValue(body, "- Map repository: `")
-}
-
-func configuredWorkspaceFolder(body string) string {
-	return harness.ConfiguredValue(body, "- Workspace folder: `")
-}
-
 // requirementPatternCheck warns when workspace.yaml has no requirements.pattern although the
 // clones' history cites IDs, which leaves Requirement history, and so `atlas benchmark`, empty.
 func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
@@ -337,8 +281,14 @@ func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
 	return []checkResult{{name: "Requirement pattern", warn: true, fix: "workspace.yaml sets no requirements.pattern but history shows IDs: " + describeProposal(p) + "; add it under `requirements: pattern:` in " + filepath.Join(wsDir, "workspace.yaml") + " and run `atlas scan`"}}
 }
 
-// scanRootFor is the folder holding the Workspace's clones: inferred for an in-Repository Map, else the root a local-only scan recorded.
+// scanRootFor is the folder holding the Workspace's clones: the root the Workspace list records
+// for this machine, else inferred for an in-Repository Map, else the root a local-only scan recorded.
 func scanRootFor(wsDir string) (string, error) {
+	if home, err := os.UserHomeDir(); err == nil {
+		if root := listedRoot(home, wsDir); root != "" {
+			return root, nil
+		}
+	}
 	root, err := inferScanRoot(wsDir)
 	if recorded := maprepo.ReadScanRoot(wsDir); err != nil && recorded != "" {
 		return recorded, nil

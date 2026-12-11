@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/rcmendes/atlas/internal/adapters/harness"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 )
@@ -124,27 +123,27 @@ func mapInit(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger)
 			return err
 		}
 		fmt.Fprintln(stdout, "published the Map to", url)
-		updateSkillConfig(wsAbs, url, stdout, log)
+		repointWorkspace(wsAbs, url, stdout, log)
 		log.Info("map init completed", "workspace", wsAbs, "remote", url)
 		return nil
 	}
 }
 
-// updateSkillConfig rewrites the atlas skill of every harness that already has it so its
-// Config points at the remote the Map was just published to; the Workspace name is read
-// back from the installed skill so re-running never renames it.
-func updateSkillConfig(ws, url string, stdout io.Writer, log *slog.Logger) {
+// repointWorkspace points the Workspace list entry of the Map folder ws at the remote it was
+// just published to, so the skill clones and pulls it from there. A Map folder no entry
+// lists (published before setup ever ran) is left for setup to record.
+func repointWorkspace(ws, url string, stdout io.Writer, log *slog.Logger) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		log.Warn("cannot update the skill config: no home folder", "error", err)
+		log.Warn("cannot update the Workspace list: no home folder", "error", err)
 		return
 	}
-	written, err := harness.Rewire(home, domain.MapURL(url))
+	changed, err := rehome(home, ws, remoteHome(url))
 	if err != nil {
-		log.Warn("cannot update the skill config", "error", err)
+		log.Warn("cannot update the Workspace list", "error", err)
 		return
 	}
-	for _, f := range written {
-		fmt.Fprintln(stdout, "updated", f)
+	if changed {
+		fmt.Fprintln(stdout, "updated", registryFile(home))
 	}
 }
