@@ -556,3 +556,41 @@ func TestDoctorFailsWhenTheSkillMapURLIsNotTheMapsOrigin(t *testing.T) {
 		t.Errorf("matching URL, want pass: %v\n%s", err, out)
 	}
 }
+
+func TestDoctorReportsUnitsWithoutComponentsWithAKindSpecificHint(t *testing.T) {
+	home, _ := healthy(t, "")
+	mapJSON := `{"units":[
+	 {"key":"acme/api","components":[{"key":"acme/api/app"}],"facts":[{"source":{"extractor":"gomod"}}]},
+	 {"key":"acme/desk","components":[],"facts":[{"source":{"extractor":"cargo"}},{"source":{"extractor":"tauri"}}]},
+	 {"key":"acme/mobile","components":[],"facts":[{"source":{"extractor":"pub"}}]},
+	 {"key":"acme/crate","components":[],"facts":[{"source":{"extractor":"cargo"}}]},
+	 {"key":"acme/misc","components":[],"facts":[{"source":{"extractor":"npm"}}]}]}`
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	if err := os.WriteFile(filepath.Join(ws, "map.json"), []byte(mapJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t)
+	if err != nil {
+		t.Fatalf("a Unit without Components must not fail doctor: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Units without Components", "acme/desk", "Tauri", "acme/mobile", "Flutter", "acme/crate", "Rust crate", "acme/misc"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "acme/api") {
+		t.Errorf("a Unit with Components must not be reported:\n%s", out)
+	}
+}
+
+func TestDoctorPassesUnitComponentsCheckWhenEveryUnitHasComponents(t *testing.T) {
+	home, _ := healthy(t, "")
+	ws := domain.DefaultWorkspaceDir(home, "acme")
+	if err := os.WriteFile(filepath.Join(ws, "map.json"), []byte(`{"units":[{"key":"acme/api","components":[{"key":"acme/api/app"}]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runDoctor(t)
+	if strings.Contains(out, "Units without Components") && !strings.Contains(out, "pass  Units without Components") {
+		t.Errorf("want a pass line or none:\n%s", out)
+	}
+}

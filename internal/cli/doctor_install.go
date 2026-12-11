@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -12,7 +13,9 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/harness"
 	"github.com/rcmendes/atlas/internal/buildinfo"
 	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/mapwriter"
 )
 
 // installChecks runs every check: the machine (binary, git, gh), each harness's installed
@@ -217,6 +220,7 @@ func workspaceChecks(dir string) []checkResult {
 	} else {
 		out = append(out, checkResult{name: "scan", ok: true, detail: "last scan " + st.ModTime().Format("2006-01-02 15:04")})
 	}
+	out = append(out, componentlessUnitsCheck(dir)...)
 	switch url := maprepo.RemoteURL(dir); {
 	case !maprepo.IsRepo(dir):
 		out = append(out, checkResult{name: "Map repository", fix: dir + " is not a git repository; run `atlas map init --workspace " + dir + " --local`"})
@@ -228,6 +232,39 @@ func workspaceChecks(dir string) []checkResult {
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "origin " + url + " resolves"})
 	}
 	return out
+}
+
+// componentlessUnitsCheck warns about Units whose profile will have no per-Component sections.
+// The hint comes from the extractors that saw the Unit; no extractor emits Components for Tauri,
+// Flutter or Rust crates (docs/adr/0008).
+func componentlessUnitsCheck(dir string) []checkResult {
+	m, ok := mapwriter.Read(dir)
+	if !ok {
+		return nil
+	}
+	hints := map[string]string{
+		"tauri": "Tauri app: Components are not extracted, so describe its commands and windows in the profile or a Descriptor",
+		"pub":   "Flutter/Dart package: Components are not extracted, so declare feature areas in a Descriptor",
+		"cargo": "Rust crate: Components are not extracted (workspace members are separate Units), so declare modules in a Descriptor",
+	}
+	var lines []string
+	for _, u := range m.Units {
+		if len(u.Components) != 0 {
+			continue
+		}
+		hint := "no Components; declare them in a Descriptor if Component-level changes matter"
+		for _, e := range []string{"tauri", "pub", "cargo"} { // most specific first: a Tauri app also has a Cargo manifest
+			if slices.ContainsFunc(u.Facts, func(f domain.UnitFact) bool { return f.Source.Extractor == e }) {
+				hint = hints[e]
+				break
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s (%s)", u.Key, hint))
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return []checkResult{{name: "Units without Components", warn: true, fix: strings.Join(lines, "; ") + "; their profiles get no per-Component sections"}}
 }
 
 // repositoryClonesCheck verifies that every Repository in workspace.yaml has its own git clone
