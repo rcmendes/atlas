@@ -172,9 +172,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		}
 		switch args[1] {
 		case "pending":
-			return enrich.Pending(wsAbs, sel, stdout, log)
+			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
-			return enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, log)
+			return enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, stderr, log)
 		}
 		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}

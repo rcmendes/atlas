@@ -274,3 +274,23 @@ func TestGlossaryChangeMakesProfilesStale(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestPendingExplainsEmptyAndPendingOnStderr(t *testing.T) {
+	_, ws := scanned(t)
+	_, _, errs := enrich(t, ws, "", "pending")
+	if !strings.Contains(errs, "1 of 1 Units pending (1 missing, 0 stale, 0 requested)") {
+		t.Fatal(errs)
+	}
+	enrich(t, ws, goodProfile, "apply", "acme/orders")
+	code, out, errs := enrich(t, ws, "", "pending")
+	if code != 0 || !strings.Contains(errs, "0 of 1 Units pending") || !strings.Contains(errs, "all profiles current; --all or --unit <key> rewrites them") {
+		t.Fatal(code, errs)
+	}
+	if strings.Contains(out, "all profiles current") {
+		t.Fatal("summary leaked to stdout:", out)
+	}
+	_, _, errs = enrich(t, ws, "", "pending", "--all")
+	if !strings.Contains(errs, "1 of 1 Units pending (0 missing, 0 stale, 1 requested)") {
+		t.Fatal(errs)
+	}
+}
