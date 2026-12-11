@@ -90,14 +90,9 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return errors.New("aborted: no files were written")
 	}
 
-	// workspace.yaml: the diff is shown by initWorkspace; a changed file is updated, not refused.
-	initArgs := []string{"--root", rootAbs, "--workspace", ws}
-	err = initWorkspace(initArgs, stdout)
-	var exists bootstrap.ExistsError
-	if errors.As(err, &exists) {
-		err = initWorkspace(append(initArgs, "--force"), stdout)
-	}
-	if err != nil {
+	// A re-run merges into workspace.yaml, so hand edits survive; the diff is printed.
+	result, err := bootstrap.Update(rootAbs, ws)
+	if err := reportWrite(stdout, result, err); err != nil {
 		return err
 	}
 
@@ -229,12 +224,8 @@ func setupInRepository(top string, name domain.WorkspaceName, harnessArg string,
 		return errors.New("aborted: no files were written")
 	}
 
-	err = writeRepositoryMap(top, ws, false, stdout)
-	var exists bootstrap.ExistsError
-	if errors.As(err, &exists) {
-		err = writeRepositoryMap(top, ws, true, stdout)
-	}
-	if err != nil {
+	result, err := bootstrap.UpdateRepository(top, ws)
+	if err := reportWrite(stdout, result, err); err != nil {
 		return err
 	}
 

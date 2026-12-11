@@ -50,6 +50,8 @@ type Result struct {
 	Path      string
 	Diff      string
 	Unchanged bool
+	// Missing lists the listed Repositories Update found no clone for; they stay in the file.
+	Missing []domain.RepositoryName
 }
 
 // ExistsError reports that workspace.yaml already exists and was not overwritten.
@@ -227,27 +229,106 @@ func Render(d Discovery) string {
 		b.WriteByte('\n')
 	}
 	if len(d.InternalOrgs) != 0 {
-		b.WriteString("internal:\n  git_orgs: [")
-		b.WriteString(strings.Join(d.InternalOrgs, ", "))
-		b.WriteString("]\n")
+		b.WriteString(internalBlock(d))
 	} else {
 		b.WriteString("# internal:\n#   prefixes: [your-prefix-]\n#   git_orgs: [your-org]\n")
 	}
 	if len(d.Knowledge) != 0 {
-		b.WriteString("\n# Knowledge repositories hold the PRD, glossary and ADRs. Atlas detected\n")
-		b.WriteString("# the candidate(s) below; review them before relying on Enrichment.\n")
-		b.WriteString("knowledge:\n")
-		for _, k := range d.Knowledge {
-			b.WriteString("  - ")
-			b.WriteString(yamlScalar(k.Remote))
-			b.WriteString("\n")
-		}
+		b.WriteString("\n" + knowledgeBlock(d))
 	}
 	b.WriteString("\n# Optional: recognize Requirement IDs in commits and pull requests.\n")
 	b.WriteString("# requirements:\n#   pattern: 'REQ-\\d+'\n")
 	b.WriteString("\n# Optional: headless API-mode Enrichment.\n")
 	b.WriteString("# enrichment:\n#   provider: anthropic\n#   model: claude-sonnet-4-5\n#   api_key_env: ANTHROPIC_API_KEY\n")
 	return b.String()
+}
+
+func internalBlock(d Discovery) string {
+	return "internal:\n  git_orgs: [" + strings.Join(d.InternalOrgs, ", ") + "]\n"
+}
+
+func knowledgeBlock(d Discovery) string {
+	var b strings.Builder
+	b.WriteString("# Knowledge repositories hold the PRD, glossary and ADRs. Atlas detected\n")
+	b.WriteString("# the candidate(s) below; review them before relying on Enrichment.\n")
+	b.WriteString("knowledge:\n")
+	for _, k := range d.Knowledge {
+		b.WriteString("  - " + yamlScalar(k.Remote) + "\n")
+	}
+	return b.String()
+}
+
+// merge adds the discovered Repositories that existing does not list yet, each as a new line
+// after its last entry, and proposes internal and knowledge only when those keys are absent.
+// Every other byte, comments included, is kept. missing lists entries with no discovered clone.
+func merge(existing []byte, d Discovery) (merged []byte, missing []domain.RepositoryName, err error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(existing, &doc); err != nil {
+		return nil, nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, nil, errors.New("not a YAML mapping")
+	}
+	keys := map[string]*yaml.Node{}
+	for top, i := doc.Content[0], 0; i+1 < len(top.Content); i += 2 {
+		keys[top.Content[i].Value] = top.Content[i+1]
+	}
+	repos := keys["repositories"]
+	if repos == nil || repos.Kind != yaml.SequenceNode || len(repos.Content) == 0 {
+		return nil, nil, errors.New("repositories: must list at least one remote URL")
+	}
+	listed := map[domain.RepositoryName]bool{}
+	for _, n := range repos.Content {
+		if name, err := domain.RepositoryNameOfRemote(n.Value); err == nil {
+			listed[name] = true
+		}
+	}
+	found := map[domain.RepositoryName]bool{}
+	var add []string
+	for _, r := range d.Repositories {
+		found[r.Name] = true
+		if !listed[r.Name] {
+			add = append(add, yamlScalar(r.Remote))
+		}
+	}
+	for _, n := range repos.Content {
+		if name, err := domain.RepositoryNameOfRemote(n.Value); err == nil && !found[name] {
+			missing = append(missing, name)
+		}
+	}
+	lines := strings.SplitAfter(string(existing), "\n")
+	if len(add) != 0 {
+		// shortcut: a flow list ([a, b]) is not edited in place; setup never writes one.
+		if repos.Style&yaml.FlowStyle != 0 {
+			return nil, missing, fmt.Errorf("repositories: is a [flow] list; make it one remote per line, or add %s by hand", strings.Join(add, ", "))
+		}
+		last := repos.Content[len(repos.Content)-1]
+		at := last.Line - 1
+		if !strings.HasSuffix(lines[at], "\n") {
+			lines[at] += "\n"
+		}
+		// New entries copy the last entry's indentation, for example "  - ".
+		indent := lines[at][:last.Column-1]
+		for i := range add {
+			add[i] = indent + add[i] + "\n"
+		}
+		lines = append(lines[:at+1], append(add, lines[at+1:]...)...)
+	}
+	out := strings.Join(lines, "")
+	var extra []string
+	if keys["internal"] == nil && len(d.InternalOrgs) != 0 {
+		extra = append(extra, internalBlock(d))
+	}
+	if keys["knowledge"] == nil && len(d.Knowledge) != 0 {
+		extra = append(extra, knowledgeBlock(d))
+	}
+	for _, block := range extra {
+		if !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
+		out += "\n" + block
+	}
+	return []byte(out), missing, nil
 }
 
 func yamlScalar(s string) string {
@@ -293,6 +374,58 @@ func WriteRepository(dir, workspace string, force bool) (Result, error) {
 		return Result{}, err
 	}
 	return writeDiscovery(d, workspace, force)
+}
+
+// Update is Write for a re-run: an existing workspace.yaml is merged, not replaced. Only
+// clones it does not list yet are added; listed Repositories with no clone under root are
+// kept and reported in Result.Missing. A missing file is written fresh.
+func Update(root, workspace string) (Result, error) {
+	d, err := Discover(root)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(d.Repositories) == 0 {
+		return Result{Discovery: d}, fmt.Errorf("no git repositories with an origin remote found under %s", root)
+	}
+	return updateDiscovery(d, workspace, true)
+}
+
+// UpdateRepository is Update for the single Repository at dir. Other listed Repositories are
+// siblings added by hand, not clones under dir, so none is reported missing.
+func UpdateRepository(dir, workspace string) (Result, error) {
+	d, err := DiscoverRepository(dir)
+	if err != nil {
+		return Result{}, err
+	}
+	return updateDiscovery(d, workspace, false)
+}
+
+func updateDiscovery(d Discovery, workspace string, reportMissing bool) (Result, error) {
+	path := filepath.Join(workspace, "workspace.yaml")
+	existing, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return writeDiscovery(d, workspace, false)
+	}
+	result := Result{Discovery: d, Path: path}
+	if err != nil {
+		return result, fmt.Errorf("read %s: %w", path, err)
+	}
+	merged, missing, err := merge(existing, d)
+	if reportMissing {
+		result.Missing = missing
+	}
+	if err != nil {
+		return result, fmt.Errorf("cannot update %s: %w", path, err)
+	}
+	if string(merged) == string(existing) {
+		result.Unchanged = true
+		return result, nil
+	}
+	result.Diff = UnifiedDiff(string(existing), string(merged), "existing", "updated")
+	if err := os.WriteFile(path, merged, 0o644); err != nil {
+		return result, fmt.Errorf("write %s: %w", path, err)
+	}
+	return result, nil
 }
 
 func writeDiscovery(d Discovery, workspace string, force bool) (Result, error) {
