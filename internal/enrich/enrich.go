@@ -37,7 +37,7 @@ type Selection struct {
 }
 
 // Pending lists Units whose Unit profile is missing, stale or selected, with the context an agent needs.
-func Pending(ws string, sel Selection, stdout io.Writer, log *slog.Logger) error {
+func Pending(ws string, sel Selection, stdout, stderr io.Writer, log *slog.Logger) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return ErrNoMap
@@ -46,6 +46,7 @@ func Pending(ws string, sel Selection, stdout io.Writer, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
+	summarize(stderr, units, len(m.Units))
 	out := struct {
 		Units    []pendingUnit         `json:"units"`
 		Glossary []domain.GlossaryTerm `json:"glossary"`
@@ -54,6 +55,19 @@ func Pending(ws string, sel Selection, stdout io.Writer, log *slog.Logger) error
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
+}
+
+// summarize tells a terminal user how many Units are pending and, when none, how to force a rewrite.
+func summarize(w io.Writer, pending []pendingUnit, total int) {
+	n := map[string]int{}
+	for _, u := range pending {
+		n[u.Reason]++
+	}
+	fmt.Fprintf(w, "%d of %d Units pending (%d missing, %d stale, %d requested)", len(pending), total, n["missing"], n["stale"], n["requested"])
+	if len(pending) == 0 {
+		fmt.Fprint(w, "; all profiles current; --all or --unit <key> rewrites them")
+	}
+	fmt.Fprintln(w)
 }
 
 // pendingUnits lists the Units whose Unit profile is missing or stale, plus the selected ones ("requested").
@@ -96,7 +110,7 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 	if i < 0 {
 		return fmt.Errorf("unknown unit %q: not in the Map", key)
 	}
-	if err := applyProfileJSON(&m.Units[i], stdin); err != nil {
+	if err := applyProfileJSON(&m.Units[i], stdin, core.GlossaryHash(m.Glossary())); err != nil {
 		return err
 	}
 	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
@@ -107,21 +121,21 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
-func applyProfileJSON(u *core.MapUnit, in io.Reader) error {
+func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string) error {
 	var p domain.UnitProfile
 	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("invalid unit profile JSON: %w", err)
 	}
-	if err := core.ApplyProfile(u, p); err != nil {
+	if err := core.ApplyProfile(u, p, glossaryHash); err != nil {
 		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
 	}
 	return nil
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout io.Writer, log *slog.Logger) error {
+func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout, stderr io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -139,6 +153,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err != nil {
 		return err
 	}
+	summarize(stderr, pending, len(m.Units))
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
 	wrote := 0
@@ -151,7 +166,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		if err == nil {
 			for i := range m.Units {
 				if m.Units[i].Key == pu.Key {
-					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw))
+					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw), core.GlossaryHash(glossary))
 				}
 			}
 		}

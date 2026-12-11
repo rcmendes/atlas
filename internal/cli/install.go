@@ -25,11 +25,12 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	mapArg := fs.String("map", "", "Map repository URL (with --workspace), or Map home URL/folder to register (alone)")
 	pathArg := fs.String("path", "", "with --map alone: folder of the Map inside its home (default: the root, for a dedicated Map repository)")
 	wsArg := fs.String("workspace", "", "Workspace name, or absolute/~/ path to its folder")
+	nameArg := fs.String("name", "", "Workspace name when --workspace is a path (default: its folder, or the host repository's for an in-repository Map)")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errUsage
 	}
-	if *pathArg != "" && (*mapArg == "" || *wsArg != "") {
+	if *pathArg != "" && (*mapArg == "" || *wsArg != "") || *nameArg != "" && *wsArg == "" {
 		return errUsage
 	}
 	if strings.TrimSpace(*mapArg) != "" && !filepath.IsAbs(strings.TrimSpace(*mapArg)) {
@@ -64,7 +65,7 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	var ws domain.WorkspaceName
 	var wsDir string
 	if *mapArg != "" || *wsArg != "" { // neither flag: Workspace-agnostic install
-		if ws, wsDir, err = installWorkspace(*wsArg, home); err != nil {
+		if ws, wsDir, err = installWorkspace(*wsArg, *nameArg, home); err != nil {
 			return err
 		}
 	}
@@ -94,8 +95,11 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 // installWorkspace resolves --workspace as either a Workspace name, using the shared
 // ~/.atlas/<name>/<name> default, or an absolute/~ path to a Workspace folder elsewhere.
 // Relative paths are rejected because an installed skill must not depend on the caller's cwd.
-func installWorkspace(arg, home string) (domain.WorkspaceName, string, error) {
+func installWorkspace(arg, name, home string) (domain.WorkspaceName, string, error) {
 	if !strings.Contains(arg, "/") {
+		if name != "" {
+			return "", "", fmt.Errorf("--name only applies when --workspace is a path: %q already is the name", arg)
+		}
 		ws, err := domain.WorkspaceNameFrom(arg)
 		if err != nil {
 			return "", "", err
@@ -115,7 +119,14 @@ func installWorkspace(arg, home string) (domain.WorkspaceName, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	ws, err := domain.WorkspaceNameFrom(filepath.Base(dir))
+	if name == "" {
+		name = filepath.Base(dir)
+		// The folder of an in-Repository Map names a place, not the Workspace: use the host repository's.
+		if name == "atlas" || name == ".atlas" {
+			name = filepath.Base(filepath.Dir(dir))
+		}
+	}
+	ws, err := domain.WorkspaceNameFrom(name)
 	if err != nil {
 		return "", "", err
 	}

@@ -150,7 +150,11 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			units[i].TreeHash = th.TreeHash(units[i].Path)
 		}
 	}
-	core.CarryProfiles(prev, units)
+	var terms []domain.GlossaryTerm
+	for _, r := range repos {
+		terms = append(terms, r.Glossary...)
+	}
+	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
 	summary.Repositories = rows
 	for _, u := range units {
 		i, ok := rowOf[u.Repository]
