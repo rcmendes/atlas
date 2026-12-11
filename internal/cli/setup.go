@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/bootstrap"
+	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/scan"
@@ -98,6 +99,17 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	}
 	if err != nil {
 		return err
+	}
+
+	if cfg, err := config.Load(ws); err == nil && cfg.RequirementPattern == nil {
+		if p, ok := detectRequirementPattern(rootAbs, cfg.Repositories); ok {
+			fmt.Fprintln(stdout, "Detected "+describeProposal(p))
+			if strings.EqualFold(ask("Add it to "+filepath.Join(ws, "workspace.yaml")+"? (y/n)", "y"), "y") {
+				if err := writeRequirementPattern(ws, p.Pattern); err != nil {
+					fmt.Fprintln(stdout, "not written:", err)
+				}
+			}
+		}
 	}
 
 	summary, scanErr := scan.RunWithSummary(rootAbs, ws, log, scanDeps())
