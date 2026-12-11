@@ -7,7 +7,7 @@ Atlas maps a set of git repositories into a Map that AI agents read to understan
 ### Structure
 
 **Workspace**:
-The set of Repositories that one Map covers. Atlas never scans or traverses anything outside it, including third-party libraries its Units use.
+The named set of Repositories that one Map covers. Atlas never scans or traverses anything outside it, including third-party libraries its Units use. The name, not a folder, is how a person or command refers to it.
 _Avoid_: Organization, fleet, scope
 
 **Repository**:
@@ -126,8 +126,16 @@ The knowledge base Atlas produces for a Workspace: every Unit with its Component
 _Avoid_: Catalog, knowledge graph, knowledge base (in prose)
 
 **Map home**:
-The git repository plus folder that holds one Workspace's Map. It is either a dedicated Map repository — whose git root is the Workspace folder itself — or an in-Repository Map.
+The git repository plus folder that holds one Workspace's Map. It is either a dedicated Map repository — whose git root is the Map folder itself — or an in-Repository Map.
 _Avoid_: Map location, atlas folder (as a generic term)
+
+**Map folder**:
+The folder inside a Map home that holds the Workspace's `workspace.yaml` and its Map: the repository root of a dedicated Map repository, or `.atlas/` of an In-Repository Map.
+_Avoid_: Workspace folder
+
+**Workspace list**:
+The list, kept on each machine, of the Workspaces whose Maps that machine can read: each one's name, Map home and Repositories, and, where the machine scans it, the folder holding its clones. Agents find the Workspace they are working in through it.
+_Avoid_: Registry, workspaces file
 
 **In-Repository Map**:
 A Map home inside one of the Workspace's own Repositories, usually `.atlas/` at that Repository's root. The host Repository's remote must be listed in `workspace.yaml` because Unit keys are derived from remote names.
@@ -199,3 +207,7 @@ _Avoid_: Scope doc, plan, estimate
 
 **Playbook**:
 The guidance Atlas gives an agent for carrying out one Job against the Map.
+
+**Harness**:
+A coding agent Atlas installs its skill into, such as Claude Code, Codex or Devin.
+_Avoid_: Agent (for the tool), IDE, client
