@@ -65,7 +65,7 @@ func TestScanSummaryExplainsZeroUnitRepositories(t *testing.T) {
 	summaryClone(t, root, "hidden", map[string]string{"hidden/package.json": `{"name":"hidden"}`, ".atlas.yaml": "units: []\n"})
 	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/empty.git\n  - git@github.com:acme/hidden.git\nexclude:\n  - hidden\n")
 	var stderr bytes.Buffer
-	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 0 {
 		t.Fatal(code, stderr.String())
 	}
@@ -90,7 +90,7 @@ func TestScanSummaryExplainsZeroUnitRepositories(t *testing.T) {
 func TestScanSummaryStaysOutOfPipedStderr(t *testing.T) {
 	root, ws := summaryFixture(t)
 	var stderr bytes.Buffer
-	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 0 {
 		t.Fatal(code, stderr.String())
 	}
@@ -108,7 +108,7 @@ func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	root, ws := summaryFixture(t)
 	var stderr bytes.Buffer
-	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 0 {
 		t.Fatal(code, stderr.String())
 	}
@@ -132,7 +132,7 @@ func TestScanNextStepIsAPIModeWhenTheKeyIsSet(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "k")
 	root, ws := summaryFixture(t)
 	var stderr bytes.Buffer
-	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())
 	}
 	if out := stderr.String(); !strings.Contains(out, "Next step: run `atlas enrich run`") || strings.Contains(out, "/atlas-enrich") {
@@ -145,7 +145,7 @@ func TestScanSummaryIncludesMissingCloneOnFailure(t *testing.T) {
 	root, ws := summaryFixture(t)
 	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/ghost.git\n")
 	var stderr bytes.Buffer
-	code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &stderr)
+	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 1 {
 		t.Fatal(code, stderr.String())
 	}
@@ -174,16 +174,16 @@ func TestScanSummaryCountsOnlyUnitsStillMissingAProfile(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)
 	var first bytes.Buffer
-	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &first); code != 0 {
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &first); code != 0 {
 		t.Fatal(code, first.String())
 	}
 	profile := `{"purpose":"Stores orders","capabilities":["Place orders"],"concepts":["Order"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`
 	var applyErr bytes.Buffer
-	if code := RunIO([]string{"enrich", "apply", "acme/orders", "--workspace", ws}, strings.NewReader(profile), io.Discard, &applyErr); code != 0 {
+	if code := RunIO([]string{"-C", ws, "enrich", "apply", "acme/orders"}, strings.NewReader(profile), io.Discard, &applyErr); code != 0 {
 		t.Fatal(code, applyErr.String())
 	}
 	var second bytes.Buffer
-	if code := RunIO([]string{"scan", "--root", root, "--workspace", ws}, strings.NewReader(""), io.Discard, &second); code != 0 {
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &second); code != 0 {
 		t.Fatal(code, second.String())
 	}
 	if !strings.Contains(second.String(), "0 Units lack a Unit profile") || strings.Contains(second.String(), "1 Unit lacks a Unit profile") {

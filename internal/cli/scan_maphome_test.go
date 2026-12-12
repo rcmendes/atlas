@@ -26,7 +26,7 @@ func TestScanWithoutRootUsesInRepositoryMapHostParent(t *testing.T) {
 	// The SSH and HTTPS spellings of the same origin both match.
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - https://github.com/acme/orders.git\n")
 
-	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -59,7 +59,7 @@ func TestScanNeverExtractsTheInRepositoryMapFolder(t *testing.T) {
 
 	var seen []string
 	defer cli.WithExtractors(mapFilesExtractor{seen: &seen})()
-	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -88,7 +88,7 @@ func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
 	write(t, filepath.Join(ws, "notes.md"), "only the Map changed")
 	git(t, repo, "add", ".atlas")
 	git(t, repo, "commit", "-q", "-m", "REQ-9 refresh the Map")
-	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -127,7 +127,7 @@ func TestScanWithoutRootFindsSiblingRepositories(t *testing.T) {
 	ws := filepath.Join(root, "hub", ".atlas")
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/hub.git\n  - git@github.com:acme/billing.git\n")
 
-	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -153,7 +153,7 @@ func TestMapOnlyChangesDoNotStaleARootUnitProfile(t *testing.T) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
 
-	code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("scan exit %d: %s", code, errOut)
 	}
@@ -166,7 +166,7 @@ func TestMapOnlyChangesDoNotStaleARootUnitProfile(t *testing.T) {
 	git(t, repo, "add", ".atlas")
 	git(t, repo, "commit", "-q", "-m", "more Map output")
 
-	code, _, errOut = runCLI([]string{"scan", "--workspace", ws}, "")
+	code, _, errOut = runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
 		t.Fatalf("rescan exit %d: %s", code, errOut)
 	}
@@ -183,7 +183,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		ws := filepath.Join(repo, ".atlas")
 		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 
-		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
@@ -201,7 +201,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		ws := filepath.Join(repo, ".atlas")
 		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 
-		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 || !strings.Contains(errOut, "does not match") {
 			t.Fatalf("exit %d:\n%s", code, errOut)
 		}
@@ -214,7 +214,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		ws := filepath.Join(repo, ".atlas")
 		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/other.git\n")
 
-		code, _, errOut := runCLI([]string{"scan", "--workspace", ws}, "")
+		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}

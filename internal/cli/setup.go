@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -29,12 +28,21 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated; default: all found")
 	yes := fs.Bool("yes", false, "take every default without asking")
 	// The root is positional and may come before or after the flags.
-	root, err := parseSetupRoot(fs, args)
+	root, err := parseNamed(fs, args)
 	if err != nil {
 		return err
 	}
-	if root == "" || (*local && *mapArg != "") {
+	if *local && *mapArg != "" {
 		return errUsage
+	}
+	if root == "" {
+		var listed string
+		if root, listed, err = setupTarget(); err != nil {
+			return err
+		}
+		if *nameArg == "" {
+			*nameArg = listed
+		}
 	}
 	if *mapArg != "" {
 		if _, err := domain.MapURLFrom(*mapArg); err != nil {
@@ -146,12 +154,12 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 			return err
 		}
 	}
-	mapArgs := []string{"--workspace", ws, "--local"}
+	mapArgs := []string{"--local"}
 	if mapURL != "" {
-		mapArgs = []string{"--workspace", ws, "--remote", mapURL, "--yes"}
+		mapArgs = []string{"--remote", mapURL, "--yes"}
 	}
 	// Publishing repoints the Workspace list entry (see repointWorkspace).
-	if err := mapInit(mapArgs, strings.NewReader(""), stdout, log); err != nil {
+	if err := mapInitIn(ws, mapArgs, strings.NewReader(""), stdout, log); err != nil {
 		return err
 	}
 	where := "local only"
@@ -163,31 +171,6 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	return nil
 }
 
-// parseSetupRoot consumes the interleaved positional root and flags. Go's flag package
-// stops at the first positional argument, so each parse is followed by another pass until
-// every trailing flag has been consumed.
-func parseSetupRoot(fs *flag.FlagSet, args []string) (string, error) {
-	var root string
-	for len(args) > 0 {
-		if !strings.HasPrefix(args[0], "-") {
-			if root != "" {
-				return "", errUsage
-			}
-			root, args = args[0], args[1:]
-			continue
-		}
-		if err := parseArgs(fs, args); err != nil {
-			return "", err
-		}
-		args = fs.Args()
-	}
-	return root, nil
-}
-
-// monoRepoRoot reports whether root is inside one git work tree rather than a folder of
-// sibling clones, and returns the work tree's top-level folder. A folder below the top-level
-// still counts as a folder of clones when it directly holds clones (for example ~/code under
-// a dotfiles home repository); otherwise the containing Repository is the mono-repo root.
 func monoRepoRoot(rootAbs string) (top string, ok bool) {
 	top, err := scanGit(rootAbs, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {

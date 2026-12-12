@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/core"
@@ -14,10 +13,10 @@ import (
 	"github.com/rcmendes/atlas/internal/mapwriter"
 )
 
-const benchmarkUsage = "usage: atlas benchmark cases [--workspace <dir>]\n" +
-	"       atlas benchmark sample [--n <count>] [--workspace <dir>]\n" +
-	"       atlas benchmark hide <id> [<id>...] [--prefix <id-prefix>]... --out <dir> [--workspace <dir>]\n" +
-	"       atlas benchmark score --answers <file> [--workspace <dir>]"
+const benchmarkUsage = "usage: atlas benchmark cases [<workspace>]\n" +
+	"       atlas benchmark sample [<workspace>] [--n <count>]\n" +
+	"       atlas benchmark hide <id> [<id>...] [--prefix <id-prefix>]... --out <dir>   (use -C <dir> to pick the Workspace)\n" +
+	"       atlas benchmark score [<workspace>] --answers <file>"
 
 // benchmark dispatches `atlas benchmark cases|sample|hide|score`. `cases` prints the ground truth, so it is
 // operator-side; `sample` is the agent-safe path that lists case IDs without it.
@@ -35,7 +34,6 @@ func benchmark(args []string, stdout io.Writer) error {
 		}
 	}
 	fs := newFlagSet("benchmark")
-	ws := fs.String("workspace", ".", "Workspace folder holding the Map")
 	out := fs.String("out", "", "folder for the Map with the Requirements hidden")
 	answers := fs.String("answers", "", "JSON file of Discovery answers by Requirement ID")
 	n := fs.Int("n", 0, "how many cases `sample` picks (0 or more than the case count picks all)")
@@ -47,17 +45,21 @@ func benchmark(args []string, stdout io.Writer) error {
 		prefixes = append(prefixes, s)
 		return nil
 	})
-	if err := parseArgs(fs, rest); err != nil {
+	name, err := parseNamed(fs, rest)
+	if err != nil {
 		var help helpError
 		if errors.As(err, &help) {
 			return err
 		}
 		return fmt.Errorf("%s", benchmarkUsage)
 	}
-	if fs.NArg() > 0 {
+	if sub == "hide" && name != "" {
 		return fmt.Errorf("%s", benchmarkUsage)
 	}
-	wsAbs, _ := filepath.Abs(*ws)
+	wsAbs, err := resolveWorkspace(name)
+	if err != nil {
+		return err
+	}
 	m, ok := mapwriter.Read(wsAbs)
 	if !ok {
 		return errNoMap

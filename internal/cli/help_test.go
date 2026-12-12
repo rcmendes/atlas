@@ -20,16 +20,16 @@ func TestHelpPrintsTheCommandsUsageAndFlagsAndExitsZero(t *testing.T) {
 		{[]string{"-h"}, list},
 		{[]string{"--help"}, list},
 		{[]string{"help"}, list},
-		{[]string{"setup", "--help"}, []string{"atlas setup <root>", "-name", "Workspace name", "-yes"}},
+		{[]string{"setup", "--help"}, []string{"atlas setup [<root>]", "-name", "Workspace name", "-yes"}},
 		{[]string{"scan", "-h"}, []string{"atlas scan", "-root", "folder holding a clone"}},
 		{[]string{"init", "-h"}, []string{"atlas init", "-force"}},
 		{[]string{"map", "init", "-h"}, []string{"atlas map init", "-remote", "-github"}},
 		{[]string{"install", "--help"}, []string{"atlas install", "-harness"}},
-		{[]string{"repos", "-h"}, []string{"atlas repos", "-workspace"}},
+		{[]string{"repos", "-h"}, []string{"atlas repos [<workspace>]"}},
 		{[]string{"enrich", "run", "-h"}, []string{"atlas enrich run", "-all", "-unit"}},
-		{[]string{"enrich", "apply", "--help"}, []string{"atlas enrich apply", "-workspace"}},
+		{[]string{"enrich", "apply", "--help"}, []string{"atlas enrich apply <unit> [<workspace>]"}},
 		{[]string{"benchmark", "sample", "-h"}, []string{"atlas benchmark sample", "-n"}},
-		{[]string{"doctor", "-h"}, []string{"atlas doctor", "-workspace"}},
+		{[]string{"doctor", "-h"}, []string{"atlas doctor [<workspace>]"}},
 	} {
 		code, out, errOut := runCLI(c.args, "")
 		if code != 0 || errOut != "" {

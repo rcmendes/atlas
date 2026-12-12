@@ -8,7 +8,7 @@ import (
 )
 
 func scanCommitCLI(root, ws string, extra ...string) (int, string, string) {
-	args := append([]string{"scan", "--root", root, "--workspace", ws}, extra...)
+	args := append([]string{"-C", ws, "scan", "--root", root}, extra...)
 	return runCLI(args, "")
 }
 
@@ -25,7 +25,7 @@ func TestScanCommitRequiresAGitRepository(t *testing.T) {
 
 func TestScanCommitCommitsTheMapOutput(t *testing.T) {
 	root, ws, _ := fixture(t)
-	if code, out, errOut := mapInit("--workspace", ws, "--local"); code != 0 {
+	if code, out, errOut := mapInit("-C", ws, "--local"); code != 0 {
 		t.Fatalf("%s %s", out, errOut)
 	}
 	before := git(t, ws, "rev-list", "--count", "HEAD")

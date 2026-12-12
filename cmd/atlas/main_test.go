@@ -20,7 +20,7 @@ func TestStaticBinaryRunsCLI(t *testing.T) {
 		t.Fatalf("bare atlas: want the command list and exit 0, got %v\n%s", err, out)
 	}
 	out, err := exec.Command(bin, "bogus").CombinedOutput()
-	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 || !strings.Contains(string(out), "usage: atlas scan") {
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 || !strings.Contains(string(out), "atlas scan [<workspace>]") {
 		t.Fatalf("unknown command: want usage and exit 1, got %v\n%s", err, out)
 	}
 }

@@ -84,7 +84,7 @@ func TestMissingWorkspaceDirSaysTheDirDoesNotExist(t *testing.T) {
 	if strings.Contains(msg, "workspace.yaml not found") {
 		t.Fatalf("must not blame workspace.yaml when the folder does not exist: %q", msg)
 	}
-	if !strings.Contains(msg, dir) || !strings.Contains(msg, "does not exist") || !strings.Contains(msg, "check the path") {
+	if !strings.Contains(msg, dir) || !strings.Contains(msg, "does not exist") || !strings.Contains(msg, "-C folder") {
 		t.Fatalf("unexpected error: %q", msg)
 	}
 }

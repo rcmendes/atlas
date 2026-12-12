@@ -34,7 +34,7 @@ func withProvider(t *testing.T, p ports.ProfileProvider) {
 func runEnrich(t *testing.T, ws string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := RunIO([]string{"enrich", "run", "--workspace", ws}, strings.NewReader(""), &out, &errb)
+	code := RunIO([]string{"-C", ws, "enrich", "run"}, strings.NewReader(""), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -49,7 +49,7 @@ func scannedWS(t *testing.T) string {
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
 	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: some-model\n"), 0o644)
-	if code := Run([]string{"scan", "--root", root, "--workspace", ws}, &bytes.Buffer{}); code != 0 {
+	if code := Run([]string{"-C", ws, "scan", "--root", root}, &bytes.Buffer{}); code != 0 {
 		t.Fatal("scan failed")
 	}
 	return ws
@@ -146,7 +146,7 @@ func TestEnrichRunAllRewritesUpToDateProfiles(t *testing.T) {
 	withProvider(t, f)
 	runEnrich(t, ws)
 	var out, errb bytes.Buffer
-	code := RunIO([]string{"enrich", "run", "--all", "--workspace", ws}, strings.NewReader(""), &out, &errb)
+	code := RunIO([]string{"-C", ws, "enrich", "run", "--all"}, strings.NewReader(""), &out, &errb)
 	if code != 0 || len(f.seen) != 2 {
 		t.Fatal(code, errb.String(), f.seen)
 	}

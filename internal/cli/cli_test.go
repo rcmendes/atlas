@@ -51,55 +51,13 @@ func fixture(t *testing.T) (root, ws, sha string) {
 
 func atlas(root, ws string) (int, string) {
 	var errb bytes.Buffer
-	code := cli.Run([]string{"scan", "--root", root, "--workspace", ws}, &errb)
+	code := cli.Run([]string{"-C", ws, "scan", "--root", root}, &errb)
 	return code, errb.String()
 }
 
 // cleanRun reports whether stderr holds no warnings or errors; INFO log events are expected.
 func cleanRun(errOut string) bool {
 	return !strings.Contains(errOut, "level=WARN") && !strings.Contains(errOut, "level=ERROR")
-}
-
-func TestScanDefaultsWorkspaceFromRootFolderName(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	parent := t.TempDir()
-	root := filepath.Join(parent, "acme")
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	repo := filepath.Join(root, "orders")
-	git(t, root, "init", "-q", "-b", "main", repo)
-	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "init")
-	ws := filepath.Join(home, ".atlas", "acme")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
-
-	var errb bytes.Buffer
-	if code := cli.Run([]string{"scan", "--root", root}, &errb); code != 0 {
-		t.Fatal(code, errb.String())
-	}
-	if _, err := os.Stat(filepath.Join(ws, "map.json")); err != nil {
-		t.Fatal("scan did not write the default Workspace folder:", err)
-	}
-}
-
-func TestScanNameChoosesDefaultWorkspace(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	root, ws, _ := fixture(t)
-	_ = ws // the explicit fixture Workspace is not used; the named default must be
-	named := filepath.Join(home, ".atlas", "platform")
-	write(t, filepath.Join(named, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
-
-	var errb bytes.Buffer
-	if code := cli.Run([]string{"scan", "--root", root, "--name", "platform"}, &errb); code != 0 {
-		t.Fatal(code, errb.String())
-	}
-	if _, err := os.Stat(filepath.Join(named, "map.json")); err != nil {
-		t.Fatal("scan did not write the --name default Workspace folder:", err)
-	}
 }
 
 func TestScanWritesMapWithStampedExtractedFacts(t *testing.T) {
@@ -328,7 +286,7 @@ func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
 			"  - https://gitlab.com/acme/billing\n"+
 			"  - ssh://git@git.acme.dev/team/tools.git\n")
 	var out, errb bytes.Buffer
-	if code := cli.RunIO([]string{"repos", "--workspace", ws}, strings.NewReader(""), &out, &errb); code != 0 {
+	if code := cli.RunIO([]string{"-C", ws, "repos"}, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatal(code, errb.String())
 	}
 	want := []string{"git@github.com:acme/orders.git", "https://gitlab.com/acme/billing", "ssh://git@git.acme.dev/team/tools.git"}
@@ -339,7 +297,7 @@ func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
 
 func TestReposRejectsMissingWorkspaceYaml(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := cli.RunIO([]string{"repos", "--workspace", t.TempDir()}, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "workspace.yaml") {
+	if code := cli.RunIO([]string{"-C", t.TempDir(), "repos"}, strings.NewReader(""), &out, &errb); code != 1 || !strings.Contains(errb.String(), "workspace.yaml") {
 		t.Fatal(code, errb.String())
 	}
 }

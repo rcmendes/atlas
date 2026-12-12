@@ -18,7 +18,17 @@ func runCLI(args []string, stdin string) (int, string, string) {
 }
 
 func mapInit(args ...string) (int, string, string) {
-	return runCLI(append([]string{"map", "init"}, args...), "")
+	return runCLI(withCommand("map init", args), "")
+}
+
+// withCommand puts the (possibly two-word) command after a leading -C <dir>, which Atlas reads
+// only before the command, the way git does.
+func withCommand(command string, args []string) []string {
+	var pre []string
+	if len(args) > 1 && args[0] == "-C" {
+		pre, args = args[:2], args[2:]
+	}
+	return append(append(append([]string{}, pre...), strings.Fields(command)...), args...)
 }
 
 // bareRemote builds a bare repository standing in for the remote; no hosting service is involved.
@@ -38,7 +48,7 @@ func wsFolder(t *testing.T) string {
 
 func TestMapInitLocalCreatesGitRepositoryWithCommitAndStatesTradeOff(t *testing.T) {
 	ws := wsFolder(t)
-	code, out, errOut := mapInit("--workspace", ws, "--local")
+	code, out, errOut := mapInit("-C", ws, "--local")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -60,13 +70,13 @@ func TestMapInitLocalCreatesGitRepositoryWithCommitAndStatesTradeOff(t *testing.
 
 func TestMapInitRequiresExactlyOneMode(t *testing.T) {
 	ws := wsFolder(t)
-	if code, _, _ := mapInit("--workspace", ws); code == 0 {
+	if code, _, _ := mapInit("-C", ws); code == 0 {
 		t.Error("no mode flag should fail")
 	}
-	if code, _, _ := mapInit("--workspace", ws, "--local", "--remote", "git@github.com:acme/map.git"); code == 0 {
+	if code, _, _ := mapInit("-C", ws, "--local", "--remote", "git@github.com:acme/map.git"); code == 0 {
 		t.Error("--local with --remote should fail")
 	}
-	if code, _, _ := mapInit("--workspace", ws, "--github", "acme/map", "--remote", "git@github.com:acme/map.git"); code == 0 {
+	if code, _, _ := mapInit("-C", ws, "--github", "acme/map", "--remote", "git@github.com:acme/map.git"); code == 0 {
 		t.Error("--github with --remote should fail")
 	}
 	if _, err := os.Stat(filepath.Join(ws, ".git")); err == nil {
@@ -78,7 +88,7 @@ func TestMapInitRemoteNeverPublishesWithoutExplicitYes(t *testing.T) {
 	remote := bareRemote(t)
 	for _, stdin := range []string{"", "no\n", "y\n"} {
 		ws := wsFolder(t)
-		code, out, errOut := runCLI([]string{"map", "init", "--workspace", ws, "--remote", remote}, stdin)
+		code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, stdin)
 		if code == 0 {
 			t.Errorf("stdin %q: publish without yes should fail", stdin)
 		}
@@ -94,7 +104,7 @@ func TestMapInitRemoteNeverPublishesWithoutExplicitYes(t *testing.T) {
 func TestMapInitRemoteWithYesPushesAndSetsOrigin(t *testing.T) {
 	remote := bareRemote(t)
 	ws := wsFolder(t)
-	code, out, errOut := runCLI([]string{"map", "init", "--workspace", ws, "--remote", remote}, "yes\n")
+	code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -109,7 +119,7 @@ func TestMapInitRemoteWithYesPushesAndSetsOrigin(t *testing.T) {
 	// --yes skips the prompt for scripts and CI.
 	ws2 := wsFolder(t)
 	remote2 := bareRemote(t)
-	code, out, errOut = runCLI([]string{"map", "init", "--workspace", ws2, "--remote", remote2, "--yes"}, "")
+	code, out, errOut = runCLI([]string{"-C", ws2, "map", "init", "--remote", remote2, "--yes"}, "")
 	if code != 0 {
 		t.Fatalf("--yes exit %d: %s %s", code, out, errOut)
 	}
@@ -123,14 +133,14 @@ func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 		return remote, nil
 	})()
 	ws := wsFolder(t)
-	if code, _, _ := runCLI([]string{"map", "init", "--workspace", ws, "--github", "acme/map"}, "no\n"); code == 0 {
+	if code, _, _ := runCLI([]string{"-C", ws, "map", "init", "--github", "acme/map"}, "no\n"); code == 0 {
 		t.Fatal("refusal should fail")
 	}
 	if len(created) != 0 {
 		t.Fatalf("gh must not run without yes, ran %v", created)
 	}
 	ws2 := wsFolder(t)
-	code, out, errOut := runCLI([]string{"map", "init", "--workspace", ws2, "--github", "acme/map"}, "yes\n")
+	code, out, errOut := runCLI([]string{"-C", ws2, "map", "init", "--github", "acme/map"}, "yes\n")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -142,7 +152,7 @@ func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 	if local != pushed {
 		t.Errorf("remote main %s != local HEAD %s", pushed, local)
 	}
-	if code, _, _ := runCLI([]string{"map", "init", "--workspace", ws2, "--github", "bogus"}, "yes\n"); code == 0 {
+	if code, _, _ := runCLI([]string{"-C", ws2, "map", "init", "--github", "bogus"}, "yes\n"); code == 0 {
 		t.Error("owner/name without exactly one slash should fail")
 	}
 }
@@ -151,7 +161,7 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList
 	ws := wsFolder(t)
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	if code, out, errOut := mapInit("--workspace", ws, "--local"); code != 0 {
+	if code, out, errOut := mapInit("-C", ws, "--local"); code != 0 {
 		t.Fatalf("%s %s", out, errOut)
 	}
 	t.Setenv("HOME", home)
@@ -161,7 +171,7 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList
 	git(t, ws, "add", ".")
 	git(t, ws, "commit", "-q", "-m", "scan output")
 	remote := bareRemote(t)
-	code, out, errOut := runCLI([]string{"map", "init", "--workspace", ws, "--remote", remote}, "yes\n")
+	code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -172,7 +182,7 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList
 		t.Errorf("Workspace list entry should now use the remote URL, has %q", got)
 	}
 	// Re-running init is idempotent: no extra commit, still one remote.
-	code, out, errOut = runCLI([]string{"map", "init", "--workspace", ws, "--remote", remote}, "yes\n")
+	code, out, errOut = runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
 	if code != 0 {
 		t.Fatalf("re-run exit %d: %s %s", code, out, errOut)
 	}

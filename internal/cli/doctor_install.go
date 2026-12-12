@@ -163,7 +163,7 @@ func workspaceChecks(dir string) []checkResult {
 	name := "Workspace " + dir
 	ws, err := config.Load(dir)
 	if err != nil {
-		return []checkResult{{name: name, fix: err.Error() + "; run `atlas setup <root>` or `atlas init --root <dir> --workspace " + dir + "`"}}
+		return []checkResult{{name: name, fix: err.Error() + "; run `atlas setup <folder of clones>`"}}
 	}
 	out := []checkResult{{name: name, ok: true, detail: fmt.Sprintf("workspace.yaml valid, %d repositories", len(ws.Repositories))}}
 	out = append(out, repositoryClonesCheck(dir, ws))
@@ -173,14 +173,14 @@ func workspaceChecks(dir string) []checkResult {
 		out = append(out, checkResult{name: "Enrichment API key", fix: "export " + e.APIKeyEnv + " (workspace.yaml selects API-mode Enrichment)"})
 	}
 	if st, err := os.Stat(filepath.Join(dir, "map.json")); err != nil {
-		out = append(out, checkResult{name: "scan", fix: "no map.json in " + dir + "; run `atlas scan --root <dir> --workspace " + dir + "`"})
+		out = append(out, checkResult{name: "scan", fix: "no map.json in " + dir + "; run `atlas -C " + dir + " scan`"})
 	} else {
 		out = append(out, checkResult{name: "scan", ok: true, detail: "last scan " + st.ModTime().Format("2006-01-02 15:04")})
 	}
 	out = append(out, componentlessUnitsCheck(dir)...)
 	switch url := maprepo.RemoteURL(dir); {
 	case !maprepo.IsRepo(dir):
-		out = append(out, checkResult{name: "Map repository", fix: dir + " is not a git repository; run `atlas map init --workspace " + dir + " --local`"})
+		out = append(out, checkResult{name: "Map repository", fix: dir + " is not a git repository; run `atlas -C " + dir + " map init --local`"})
 	case url == "":
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "local-only (no remote)"})
 	case runCmd("git", "ls-remote", url) != nil:
@@ -236,7 +236,7 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 	root, err := scanRootFor(wsDir)
 	if err != nil {
 		res.warn = true
-		res.fix = fmt.Sprintf("scan root cannot be determined for %s (%s); doctor cannot verify Repository clones without it; run a local-only scan with --root to record it. Run scans with `atlas scan --root <dir> --workspace %s`, or use an in-Repository Map whose host origin is listed in workspace.yaml", wsDir, err, wsDir)
+		res.fix = fmt.Sprintf("scan root cannot be determined for %s (%s); doctor cannot verify Repository clones without it; re-run `atlas setup <folder of clones>` to record it, or scan with `atlas -C %s scan --root <dir>`", wsDir, err, wsDir)
 		return res
 	}
 	var missing []string
@@ -257,7 +257,7 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 		}
 	}
 	if len(missing) != 0 {
-		res.fix = fmt.Sprintf("Repositories not cloned under scan root %s: %s; clone each one there, then run `atlas scan --root %s --workspace %s`", root, strings.Join(missing, ", "), root, wsDir)
+		res.fix = fmt.Sprintf("Repositories not cloned under scan root %s: %s; clone each one there, then run `atlas -C %s scan`", root, strings.Join(missing, ", "), wsDir)
 		return res
 	}
 	res.ok = true

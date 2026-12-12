@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,12 +15,18 @@ import (
 func initWorkspace(args []string, stdout io.Writer) error {
 	var root *string
 	var force *bool
-	fs, wsAbs, err := parseFlags("init", args, func(fs *flag.FlagSet) {
-		root = fs.String("root", "", "folder holding a clone of each Repository")
-		force = fs.Bool("force", false, "overwrite an existing workspace.yaml")
-	})
-	if err != nil || fs.NArg() != 0 {
-		return orUsage(err)
+	fs := newFlagSet("init")
+	root = fs.String("root", "", "folder holding a clone of each Repository; workspace.yaml goes in the current folder")
+	force = fs.Bool("force", false, "overwrite an existing workspace.yaml")
+	if err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errUsage
+	}
+	wsAbs, err := os.Getwd()
+	if err != nil {
+		return err
 	}
 	if *root == "" {
 		// Without --root, init runs inside one Repository and writes its in-Repository Map.
@@ -28,12 +34,7 @@ func initWorkspace(args []string, stdout io.Writer) error {
 		if gitErr != nil || top == "" {
 			return errUsage
 		}
-		explicit := false
-		fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "workspace" })
-		if !explicit {
-			wsAbs = filepath.Join(top, ".atlas")
-		}
-		return writeRepositoryMap(top, wsAbs, *force, stdout)
+		return writeRepositoryMap(top, filepath.Join(top, ".atlas"), *force, stdout)
 	}
 	rootAbs, err := filepath.Abs(*root)
 	if err != nil {

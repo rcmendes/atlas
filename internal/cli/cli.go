@@ -24,7 +24,19 @@ func Run(args []string, stderr io.Writer) int { return RunIO(args, os.Stdin, os.
 // RunIO executes the CLI with explicit streams and returns the process exit code.
 func RunIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := run(args, stdin, stdout, stderr, log); err != nil {
+	err := func() error {
+		for _, a := range args {
+			if a == "--workspace" || a == "-workspace" || strings.HasPrefix(a, "--workspace=") || strings.HasPrefix(a, "-workspace=") {
+				return errWorkspaceFlag
+			}
+		}
+		if len(args) > 1 && args[0] == "-C" {
+			dir, rest := args[1], args[2:]
+			return inDir(dir, func() error { return run(rest, stdin, stdout, stderr, log) })
+		}
+		return run(args, stdin, stdout, stderr, log)
+	}()
+	if err != nil {
 		var help helpError
 		if errors.As(err, &help) {
 			fmt.Fprint(stdout, help.text)
@@ -50,14 +62,29 @@ func (e scanFailureError) Error() string { return e.err.Error() }
 func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
-	errUsage = errors.New("usage: atlas scan [--root <dir>] [--name <name>] [--workspace <dir>] [--commit]\n       atlas setup <root> [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n       atlas init [--root <dir>] [--workspace <dir>] [--force]\n       atlas map init [--workspace <dir>] (--local | --remote <url> | --github <owner>/<name>) [--yes]\n       atlas repos [--workspace <dir>]\n       atlas enrich pending [--all] [--unit <key>]... [--workspace <dir>]\n       atlas enrich apply <unit> [--workspace <dir>] < profile.json\n       atlas enrich run [--all] [--unit <key>]... [--workspace <dir>]\n       atlas install [--map <url|dir> [--path <folder>] [--name <name>]] [--harness claude|codex|devin]\n       atlas version\n       atlas doctor\n       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
+	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
+		"       atlas scan [<workspace>] [--root <dir>] [--commit]\n" +
+		"       atlas setup [<root>] [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n" +
+		"       atlas init [--root <dir>] [--force]\n" +
+		"       atlas map init (--local | --remote <url> | --github <owner>/<name>) [--yes]\n" +
+		"       atlas repos [<workspace>]\n" +
+		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
+		"       atlas enrich apply <unit> [<workspace>] < profile.json\n" +
+		"       atlas enrich run [<workspace>] [--all] [--unit <key>]...\n" +
+		"       atlas install [--map <url|dir> [--path <folder>] [--name <name>]] [--harness claude|codex|devin]\n" +
+		"       atlas version\n" +
+		"       atlas doctor [<workspace>]\n" +
+		"       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
 	errNoMap = enrich.ErrNoMap
 )
 
 // commandList is what bare `atlas`, `atlas -h` and `atlas help` print.
-const commandList = `usage: atlas <command> [flags]; run atlas <command> -h for its flags
+const commandList = `usage: atlas [-C <dir>] <command> [<workspace>] [flags]; run atlas <command> -h for its flags
 
-  atlas setup <root>   set up a Workspace: write workspace.yaml, scan, list it, install the skill
+A command works on the Workspace you name, or else on the one the current folder belongs to:
+a Map folder, a clone of one of its Repositories, or its folder of clones.
+
+  atlas setup [<root>] set up a Workspace: write workspace.yaml, scan, list it, install the skill
   atlas scan           scan the Workspace's clones and write the Map
   atlas enrich         write Unit profiles: pending and apply (Agent mode), run (API mode)
   atlas install        install the atlas skill; --map lists a Map kept elsewhere
@@ -108,62 +135,42 @@ func parseArgs(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// parseFlags parses the --workspace flag (plus any extra the caller registers) and returns its absolute path.
-// Any parse error is reported as usage.
+// parseFlags parses a command's flags (the ones extra registers) around one optional
+// positional Workspace name, and returns the Map folder that name or the current folder
+// selects (resolveWorkspace). fs.Args() is left empty, so callers can still reject strays.
 func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.FlagSet, string, error) {
 	fs := newFlagSet(name)
-	ws := fs.String("workspace", ".", "Workspace folder")
 	if extra != nil {
 		extra(fs)
 	}
-	if err := parseArgs(fs, args); err != nil {
+	ws, err := parseNamed(fs, args)
+	if err != nil {
 		return nil, "", err
 	}
-	wsAbs, err := filepath.Abs(*ws)
-	return fs, wsAbs, err
+	dir, err := resolveWorkspace(ws)
+	return fs, dir, err
 }
 
-// parseScanFlags parses scan's flags. --workspace can still be any folder; when it is
-// omitted the Workspace folder is ~/.atlas/<name>/<name>, with <name> from --name or the
-// root folder's name.
+// parseScanFlags parses scan's flags around an optional Workspace name. The Map folder comes
+// from resolveWorkspace; the folder of clones from --root, else from the scan root this
+// machine recorded (scanRootFor).
 func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err error) {
 	fs := newFlagSet("scan")
-	root := fs.String("root", "", "folder holding a clone of each Repository")
-	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
-	wsArg := fs.String("workspace", "", "Workspace folder (default: ~/.atlas/<name>/<name>)")
+	root := fs.String("root", "", "folder holding a clone of each Repository (default: the recorded scan root)")
 	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
-	if err := parseArgs(fs, args); err != nil {
+	name, err := parseNamed(fs, args)
+	if err != nil {
 		return "", "", false, err
 	}
-	if fs.NArg() > 0 || (*root == "" && *wsArg == "" && *nameArg == "") {
-		return "", "", false, errUsage
+	if wsAbs, err = resolveWorkspace(name); err != nil {
+		return "", "", false, err
 	}
-	// An empty rootAbs means the caller infers it from the Workspace folder's host Repository.
 	if *root != "" {
-		if rootAbs, err = filepath.Abs(*root); err != nil {
-			return "", "", false, err
-		}
+		rootAbs, err = filepath.Abs(*root)
+	} else {
+		rootAbs, err = scanRootFor(wsAbs)
 	}
-	if *wsArg != "" {
-		wsAbs, err = filepath.Abs(*wsArg)
-		return rootAbs, wsAbs, *commitArg, err
-	}
-	name := *nameArg
-	if name == "" {
-		if rootAbs == "" {
-			return "", "", false, errUsage
-		}
-		name = filepath.Base(rootAbs)
-	}
-	ws, err := domain.WorkspaceNameFrom(name)
-	if err != nil {
-		return "", "", false, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", "", false, err
-	}
-	return rootAbs, domain.DefaultWorkspaceDir(home, ws), *commitArg, nil
+	return rootAbs, wsAbs, *commitArg, err
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
@@ -186,9 +193,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
-		if err == nil && rootAbs == "" {
-			rootAbs, err = inferScanRoot(wsAbs)
-		}
 		if err != nil {
 			return err
 		}

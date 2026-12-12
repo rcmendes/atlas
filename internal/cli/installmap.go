@@ -74,6 +74,9 @@ func remoteHome(url string) string {
 func sameHome(a, b string) bool {
 	a, b = strings.TrimPrefix(a, "file://localhost"), strings.TrimPrefix(b, "file://localhost")
 	a, b = strings.TrimPrefix(a, "file://"), strings.TrimPrefix(b, "file://")
+	if filepath.IsAbs(a) && filepath.IsAbs(b) {
+		return sameFolder(a, b)
+	}
 	return a == b || remoteIdentity(a) == remoteIdentity(b)
 }
 

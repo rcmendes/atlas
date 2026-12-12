@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/domain"
@@ -58,9 +57,17 @@ const localTradeOff = `Local-only Map: no sharing with the team, no CI refresh, 
 The folder is still a git repository, so changes stay reviewable and atlas scan --commit works.
 Add a remote later with: atlas map init --remote <url>`
 
+// mapInit turns the current folder into the Map repository.
 func mapInit(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	return mapInitIn(cwd, args, stdin, stdout, log)
+}
+
+func mapInitIn(wsAbs string, args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	fs := newFlagSet("map init")
-	ws := fs.String("workspace", ".", "Workspace folder that becomes the Map repository")
 	local := fs.Bool("local", false, "Keep the Map local: git history, no remote")
 	remote := fs.String("remote", "", "Push the Map to this existing remote URL")
 	github := fs.String("github", "", "Create the GitHub repository <owner>/<name> with gh and push")
@@ -78,13 +85,10 @@ func mapInit(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger)
 		}
 	}
 	if modes != 1 {
-		return fmt.Errorf("usage: atlas map init --workspace <dir> with exactly one of --local, --remote <url> or --github <owner>/<name>")
-	}
-	wsAbs, err := filepath.Abs(*ws)
-	if err != nil {
-		return err
+		return fmt.Errorf("usage: atlas map init with exactly one of --local, --remote <url> or --github <owner>/<name>, run in the Map folder (atlas -C <dir> map init ...)")
 	}
 	url := *remote
+	var err error
 	if *github != "" {
 		if !repoNameRe(*github) {
 			return fmt.Errorf("invalid GitHub repository %q: use <owner>/<name>", *github)

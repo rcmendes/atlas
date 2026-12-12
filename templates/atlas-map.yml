@@ -8,8 +8,8 @@
 # 2. In-Repository Map (MAP_HOME: ".atlas", or whatever folder you chose): the Map is a folder at the root of
 #    a Repository of the Workspace, holding that Workspace's files directly (workspace.yaml, INDEX.md, units/,
 #    repositories/, domains/, map.json). The job runs in that host Repository's CI. It checks the host out,
-#    clones the other Repositories listed in workspace.yaml beside it, scans with the Map folder as
-#    --workspace (Atlas derives the root from the host's parent folder), and commits only the Map folder
+#    clones the other Repositories listed in workspace.yaml beside it, scans in the Map folder (atlas -C
+#    <Map folder> scan: Atlas derives the root from the host's parent folder), and commits only the Map folder
 #    to the default branch with "[skip ci]" so the commit does not trigger more CI.
 #
 # Either way, a run with no fact changes makes no commit.
@@ -59,12 +59,12 @@ jobs:
           fi
           atlas=atlas
           home="$PWD/$MAP_HOME"
-          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" enrich run --workspace "$1"; fi; }
+          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" -C "$1" enrich run; fi; }
           if [ "$MAP_HOME" != "." ]; then
             # In-Repository Map: the host is checked out as $PWD; clone its siblings next to it.
             # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.
             root="$(dirname "$PWD")"
-            "$atlas" repos --workspace "$home" | while IFS= read -r url; do
+            "$atlas" -C "$home" repos | while IFS= read -r url; do
               dest="$root/$(basename "$url" .git)"
               if [ -d "$dest" ]; then
                 # Same remote ignoring scheme, user and .git; otherwise a different repository sits there.
@@ -74,7 +74,7 @@ jobs:
                 git clone --quiet "$url" "$dest"
               fi
             done
-            "$atlas" scan --workspace "$home"
+            "$atlas" -C "$home" scan
             enrich "$home"
             exit 0
           fi
@@ -83,10 +83,10 @@ jobs:
             root="$(mktemp -d)"
             # Default branch only: a plain clone checks out the remote's default branch.
             # atlas repos parses workspace.yaml, so any git host or URL form works.
-            "$atlas" repos --workspace "$dir" | while IFS= read -r url; do
+            "$atlas" -C "$dir" repos | while IFS= read -r url; do
               git clone --quiet "$url" "$root/$(basename "$url" .git)"
             done
-            "$atlas" scan --root "$root" --workspace "$dir"
+            "$atlas" -C "$dir" scan --root "$root"
             enrich "$dir"
           }
           if [ -f "$home/workspace.yaml" ]; then
