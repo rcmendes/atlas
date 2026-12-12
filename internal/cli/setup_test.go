@@ -54,13 +54,13 @@ func TestSetupYesLeavesAScannedLocalMapAndAnInstalledSkill(t *testing.T) {
 	if e := workspaceList(t, home)["acme"]; e.Home != ws || e.Root != root {
 		t.Errorf("Workspace list entry = %+v; want home %s and root %s", e, ws, root)
 	}
-	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich", "atlas publish <url>"} {
+	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich", "Units lack a Unit profile."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary lacks %q:\n%s", want, out)
 		}
 	}
-	if !strings.HasSuffix(strings.TrimSpace(out), "Units lack a Unit profile.") {
-		t.Errorf("summary should end with the next step:\n%s", out)
+	if !strings.HasSuffix(strings.TrimSpace(out), "atlas publish acme <url>   (or --github <owner>/<name> to create a private repository)") {
+		t.Errorf("setup should end with the atlas publish command:\n%s", out)
 	}
 }
 

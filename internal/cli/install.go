@@ -38,13 +38,7 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	var only []string
-	for _, k := range strings.Split(*harnessArg, ",") {
-		if k = strings.TrimSpace(k); k != "" {
-			only = append(only, k)
-		}
-	}
-	written, err := harness.Install(home, only)
+	written, err := harness.Install(home, harnessKeys(*harnessArg))
 	if err != nil {
 		return err
 	}
@@ -56,6 +50,17 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	}
 	log.Info("install completed", "files", len(written))
 	return nil
+}
+
+// harnessKeys splits a comma-separated --harness value.
+func harnessKeys(arg string) []string {
+	var keys []string
+	for _, k := range strings.Split(arg, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // join lists a Map kept elsewhere (a teammate's published Map, or a folder) in the Workspace

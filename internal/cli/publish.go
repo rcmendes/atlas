@@ -54,10 +54,6 @@ func confirmPublish(stdin io.Reader, stdout io.Writer, action string, assumeYes 
 	return nil
 }
 
-const localTradeOff = `Local-only Map: no sharing with the team, no CI refresh, not available on other machines.
-The folder is still a git repository, so changes stay reviewable and atlas scan --commit works.
-Publish it later with: atlas publish <url>`
-
 // publish implements `atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]`.
 // With --github the one positional is the Workspace; otherwise the last one is the remote.
 func publish(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {

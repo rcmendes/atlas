@@ -10,31 +10,37 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rcmendes/atlas/internal/adapters/harness"
 	"github.com/rcmendes/atlas/internal/bootstrap"
 	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/scan"
 )
 
-// setup writes workspace.yaml for one folder of clones, lists the Workspace, installs the
-// skill, scans, and makes the Map folder a git repository, local or published (the code
-// atlas publish runs). Setup only decides the defaults and asks about them. Re-running
-// converges on the same result.
+// errSetupPublishFlags answers --map and --local, removed by ATLAS-78, with one line.
+var errSetupPublishFlags = errors.New("setup no longer takes --map or --local: it always keeps the Map local; publish it afterwards with atlas publish <workspace> <url>")
+
+// setup shows one plan for a folder of clones (or one Repository), asks once, then writes
+// workspace.yaml, lists the Workspace, installs the skill, scans, and makes the Map folder a
+// local git repository. Re-running converges on the same result.
 func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
+	for _, a := range args {
+		for _, f := range []string{"map", "local"} {
+			if a == "-"+f || a == "--"+f || strings.HasPrefix(a, "-"+f+"=") || strings.HasPrefix(a, "--"+f+"=") {
+				return errSetupPublishFlags
+			}
+		}
+	}
 	fs := newFlagSet("setup")
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
-	mapArg := fs.String("map", "", "publish the Map to this existing remote URL")
-	local := fs.Bool("local", false, "keep the Map local, with no remote")
-	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated; default: all found")
-	yes := fs.Bool("yes", false, "take every default without asking")
+	harnessArg := fs.String("harness", "", "limit the skill to these harnesses, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: every one found")
+	yes := fs.Bool("yes", false, "proceed without asking")
 	// The root is positional and may come before or after the flags.
 	root, err := parseNamed(fs, args)
 	if err != nil {
 		return err
-	}
-	if *local && *mapArg != "" {
-		return errUsage
 	}
 	if root == "" {
 		var listed string
@@ -43,11 +49,6 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		}
 		if *nameArg == "" {
 			*nameArg = listed
-		}
-	}
-	if *mapArg != "" {
-		if _, err := domain.MapURLFrom(*mapArg); err != nil {
-			return err
 		}
 	}
 	rootAbs, err := filepath.Abs(root)
@@ -62,30 +63,20 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	ws := domain.DefaultWorkspaceDir(home, name)
-	in := bufio.NewReader(stdin)
-	ask := func(prompt, def string) string {
-		if *yes {
-			return def
-		}
-		if def != "" {
-			prompt += " [" + def + "]"
-		}
-		fmt.Fprint(stdout, prompt+": ")
-		line, _ := in.ReadString('\n') // EOF takes the default, like Enter
-		return firstNonEmpty(strings.TrimSpace(line), def)
+	found, err := harness.Found(home, harnessKeys(*harnessArg))
+	if err != nil {
+		return err
 	}
+	proceed := func() bool { return *yes || proceedAnswer(stdin, stdout) }
 
 	reg, err := readRegistry(home)
 	if err != nil {
 		return err
 	}
 	if top, ok := monoRepoRoot(rootAbs); ok {
-		if *mapArg != "" || *local {
-			return errors.New("--map and --local publish a dedicated Map; a single Repository keeps its in-Repository Map at .atlas, versioned and shared with the Repository itself")
-		}
-		return setupInRepository(home, reg, top, name, *harnessArg, ask, stdout, log)
+		return setupInRepository(home, reg, top, name, *harnessArg, found, proceed, stdout, log)
 	}
+	ws := domain.DefaultWorkspaceDir(home, name)
 	// Checked before anything is written: a joined Map may already be cloned at ~/.atlas/<name>.
 	legacy := domain.LegacyWorkspaceDir(home, name)
 	if err := reg.claim(string(name), ws, legacy, maprepo.RemoteURL(ws), maprepo.RemoteURL(legacy)); err != nil {
@@ -103,14 +94,21 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Found %d repositories under %s\n", len(d.Repositories), rootAbs)
+	// A Map published earlier keeps its remote: a re-run pushes the refreshed Map there.
+	published := firstNonEmpty(maprepo.RemoteURL(ws), maprepo.RemoteURL(legacy))
+	pattern, hasPattern := requirementProposal(rootAbs, ws, d)
+	fmt.Fprintf(stdout, "Setup plan for Workspace %s\n", name)
+	fmt.Fprintf(stdout, "  Repositories: %d under %s\n", len(d.Repositories), rootAbs)
 	for _, r := range d.Repositories {
-		fmt.Fprintln(stdout, "  -", r.Folder)
+		fmt.Fprintln(stdout, "    -", r.Folder)
 	}
-	if len(d.InternalOrgs) != 0 {
-		fmt.Fprintf(stdout, "Internal orgs: %s\n", strings.Join(d.InternalOrgs, ", "))
+	printPlanTail(stdout, d, pattern, hasPattern, found)
+	if published != "" {
+		fmt.Fprintf(stdout, "  Map: %s, published to %s; the refreshed Map is pushed there\n", ws, published)
+	} else {
+		fmt.Fprintf(stdout, "  Map: %s, a local git repository; publish it later with atlas publish\n", ws)
 	}
-	if !confirmed(ask("Write "+filepath.Join(ws, "workspace.yaml")+" from these? (y/n)", "y")) {
+	if !proceed() {
 		return errors.New("aborted: no files were written")
 	}
 
@@ -125,14 +123,13 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err := reportWrite(stdout, result, err); err != nil {
 		return err
 	}
-
-	proposeRequirementPattern(rootAbs, ws, ask, stdout)
+	addRequirementPattern(ws, pattern, hasPattern, stdout)
 
 	entry := registryEntry{Name: string(name), Home: ws, Path: ".", Root: rootAbs}
-	if u := maprepo.RemoteURL(ws); u != "" {
-		entry.Home = remoteHome(u)
+	if published != "" {
+		entry.Home = remoteHome(published)
 	}
-	if err := listAndInstall(home, entry, ws, ask("Harnesses to install into (claude,codex,devin; empty = every one found)", *harnessArg), stdout, log); err != nil {
+	if err := listAndInstall(home, entry, ws, *harnessArg, stdout, log); err != nil {
 		return err
 	}
 
@@ -140,43 +137,49 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if scanErr != nil {
 		return scanFailureError{err: scanErr, summary: summary}
 	}
-
-	// An existing remote is the default, so a re-run never silently turns a shared Map local.
-	mapURL := firstNonEmpty(*mapArg, maprepo.RemoteURL(ws))
-	if !*local && mapURL == "" {
-		if a := ask("Map location: a remote git URL, or local", "local"); !strings.EqualFold(a, "local") {
-			if _, err := domain.MapURLFrom(a); err != nil {
-				return err
-			}
-			mapURL = a
-		}
-	}
-	if *local && maprepo.RemoteURL(ws) != "" {
-		return fmt.Errorf("the Map at %s already publishes to %s; drop --local, or move its origin with git first", ws, maprepo.RemoteURL(ws))
-	}
-	if *local {
-		mapURL = ""
-	}
 	if maprepo.IsRepo(ws) {
 		if _, err := maprepo.CommitScanOutput(ws); err != nil {
 			return err
 		}
 	}
-	if mapURL == "" {
+	if published == "" {
 		if err := ensureMapRepo(ws, stdout); err != nil {
 			return err
 		}
-		fmt.Fprintln(stdout, localTradeOff)
-	} else if err := publishMap(ws, mapURL, "", true, strings.NewReader(""), stdout, log); err != nil { // repoints the Workspace list entry
+		fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: local only)\n", name, ws)
+		renderScanSummary(stdout, summary)
+		fmt.Fprintf(stdout, "\nThe Map stays on this machine: no sharing, no CI refresh. Share it with your team:\n  atlas publish %s <url>   (or --github <owner>/<name> to create a private repository)\n", name)
+		return nil
+	}
+	if err := publishMap(ws, published, "", true, strings.NewReader(""), stdout, log); err != nil {
 		return err
 	}
-	where := "local only"
-	if mapURL != "" {
-		where = mapURL
-	}
-	fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: %s)\n", name, ws, where)
+	fmt.Fprintf(stdout, "\nWorkspace %s: %s (Map: %s)\n", name, ws, published)
 	renderScanSummary(stdout, summary)
 	return nil
+}
+
+// proceedAnswer asks the one setup question. Enter (or end of input) means yes.
+func proceedAnswer(stdin io.Reader, stdout io.Writer) bool {
+	fmt.Fprint(stdout, "Proceed? [Y/n] ")
+	line, _ := bufio.NewReader(stdin).ReadString('\n')
+	a := strings.TrimSpace(line)
+	return a == "" || confirmed(a)
+}
+
+// printPlanTail prints the plan lines a folder of clones and one Repository share.
+func printPlanTail(stdout io.Writer, d bootstrap.Discovery, pattern core.RequirementProposal, hasPattern bool, found []string) {
+	if len(d.InternalOrgs) != 0 {
+		fmt.Fprintf(stdout, "  Internal orgs: %s\n", strings.Join(d.InternalOrgs, ", "))
+	}
+	if hasPattern {
+		fmt.Fprintf(stdout, "  Detected %s\n", describeProposal(pattern))
+	}
+	if len(found) == 0 {
+		fmt.Fprintln(stdout, "  Skill: no agent harness found; install one, then run atlas install")
+	} else {
+		fmt.Fprintf(stdout, "  Skill: %s\n", strings.Join(found, ", "))
+	}
 }
 
 func monoRepoRoot(rootAbs string) (top string, ok bool) {
@@ -206,11 +209,10 @@ func sameFolder(a, b string) bool {
 }
 
 // setupInRepository is the mono-repo flow: the Map lives at <top>/.atlas inside the one
-// Repository at top, so there is no dedicated Workspace folder, no Map repository to init
-// and nothing to publish — the Map is versioned and shared with the Repository itself.
-// The scan uses the same root inference as atlas scan without --root, and the installed
-// skill is the Workspace-agnostic one that finds .atlas from the checkout.
-func setupInRepository(home string, reg registry, top string, name domain.WorkspaceName, harnessArg string, ask func(prompt, def string) string, stdout io.Writer, log *slog.Logger) error {
+// Repository at top, so there is no dedicated Map folder, no Map repository to init and
+// nothing to publish — the Map is versioned and shared with the Repository itself. The scan
+// uses the same root inference as atlas scan without --root.
+func setupInRepository(home string, reg registry, top string, name domain.WorkspaceName, harnessArg string, found []string, proceed func() bool, stdout io.Writer, log *slog.Logger) error {
 	ws := filepath.Join(top, ".atlas")
 	d, err := bootstrap.DiscoverRepository(top)
 	if err != nil {
@@ -220,8 +222,12 @@ func setupInRepository(home string, reg registry, top string, name domain.Worksp
 	if err := reg.claim(string(name), origin); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s is one git Repository (%s); the in-Repository Map lives at %s\n", top, d.Repositories[0].Remote, ws)
-	if !confirmed(ask("Write "+filepath.Join(ws, "workspace.yaml")+" for this Repository? (y/n)", "y")) {
+	pattern, hasPattern := requirementProposal(filepath.Dir(top), ws, d)
+	fmt.Fprintf(stdout, "Setup plan for Workspace %s\n", name)
+	fmt.Fprintf(stdout, "  Repository: %s (%s), one git Repository\n", top, origin)
+	printPlanTail(stdout, d, pattern, hasPattern, found)
+	fmt.Fprintf(stdout, "  Map: %s, versioned and shared with the Repository; commit it yourself\n", ws)
+	if !proceed() {
 		return errors.New("aborted: no files were written")
 	}
 
@@ -229,14 +235,13 @@ func setupInRepository(home string, reg registry, top string, name domain.Worksp
 	if err := reportWrite(stdout, result, err); err != nil {
 		return err
 	}
-
+	addRequirementPattern(ws, pattern, hasPattern, stdout)
 	scanRoot, err := inferScanRoot(ws)
 	if err != nil {
 		return err
 	}
-	proposeRequirementPattern(scanRoot, ws, ask, stdout)
 	entry := registryEntry{Name: string(name), Home: origin, Path: ".atlas", Root: scanRoot}
-	if err := listAndInstall(home, entry, ws, ask("Harnesses to install into (claude,codex,devin; empty = every one found)", harnessArg), stdout, log); err != nil {
+	if err := listAndInstall(home, entry, ws, harnessArg, stdout, log); err != nil {
 		return err
 	}
 	summary, scanErr := scan.RunWithSummary(scanRoot, ws, log, scanDeps())
@@ -293,23 +298,28 @@ func confirmed(answer string) bool {
 	return a == "y" || a == "yes"
 }
 
-// proposeRequirementPattern offers the Requirement ID pattern found in the clones' history
-// when workspace.yaml sets none, and writes it on a yes.
-func proposeRequirementPattern(root, ws string, ask func(prompt, def string) string, stdout io.Writer) {
-	cfg, err := config.Load(ws)
-	if err != nil || cfg.RequirementPattern != nil {
-		return
+// requirementProposal is the Requirement ID pattern found in the clones' history, offered only
+// when the Map's workspace.yaml (if any) sets none.
+func requirementProposal(root, ws string, d bootstrap.Discovery) (core.RequirementProposal, bool) {
+	if cfg, err := config.Load(ws); err == nil && cfg.RequirementPattern != nil {
+		return core.RequirementProposal{}, false
 	}
-	p, ok := detectRequirementPattern(root, cfg.Repositories)
+	names := make([]domain.RepositoryName, len(d.Repositories))
+	for i, r := range d.Repositories {
+		names[i] = r.Name
+	}
+	return detectRequirementPattern(root, names)
+}
+
+func addRequirementPattern(ws string, p core.RequirementProposal, ok bool, stdout io.Writer) {
 	if !ok {
 		return
 	}
-	fmt.Fprintln(stdout, "Detected "+describeProposal(p))
-	if confirmed(ask("Add it to "+filepath.Join(ws, "workspace.yaml")+"? (y/n)", "y")) {
-		if err := writeRequirementPattern(ws, p.Pattern); err != nil {
-			fmt.Fprintln(stdout, "not written:", err)
-		}
+	if err := writeRequirementPattern(ws, p.Pattern); err != nil {
+		fmt.Fprintln(stdout, "requirements.pattern not written:", err)
+		return
 	}
+	fmt.Fprintln(stdout, "added requirements.pattern", p.Pattern, "to", filepath.Join(ws, "workspace.yaml"))
 }
 
 func firstNonEmpty(ss ...string) string {

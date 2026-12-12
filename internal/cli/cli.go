@@ -64,7 +64,7 @@ func (e scanFailureError) Unwrap() error { return e.err }
 var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
 		"       atlas scan [<workspace>] [--root <dir>] [--commit]\n" +
-		"       atlas setup [<root>] [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n" +
+		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>]\n" +

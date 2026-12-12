@@ -50,13 +50,13 @@ func TestHelpPrintsTheCommandsUsageAndFlagsAndExitsZero(t *testing.T) {
 func TestSetupConfirmationsAcceptYesSpelledOut(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
-	// Write workspace.yaml? Map location? Harnesses?
-	if code, out, errOut := runCLI([]string{"setup", root}, "YES\n\n\n"); code != 0 {
+	// The one question: Proceed? [Y/n]
+	if code, out, errOut := runCLI([]string{"setup", root}, "YES\n"); code != 0 {
 		t.Fatalf("a typed YES should confirm, exit %d: %s %s", code, out, errOut)
 	}
 	read(t, filepath.Join(home, ".atlas", "acme", "workspace.yaml"))
 	mono := monoRoot(t)
-	if code, out, errOut := runCLI([]string{"setup", mono, "--name", "mono"}, "yes\n\n"); code != 0 {
+	if code, out, errOut := runCLI([]string{"setup", mono, "--name", "mono"}, "yes\n"); code != 0 {
 		t.Fatalf("a typed yes should confirm the In-Repository Map, exit %d: %s %s", code, out, errOut)
 	}
 }

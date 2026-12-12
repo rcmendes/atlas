@@ -50,7 +50,7 @@ Every scan also derives: Interface matching (contracts first, then config heuris
 
 ```text
 atlas [-C <dir>] <command> ...                    # -C runs the command as if started in <dir>
-atlas setup [<root>] [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]
+atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]
                                                   # write workspace.yaml, list the Workspace, install
                                                   # the skill, scan, and prepare the Map repository
 atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]
@@ -71,7 +71,7 @@ atlas doctor [<workspace>]                        # check the install, print a f
 
 A command works on the Workspace you name, or else on the one the current folder belongs to: a Map folder, a clone of one of its Repositories, or its folder of clones.
 
-`atlas setup` leaves a dedicated Map as a git repository, local or published. A local Map stays on this machine — no sharing, no CI refresh — but is still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit. Publishing it later is one command, `atlas publish <url>`, which pushes the existing history and updates the Workspace list. `atlas publish` sends the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
+`atlas setup` leaves a dedicated Map as a local git repository. A local Map stays on this machine — no sharing, no CI refresh — but is still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit. Publishing it later is one command, `atlas publish <url>`, which pushes the existing history and updates the Workspace list. `atlas publish` sends the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
 
@@ -98,7 +98,7 @@ The script installs the release binary for your platform into `~/.local/bin` and
 atlas setup ~/code/my-product
 ```
 
-Use this when the setup root is itself one git Repository. The Map lives in `<repository>/.atlas/` and is versioned and shared with that Repository. Setup writes `.atlas/workspace.yaml`, scans with the in-Repository root inference, and installs the Workspace-agnostic skill. It never creates a nested Map repository and never commits into your product Repository — review and commit `.atlas/` yourself. Because this Map needs no separate home, `--map` and `--local` do not apply.
+Use this when the setup root is itself one git Repository. The Map lives in `<repository>/.atlas/` and is versioned and shared with that Repository. Setup writes `.atlas/workspace.yaml`, scans with the in-Repository root inference, and installs the Workspace-agnostic skill. It never creates a nested Map repository and never commits into your product Repository — review and commit `.atlas/` yourself. Because this Map needs no separate home, there is nothing to publish.
 
 **Dedicated Map repository — for a folder of sibling clones**
 
@@ -106,13 +106,14 @@ Use this when the setup root is itself one git Repository. The Map lives in `<re
 atlas setup ~/code/my-product --name my-product
 ```
 
-Use this when the setup root's direct children are git clones. The Map folder is `~/.atlas/my-product`, and it is itself the root of the dedicated Map repository. Setup asks whether to keep the Map local or publish it, and which agent harnesses to install into. Choose explicitly with `--local` or `--map <url>`; `--yes` takes the defaults:
+Use this when the setup root's direct children are git clones. The Map folder is `~/.atlas/my-product`, and it is itself the root of the dedicated Map repository. Setup prints one plan — the Repositories it found, internal orgs, a detected Requirement pattern, the agent harnesses it will install the skill into, and where the Map goes — then asks `Proceed? [Y/n]` once (`--yes` skips the question; `--harness` limits the harnesses). The Map starts as a local git repository; setup ends by printing the command that shares it:
 
 ```bash
-atlas setup ~/code/my-product --name my-product --map git@github.com:you/my-product-map.git
+atlas publish my-product git@github.com:you/my-product-map.git   # an existing empty remote
+atlas publish my-product --github you/my-product-map            # or create a private one with gh
 ```
 
-Create the empty private remote before using `--map`. A published Map can be shared and refreshed by CI. A local-only Map still has git history, but is not shared or refreshed away from this machine.
+A published Map can be shared and refreshed by CI, and a later `atlas setup` pushes the refreshed Map there. A local-only Map still has git history, but is not shared or refreshed away from this machine.
 
 ### 3. Use a Map kept outside the current Repository
 

@@ -46,7 +46,7 @@ func TestSetupFolderOfClonesInsideAGitWorkTreeStaysDedicated(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	if !strings.Contains(out, "Found 2 repositories") {
+	if !strings.Contains(out, "Repositories: 2 under") {
 		t.Errorf("sibling clones were not discovered:\n%s", out)
 	}
 	ws := filepath.Join(home, ".atlas", "code")
