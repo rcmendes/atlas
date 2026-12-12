@@ -85,7 +85,7 @@ func parse(v ports.RepositoryView, file string) (*parsed, error) {
 func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
 	var all []*parsed
 	for _, file := range v.Files() {
-		if path.Base(file) != "package.json" || ports.Vendored(file) {
+		if path.Base(file) != "package.json" {
 			continue
 		}
 		// A package.json that fronts a Tauri app (tauri.conf.json beside it or in src-tauri/) is the App's

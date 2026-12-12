@@ -97,12 +97,6 @@ type TreeHasher interface {
 	TreeHash(path string) string
 }
 
-// Vendored says whether a path lies inside a dependency or build-output folder, which Extractors must skip.
-func Vendored(file string) bool {
-	p := "/" + file
-	return strings.Contains(p, "/node_modules/") || strings.Contains(p, "/vendor/") || strings.Contains(p, "/target/")
-}
-
 // IsOpenAPIDoc says whether a path is named like an OpenAPI document.
 func IsOpenAPIDoc(file string) bool {
 	b := strings.ToLower(path.Base(file))
