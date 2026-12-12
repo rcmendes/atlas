@@ -144,6 +144,10 @@ A Map home inside one of the Workspace's own Repositories, usually `.atlas/` at 
 The compact listing of every Unit in the Map, one line each, that an agent reads first to pick candidates.
 _Avoid_: Summary, table of contents
 
+**Map view**:
+The read-only page `atlas view` serves from a Map home: a Relationship graph of Units, an index of them, and a detail pane for one Unit. It draws what the Map says and never changes it.
+_Avoid_: Dashboard, UI
+
 **Unit profile**:
 The description of what a Unit does: its purpose, Capabilities, Concepts, owning team and stack. Always written in full, never as "Profile".
 _Avoid_: Profile, summary, README, description

@@ -1,0 +1,301 @@
+'use strict';
+// The Map view draws what map.json says. Every Map string goes in through textContent, never as HTML.
+(function () {
+  const POLL_MS = 4000;
+  const $ = (id) => document.getElementById(id);
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  const EDGES = [
+    { id: 'calls', label: 'Calls', color: '--calls' },
+    { id: 'depends', label: 'Depends on', color: '--depends' },
+    { id: 'bundles', label: 'Bundles', color: '--bundles' },
+    { id: 'wraps', label: 'Client library of', color: '--wraps' },
+    { id: 'data', label: 'Data stores', color: '--data' },
+    { id: 'topic', label: 'Topics', color: '--topic' },
+    { id: 'external', label: 'External systems', color: '--external' },
+  ];
+  // External systems and data stores are many and noisy, so they start hidden.
+  const state = {
+    snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
+    edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
+    expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
+  };
+  let cy = null;
+
+  const h = (tag, attrs, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'swatch') el.style.borderTopColor = v; // CSSOM, not a style attribute: the CSP forbids those
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k);
+    return el;
+  };
+
+  // ---- token and polling ----
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (fromHash) sessionStorage.setItem('atlas.token', fromHash);
+  state.token = sessionStorage.getItem('atlas.token');
+  history.replaceState(null, '', location.pathname);
+
+  function setStatus(text, bad) { const s = $('status'); s.textContent = text; s.classList.toggle('bad', !!bad); }
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/snapshot', { headers: { 'X-Atlas-Token': state.token || '', ...(state.etag ? { 'If-None-Match': state.etag } : {}) } });
+      if (res.status === 304) return setStatus('Up to date · ' + new Date().toLocaleTimeString());
+      if (res.status === 401) { sessionStorage.removeItem('atlas.token'); return setStatus('Session token rejected: reopen the URL atlas view printed.', true); }
+      const body = await res.json();
+      if (!res.ok) { state.snap = null; render(); return setStatus(body.error || 'Cannot read the Map', true); }
+      state.etag = res.headers.get('ETag');
+      state.snap = prepare(body);
+      setStatus('Updated · ' + new Date().toLocaleTimeString());
+      render();
+    } catch (e) { setStatus('Cannot reach atlas view: is it still running?', true); }
+  }
+
+  // ---- data ----
+  // prepare indexes the Map once per snapshot; the page derives everything else from it.
+  function prepare(body) {
+    const m = body.map || {};
+    const units = (m.units || []).slice().sort((a, b) => a.displayName.localeCompare(b.displayName));
+    const byKey = new Map(units.map((u) => [u.key, u]));
+    // users[k] are the Units a change in k reaches directly: callers, dependents, bundlers and Client libraries' users.
+    const users = new Map(units.map((u) => [u.key, new Set()]));
+    const reach = (from, to) => users.has(from) && users.get(from).add(to);
+    for (const u of units) {
+      for (const c of u.calls || []) reach(c.to, u.key);
+      for (const d of u.dependsOn || []) reach(d.to, u.key);
+      for (const b of u.bundles || []) reach(b.to, u.key);
+      for (const w of u.wraps || []) reach(w.to, u.key);
+      for (const a of u.affectedBy || []) reach(a, u.key);
+    }
+    // impact is the transitive closure of users, each Unit tagged with whether it is a direct user.
+    const impact = (key) => {
+      const seen = new Map(), queue = [...(users.get(key) || [])].map((k) => [k, true]);
+      while (queue.length) {
+        const [k, direct] = queue.shift();
+        if (k === key || seen.has(k)) continue;
+        seen.set(k, direct);
+        for (const next of users.get(k) || []) queue.push([next, false]);
+      }
+      return seen;
+    };
+    const callers = new Map(units.map((u) => [u.key, []]));
+    for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
+    return { ws: body.workspace || {}, units, byKey, impact, callers, repos: m.repositories || [] };
+  }
+  const profileState = (u) => (!u.profile ? 'missing' : u.profile.stale ? 'stale' : 'current');
+  // A Unit's Domains are its own plus those of its Components, as INDEX.md lists them.
+  const domainsOf = (u) => [...new Set([...(u.domains || []), ...(u.components || []).flatMap((c) => c.domains || [])])].sort();
+  const warnCount = (u) => (u.conflicts || []).length + (u.unresolvedUses || []).length;
+
+  function visible() {
+    const s = state.snap; if (!s) return [];
+    const q = $('q').value.trim().toLowerCase(), kind = $('f-kind').value, repo = $('f-repo').value, dom = $('f-domain').value, prof = $('f-profile').value;
+    const hit = state.impactOf ? new Set([state.impactOf, ...s.impact(state.impactOf).keys()]) : null;
+    return s.units.filter((u) => {
+      if (hit && !hit.has(u.key)) return false;
+      if (kind && u.kind !== kind) return false;
+      if (repo && u.repository !== repo) return false;
+      if (dom && !domainsOf(u).includes(dom)) return false;
+      if (prof && profileState(u) !== prof) return false;
+      if (!q) return true;
+      const p = u.profile || {};
+      return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
+    });
+  }
+
+  function fillSelect(sel, first, values) {
+    const cur = sel.value;
+    sel.replaceChildren(h('option', { value: '' }, first), ...[...new Set(values)].sort().map((v) => h('option', { value: v }, v)));
+    sel.value = values.includes(cur) ? cur : '';
+  }
+
+  // ---- render ----
+  function render() {
+    const s = state.snap;
+    document.title = (s && s.ws.name ? s.ws.name + ' · ' : '') + 'Atlas';
+    $('ws-name').textContent = s && s.ws.name ? s.ws.name : 'Atlas';
+    $('ws-path').textContent = s ? s.ws.path || '' : '';
+    $('ws-path').title = s ? s.ws.path || '' : '';
+    if (s) {
+      fillSelect($('f-kind'), 'Any kind', s.units.map((u) => u.kind));
+      fillSelect($('f-repo'), 'Any repository', s.units.map((u) => u.repository));
+      fillSelect($('f-domain'), 'Any domain', s.units.flatMap(domainsOf));
+    }
+    const chip = $('impact-chip');
+    chip.hidden = !state.impactOf;
+    if (state.impactOf) chip.textContent = 'Impact of ' + (s.byKey.get(state.impactOf) || { displayName: state.impactOf }).displayName + ' ✕';
+    $('graph-view').hidden = state.view !== 'graph';
+    $('index-view').hidden = state.view !== 'index';
+    $('tab-graph').setAttribute('aria-selected', state.view === 'graph');
+    $('tab-index').setAttribute('aria-selected', state.view === 'index');
+    const units = visible();
+    const msg = !s ? 'No Map found. Run atlas scan, then reload.' : !s.units.length ? 'The Map has no Units.' : !units.length ? 'No Unit matches these filters.' : '';
+    $('empty').hidden = !msg; $('empty').textContent = msg;
+    if (state.view === 'graph') renderGraph(units); else renderIndex(units);
+    renderDrawer();
+  }
+
+  // ---- graph ----
+  function legend() {
+    const box = $('legend');
+    box.replaceChildren(...EDGES.map((e) => {
+      const cb = h('input', { type: 'checkbox', onchange: () => { state.edgeOn[e.id] = cb.checked; render(); } });
+      cb.checked = state.edgeOn[e.id];
+      return h('label', {}, cb, h('i', { swatch: css(e.color) }), e.label);
+    }), h('span', { class: 'note' }, 'Solid: Extracted · Dashed: Inferred · Orange border: conflicts or unresolved uses · Double-click a Unit to show its Components'));
+  }
+
+  function elements(units) {
+    const els = [], on = state.edgeOn, keys = new Set(units.map((u) => u.key)), extra = new Set();
+    const edge = (src, dst, type, label, prov, id) => els.push({ data: { id: `${type}:${src}>${dst}:${id || label || ''}`, source: src, target: dst, type, label: label || '', inferred: prov === 'Inferred' } });
+    const node = (id, label, cls, parent) => { if (!extra.has(id)) { extra.add(id); els.push({ data: { id, label, parent }, classes: cls }); } };
+    for (const r of new Set(units.map((u) => u.repository))) els.push({ data: { id: 'r:' + r, label: r }, classes: 'repo' });
+    for (const u of units) {
+      els.push({ data: { id: 'u:' + u.key, label: u.displayName, parent: 'r:' + u.repository, unit: u.key }, classes: ['unit', u.kind, warnCount(u) ? 'warn' : '', profileState(u) !== 'current' ? 'noprofile' : ''].join(' ') });
+      if (state.expanded.has(u.key)) for (const c of u.components || []) els.push({ data: { id: 'c:' + c.key, label: c.displayName, parent: 'u:' + u.key, unit: u.key }, classes: 'component' });
+    }
+    for (const u of units) {
+      const from = 'u:' + u.key;
+      if (on.calls) for (const c of u.calls || []) keys.has(c.to) && edge(from, 'u:' + c.to, 'calls', c.via, c.provenance);
+      if (on.depends) for (const d of u.dependsOn || []) keys.has(d.to) && edge(from, 'u:' + d.to, 'depends', d.pin, 'Extracted');
+      if (on.bundles) for (const b of u.bundles || []) keys.has(b.to) && edge(from, 'u:' + b.to, 'bundles', '', b.provenance || 'Extracted');
+      if (on.wraps) for (const w of u.wraps || []) keys.has(w.to) && edge(from, 'u:' + w.to, 'wraps', '', w.provenance);
+      if (on.data) for (const d of u.dataStores || []) { node('s:' + d.name, d.name, 'store'); edge(from, 's:' + d.name, 'data', '', d.provenance); }
+      if (on.topic) for (const t of u.publishesConsumes || []) { node('t:' + t.name, t.name, 'topic'); edge(from, 't:' + t.name, 'topic', '', t.provenance); }
+      if (on.external) for (const x of u.externalSystems || []) { node('x:' + x.name, x.name, 'external'); edge(from, 'x:' + x.name, 'external', '', x.provenance); }
+    }
+    return els;
+  }
+
+  function style() {
+    const edgeRules = EDGES.map((e) => ({ selector: `edge[type = "${e.id}"]`, style: { 'line-color': css(e.color), 'target-arrow-color': css(e.color) } }));
+    return [
+      { selector: 'node', style: { label: 'data(label)', color: css('--ink'), 'font-size': 11, 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'ellipsis', 'text-max-width': 120, 'background-color': css('--panel'), 'border-width': 1.5, 'border-color': css('--line') } },
+      { selector: ':parent', style: { 'text-valign': 'top', 'text-halign': 'center', 'font-weight': 600, 'padding': 16, 'background-opacity': 0.5 } },
+      { selector: '.repo', style: { 'background-color': css('--repo'), 'border-style': 'solid', 'border-color': css('--line'), 'font-size': 12, color: css('--muted'), shape: 'round-rectangle' } },
+      { selector: '.unit', style: { shape: 'round-rectangle', width: 'label', height: 34, padding: 12, 'border-width': 2 } },
+      { selector: '.unit.Service', style: { 'border-color': css('--service') } },
+      { selector: '.unit.Library', style: { 'border-color': css('--library') } },
+      { selector: '.unit.Tool', style: { 'border-color': css('--tool') } },
+      { selector: '.unit.App', style: { 'border-color': css('--app') } },
+      { selector: '.unit.warn', style: { 'border-color': css('--warn'), 'border-width': 3 } },
+      { selector: '.unit.noprofile', style: { 'border-style': 'dashed' } },
+      { selector: '.component', style: { shape: 'round-rectangle', 'font-size': 10, width: 'label', height: 22, padding: 8, 'background-color': css('--bg') } },
+      { selector: '.store', style: { shape: 'barrel', 'border-color': css('--data'), width: 'label', height: 28, padding: 8 } },
+      { selector: '.topic', style: { shape: 'diamond', 'border-color': css('--topic'), width: 'label', height: 34, padding: 14 } },
+      { selector: '.external', style: { shape: 'ellipse', 'border-color': css('--external'), width: 'label', height: 28, padding: 10 } },
+      { selector: 'edge', style: { width: 2, 'curve-style': 'bezier', 'target-arrow-shape': 'triangle', 'arrow-scale': 1, label: 'data(label)', 'font-size': 9, color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 0.9, 'text-background-padding': 2, 'text-wrap': 'ellipsis', 'text-max-width': 90 } },
+      ...edgeRules,
+      { selector: 'edge[?inferred]', style: { 'line-style': 'dashed', 'line-dash-pattern': [6, 4] } },
+      { selector: '.sel', style: { 'overlay-color': css('--focus'), 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
+    ];
+  }
+
+  function renderGraph(units) {
+    legend();
+    if (!cy) {
+      cytoscape.use(cytoscapeFcose);
+      cy = cytoscape({ container: $('cy'), elements: [], minZoom: 0.15, maxZoom: 3, wheelSensitivity: 0.25 });
+      cy.on('tap', 'node', (ev) => { const u = ev.target.data('unit'); if (u) { state.selected = u; renderDrawer(); markSelected(); } });
+      cy.on('dbltap', 'node.unit', (ev) => { const k = ev.target.data('unit'); state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); });
+      cy.on('tap', (ev) => { if (ev.target === cy) { state.selected = null; renderDrawer(); markSelected(); } });
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { state.layoutKey = ''; render(); });
+    }
+    const els = elements(units);
+    // Positions are recomputed only when the drawn structure changes, so a poll that finds nothing new leaves the layout alone.
+    const key = JSON.stringify(els.map((e) => e.data.id));
+    cy.style(style());
+    if (key !== state.layoutKey) {
+      state.layoutKey = key;
+      cy.elements().remove();
+      cy.add(els);
+      const layout = cy.layout({ name: 'fcose', animate: false, randomize: true, quality: 'default', nodeSeparation: 90, idealEdgeLength: 150, nodeRepulsion: 9000, packComponents: true, padding: 40 });
+      // Edges inside compound nodes are not drawn until a node is re-placed after the first paint (found by trial with Cytoscape 3.35 and fCoSE 2.2), so re-place them two frames after the layout stops.
+      layout.one('layoutstop', () => requestAnimationFrame(() => requestAnimationFrame(() => { cy.nodes(':childless').forEach((n) => n.position(n.position())); cy.fit(undefined, 40); if (cy.zoom() > 1.25) { cy.zoom(1.25); cy.center(); } })));
+      layout.run();
+    }
+    markSelected();
+  }
+  function markSelected() { if (!cy) return; cy.elements().removeClass('sel'); if (state.selected) cy.nodes().filter((n) => n.data('unit') === state.selected && n.hasClass('unit')).addClass('sel'); }
+
+  // ---- index ----
+  const COLS = [
+    ['name', 'Unit', (u) => u.displayName.toLowerCase()], ['kind', 'Kind', (u) => u.kind], ['repo', 'Repository', (u) => u.repository],
+    ['domains', 'Domains', (u) => domainsOf(u).join(', ')], ['profile', 'Profile', profileState],
+    ['comp', 'Components', (u) => (u.components || []).length], ['calls', 'Calls', (u) => (u.calls || []).length], ['warn', 'Warnings', warnCount],
+  ];
+  function renderIndex(units) {
+    const col = COLS.find((c) => c[0] === state.sort.col) || COLS[0];
+    const rows = units.slice().sort((a, b) => (col[2](a) > col[2](b) ? 1 : col[2](a) < col[2](b) ? -1 : 0) * state.sort.dir);
+    $('units').tHead.replaceChildren(h('tr', {}, COLS.map(([id, label]) => h('th', { scope: 'col', 'aria-sort': state.sort.col === id ? (state.sort.dir > 0 ? 'ascending' : 'descending') : 'none', tabindex: 0, onclick: () => sortBy(id), onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), sortBy(id)) }, label))));
+    $('units').tBodies[0].replaceChildren(...rows.map((u) => h('tr', { class: u.key === state.selected ? 'sel' : '', tabindex: 0, onclick: () => select(u.key), onkeydown: (e) => e.key === 'Enter' && select(u.key) },
+      h('td', {}, u.displayName), h('td', {}, h('span', { class: 'chip ' + u.kind }, u.kind)), h('td', {}, u.repository), h('td', {}, domainsOf(u).join(', ')),
+      h('td', {}, profileState(u)), h('td', { class: 'num' }, String((u.components || []).length)), h('td', { class: 'num' }, String((u.calls || []).length)),
+      h('td', { class: 'num' }, warnCount(u) ? h('span', { class: 'chip warn' }, String(warnCount(u))) : '0'))));
+  }
+  function sortBy(id) { state.sort = { col: id, dir: state.sort.col === id ? -state.sort.dir : 1 }; render(); }
+
+  // ---- drawer ----
+  function select(key) { state.selected = key; render(); }
+  const unitLink = (key) => { const u = state.snap.byKey.get(key); return u ? h('button', { class: 'link', onclick: () => select(key) }, u.displayName) : h('span', {}, key); };
+  const prov = (p) => (p === 'Inferred' ? h('span', { class: 'chip inferred' }, 'Inferred') : null);
+  const section = (title, items, empty) => (items.length || empty ? [h('h3', {}, title), items.length ? h('ul', {}, items.map((i) => h('li', {}, i))) : h('p', { class: 'sub' }, empty)] : []);
+
+  function renderDrawer() {
+    const d = $('drawer'), s = state.snap, u = s && s.byKey.get(state.selected);
+    d.hidden = !u;
+    if (!u) return;
+    const p = u.profile;
+    const affects = [...s.impact(u.key)], calledBy = s.callers.get(u.key) || [];
+    d.replaceChildren(...[
+      h('h2', {}, u.displayName, h('span', { class: 'chip ' + u.kind }, u.kind)),
+      h('div', { class: 'sub' }, u.key), u.key === u.repository ? null : h('div', { class: 'sub' }, u.repository + (u.path ? ' / ' + u.path : '')),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', onclick: () => { state.impactOf = state.impactOf === u.key ? null : u.key; state.layoutKey = ''; render(); } }, state.impactOf === u.key ? 'Clear impact' : 'Show impact'),
+        (u.components || []).length ? h('button', { class: 'btn', onclick: () => { state.expanded.has(u.key) ? state.expanded.delete(u.key) : state.expanded.add(u.key); render(); } }, state.expanded.has(u.key) ? 'Hide Components' : 'Show Components') : null,
+        h('button', { class: 'btn', onclick: () => { state.selected = null; render(); } }, 'Close')),
+      (u.conflicts || []).length || (u.unresolvedUses || []).length ? h('div', { class: 'warnbox' },
+        (u.conflicts || []).map((c) => h('div', {}, `${c.field} is disputed, showing ${c.chosen}: ` + (c.claims || []).map((k) => `${k.value} per ${k.extractor}`).join(', '))),
+        (u.unresolvedUses || []).length ? h('div', {}, 'Unresolved uses: ' + u.unresolvedUses.map((x) => x.name).join(', ')) : null) : null,
+      h('h3', {}, 'Unit profile'),
+      p ? h('div', { class: 'profile' }, h('p', {}, p.purpose || ''),
+        p.stale ? h('p', {}, h('span', { class: 'chip warn' }, 'Stale: its Extracted facts changed')) : null,
+        p.capabilities && p.capabilities.length ? h('p', {}, 'Capabilities: ' + p.capabilities.join(' · ')) : null,
+        p.concepts && p.concepts.length ? h('p', {}, 'Concepts: ' + p.concepts.join(' · ')) : null,
+        p.stack && p.stack.length ? h('p', {}, 'Stack: ' + p.stack.join(', ')) : null,
+        p.owningTeam ? h('p', {}, 'Owning team: ' + p.owningTeam) : null, h('p', { class: 'sub' }, 'Written by: ' + (p.provenance || 'unknown')))
+        : h('p', { class: 'sub' }, 'No Unit profile yet. Run /atlas-enrich.'),
+      ...section('Calls', (u.calls || []).map((c) => [unitLink(c.to), ` via ${c.via}`, prov(c.provenance)])),
+      ...section('Called by', calledBy.map(unitLink)),
+      ...section('Depends on', (u.dependsOn || []).map((x) => [unitLink(x.to), x.pin ? ` @ ${x.pin}` : ''])),
+      ...section('Bundles', (u.bundles || []).map((x) => unitLink(x.to))),
+      ...section('Client library of', (u.wraps || []).map((x) => [unitLink(x.to), prov(x.provenance)])),
+      ...section('Wrapped by', (u.wrappedBy || []).map(unitLink)),
+      ...section('Impact: a change here reaches', affects.map(([k, direct]) => [unitLink(k), direct ? '' : h('span', { class: 'chip inferred' }, 'indirect')]), 'No other Unit uses this one.'),
+      ...section('Components', (u.components || []).map((c) => [c.displayName, h('span', { class: 'sub' }, '  ' + c.path)])),
+      ...section('Interfaces', (u.interfaces || []).map((i) => [`${i.kind}: ${i.name}`, prov(i.provenance)])),
+      ...section('Entry points', (u.entryPoints || []).map((e) => `${e.kind}: ${e.name}`)),
+      ...section('Deployments', (u.deployments || []).map((x) => x.tool || JSON.stringify(x))),
+      ...section('Data stores', (u.dataStores || []).map((x) => [x.name, prov(x.provenance)])),
+      ...section('Shares a data store', (u.sharesDataStore || []).map((x) => [x.name + ' with ', ...(x.with || []).map((k) => [unitLink(k), ' '])])),
+      ...section('Topics', (u.publishesConsumes || []).map((x) => [x.name, prov(x.provenance)])),
+      ...section('External systems', (u.externalSystems || []).map((x) => [x.name, h('span', { class: 'sub' }, '  ' + (x.via || []).join(', ')), prov(x.provenance)])),
+      (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), h('ul', {}, u.externalLibraries.map((l) => h('li', {}, l.name + (l.pin ? ' @ ' + l.pin : ''))))) : null,
+      (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map((r) => h('li', {}, [r.id, r.title].filter(Boolean).join(' · ') || JSON.stringify(r))))) : null].filter(Boolean));
+  }
+
+  // ---- wiring ----
+  $('tab-graph').addEventListener('click', () => { state.view = 'graph'; state.layoutKey = ''; render(); });
+  $('tab-index').addEventListener('click', () => { state.view = 'index'; render(); });
+  for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
+  $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
+
+  poll();
+  setInterval(poll, POLL_MS);
+})();

@@ -57,3 +57,7 @@ git tag v0.1.0 && git push origin v0.1.0
 `.github/workflows/release.yml` builds the four tarballs with `scripts/build-release.sh` — the same script you can run locally — and publishes them plus `checksums.txt` as release assets. Asset names carry no version (`atlas_darwin_arm64.tar.gz`) so both `/releases/latest/download/…` and pinned `/releases/download/<tag>/…` URLs work.
 
 The build stamps version and commit with `-ldflags -X` into `internal/buildinfo`; that stamp is what `atlas version` prints.
+
+## Third-party code in the binary
+
+`atlas view` embeds Cytoscape.js 3.35.1, cytoscape-fcose 2.2.0, cose-base 2.2.0 and layout-base 2.0.1, all MIT-licensed. Their licence files sit beside them in `internal/adapters/mapview/assets/vendor/` (ADR-0009).

@@ -65,6 +65,9 @@ atlas enrich [<workspace>] [--all] [--unit <key>]... # headless API-mode Enrichm
 atlas enrich pending|apply ...                    # Agent mode, driven by /atlas-enrich
 atlas install [--harness claude|codex|devin]      # install or refresh the skill and /atlas-enrich
 atlas benchmark cases|sample|hide|score           # measure Discovery quality on past Requirements
+atlas view [<workspace>] [--port <n>] [--no-open]
+                                                  # serve the read-only Map view on 127.0.0.1 until Ctrl-C:
+                                                  # Relationship graph, Unit index, detail pane, impact filter
 atlas version                                     # print the release version and commit
 atlas doctor [<workspace>]                        # check the install, print a fix per failure
 ```
