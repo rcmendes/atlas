@@ -101,7 +101,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		}
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
+		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
 			areas = append(areas, deps.ReadProductAreas(view)...)
