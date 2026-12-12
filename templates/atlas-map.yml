@@ -43,7 +43,7 @@ jobs:
       # Optional: API-mode Enrichment runs only when this is set (match enrichment.api_key_env).
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history: Requirement history and the last-mapped-commit SHA of the host Repository
       - name: Install atlas
