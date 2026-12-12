@@ -90,6 +90,13 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err := reg.claim(string(name), ws, legacy, maprepo.RemoteURL(ws), maprepo.RemoteURL(legacy)); err != nil {
 		return err
 	}
+	// A joined Map (listed by install --map, with no scan root from this machine) is someone
+	// else's to produce: writing into it would push this machine's scan without a publish prompt.
+	for _, e := range reg.Workspaces {
+		if e.Name == string(name) && e.Root == "" && !filepath.IsAbs(e.Home) {
+			return fmt.Errorf("%s is a Map this machine joined from %s; setup does not write into it; to set up a Map of your own, add --name <other name>", name, e.Home)
+		}
+	}
 
 	d, err := bootstrap.Discover(rootAbs)
 	if err != nil {
