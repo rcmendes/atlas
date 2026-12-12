@@ -59,7 +59,7 @@ jobs:
           fi
           atlas=atlas
           home="$PWD/$MAP_HOME"
-          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" -C "$1" enrich run; fi; }
+          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" -C "$1" enrich; fi; }
           if [ "$MAP_HOME" != "." ]; then
             # In-Repository Map: the host is checked out as $PWD; clone its siblings next to it.
             # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.

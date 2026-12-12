@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 func scanCommitCLI(root, ws string, extra ...string) (int, string, string) {
@@ -18,15 +20,15 @@ func TestScanCommitRequiresAGitRepository(t *testing.T) {
 	if code == 0 {
 		t.Fatal("--commit outside a git repository should fail")
 	}
-	if !strings.Contains(errOut, "atlas map init") {
-		t.Errorf("the error should point at atlas map init:\n%s", errOut)
+	if !strings.Contains(errOut, "atlas setup") {
+		t.Errorf("the error should point at atlas setup:\n%s", errOut)
 	}
 }
 
 func TestScanCommitCommitsTheMapOutput(t *testing.T) {
 	root, ws, _ := fixture(t)
-	if code, out, errOut := mapInit("-C", ws, "--local"); code != 0 {
-		t.Fatalf("%s %s", out, errOut)
+	if _, err := maprepo.EnsureRepo(ws); err != nil { // the local-only Map setup leaves
+		t.Fatal(err)
 	}
 	before := git(t, ws, "rev-list", "--count", "HEAD")
 	code, _, errOut := scanCommitCLI(root, ws, "--commit")

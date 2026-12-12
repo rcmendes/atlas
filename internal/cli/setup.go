@@ -17,9 +17,10 @@ import (
 	"github.com/rcmendes/atlas/internal/scan"
 )
 
-// setup chains init, scan, map init and install for one folder of clones. Each step is the
-// same code its own command runs, so every piece also works alone; setup only decides the
-// defaults and asks about them. Re-running converges on the same result.
+// setup writes workspace.yaml for one folder of clones, lists the Workspace, installs the
+// skill, scans, and makes the Map folder a git repository, local or published (the code
+// atlas publish runs). Setup only decides the defaults and asks about them. Re-running
+// converges on the same result.
 func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	fs := newFlagSet("setup")
 	nameArg := fs.String("name", "", "Workspace name (default: root folder name)")
@@ -90,7 +91,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if err := reg.claim(string(name), ws, legacy, maprepo.RemoteURL(ws), maprepo.RemoteURL(legacy)); err != nil {
 		return err
 	}
-	// A joined Map (listed by install --map, with no scan root from this machine) is someone
+	// A joined Map (listed by atlas join, with no scan root from this machine) is someone
 	// else's to produce: writing into it would push this machine's scan without a publish prompt.
 	for _, e := range reg.Workspaces {
 		if e.Name == string(name) && e.Root == "" && !filepath.IsAbs(e.Home) {
@@ -161,12 +162,12 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 			return err
 		}
 	}
-	mapArgs := []string{"--local"}
-	if mapURL != "" {
-		mapArgs = []string{"--remote", mapURL, "--yes"}
-	}
-	// Publishing repoints the Workspace list entry (see repointWorkspace).
-	if err := mapInitIn(ws, mapArgs, strings.NewReader(""), stdout, log); err != nil {
+	if mapURL == "" {
+		if err := ensureMapRepo(ws, stdout); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, localTradeOff)
+	} else if err := publishMap(ws, mapURL, "", true, strings.NewReader(""), stdout, log); err != nil { // repoints the Workspace list entry
 		return err
 	}
 	where := "local only"

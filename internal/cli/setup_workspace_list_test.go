@@ -154,15 +154,15 @@ func TestSetupInRepositoryRecordsTheHostRemoteAndScanRoot(t *testing.T) {
 	}
 }
 
-func TestMapInitRemoteRepointsTheWorkspaceListEntry(t *testing.T) {
+func TestPublishAfterSetupRepointsTheWorkspaceListEntry(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
 	if code, out, errOut := runCLI([]string{"setup", root, "--yes"}, ""); code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
 	bare := bareRemote(t)
-	if code, out, errOut := runCLI([]string{"-C", filepath.Join(home, ".atlas", "acme"), "map", "init", "--remote", bare, "--yes"}, ""); code != 0 {
-		t.Fatalf("map init, exit %d: %s %s", code, out, errOut)
+	if code, out, errOut := runCLI([]string{"publish", "acme", bare, "--yes"}, ""); code != 0 {
+		t.Fatalf("publish, exit %d: %s %s", code, out, errOut)
 	}
 	// The remote is a local folder here, so it is listed as a file:// URL the skill clones.
 	if got := workspaceList(t, home)["acme"].Home; got != "file://localhost"+bare {
@@ -204,7 +204,7 @@ func TestSetupStoppedByAMissingCloneStillListsTheMovedMapAndInstallsTheSkill(t *
 func TestSetupRefusesToWriteIntoAMapThisMachineJoined(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
-	// `atlas install --map` cloned the team's Map to ~/.atlas/acme and listed it without a scan root.
+	// `atlas join` cloned the team's Map to ~/.atlas/acme and listed it without a scan root.
 	joined := filepath.Join(home, ".atlas", "acme")
 	write(t, filepath.Join(joined, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 	git(t, filepath.Dir(joined), "init", "-q", "-b", "main", joined)

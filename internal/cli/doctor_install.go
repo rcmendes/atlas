@@ -31,7 +31,7 @@ func installChecks(env pathEnv, wsDirs []string) []checkResult {
 	out = append(out, harnessChecks(env.home)...)
 	out = append(out, registryChecks(env.home)...)
 	if len(wsDirs) == 0 {
-		return append(out, checkResult{name: "Workspace", fix: "no Workspace in ~/.atlas/workspaces.yaml has its Map folder on this machine; run `atlas setup <root>`, or `atlas install --map <url|dir>` for a Map kept elsewhere"})
+		return append(out, checkResult{name: "Workspace", fix: "no Workspace in ~/.atlas/workspaces.yaml has its Map folder on this machine; run `atlas setup <root>`, or `atlas join <url|dir>` for a Map kept elsewhere"})
 	}
 	for _, dir := range wsDirs {
 		out = append(out, workspaceChecks(dir)...)
@@ -69,14 +69,14 @@ func registryChecks(home string) []checkResult {
 		name := "registered Workspace " + e.Name
 		res := checkResult{name: name}
 		if e.Name == "" || e.Home == "" || e.Path == "" || filepath.IsAbs(e.Path) || strings.HasPrefix(path.Clean(e.Path), "..") {
-			res.fix = fmt.Sprintf("%s has an invalid entry in %s; register it again with `atlas install --map <url|dir> [--path <folder>]`", e.Name, file)
+			res.fix = fmt.Sprintf("%s has an invalid entry in %s; remove it and join the Map again with `atlas join <url|dir>`", e.Name, file)
 			out = append(out, res)
 			continue
 		}
 		if filepath.IsAbs(e.Home) {
 			wsFile := filepath.Join(e.Home, filepath.FromSlash(e.Path), "workspace.yaml")
 			if _, err := os.Stat(wsFile); err != nil {
-				res.fix = fmt.Sprintf("local Map home %s does not contain the Workspace folder at path %s (missing workspace.yaml); restore it or register the correct path with `atlas install --map %s --path <folder>`", e.Home, e.Path, e.Home)
+				res.fix = fmt.Sprintf("local Map home %s does not contain the Workspace folder at path %s (missing workspace.yaml); restore it, or join the right Map with `atlas join <url|dir>`", e.Home, e.Path)
 			} else {
 				res.ok = true
 				res.detail = "local Map home contains path " + e.Path
@@ -86,17 +86,17 @@ func registryChecks(home string) []checkResult {
 		}
 		// The clone the skill pulls must come from the listed home, or agents read another Map.
 		if clone := e.mapFolder(home); maprepo.IsRepo(clone) && maprepo.RemoteURL(clone) != "" && !sameHome(maprepo.RemoteURL(clone), e.Home) {
-			res.fix = fmt.Sprintf("%s is listed with Map home %s, but its Map folder %s pulls from %s; run `atlas install --map %s` again, or fix the folder's origin", e.Name, e.Home, clone, maprepo.RemoteURL(clone), maprepo.RemoteURL(clone))
+			res.fix = fmt.Sprintf("%s is listed with Map home %s, but its Map folder %s pulls from %s; fix the folder's origin, or remove the entry and run `atlas join %s`", e.Name, e.Home, clone, maprepo.RemoteURL(clone), maprepo.RemoteURL(clone))
 			out = append(out, res)
 			continue
 		}
 		if runCmd("git", "ls-remote", e.Home) != nil {
-			res.fix = fmt.Sprintf("Map URL %s does not resolve; correct it in %s or register the right remote with `atlas install --map <url> --path %s`", e.Home, file, e.Path)
+			res.fix = fmt.Sprintf("Map URL %s does not resolve; correct it in %s, or remove the entry and run `atlas join <url>`", e.Home, file)
 			out = append(out, res)
 			continue
 		}
 		if missing := remoteWorkspaceFolderProblem(e.Home, e.Path); missing != "" {
-			res.fix = fmt.Sprintf("remote Map home %s does not contain the Workspace folder at path %s (%s); restore it or register the correct path with `atlas install --map %s --path <folder>`", e.Home, e.Path, missing, e.Home)
+			res.fix = fmt.Sprintf("remote Map home %s does not contain the Workspace folder at path %s (%s); restore it, or join the right Map with `atlas join <url|dir>`", e.Home, e.Path, missing)
 		} else {
 			res.ok = true
 			res.detail = "remote Map home resolves and contains path " + e.Path
@@ -180,11 +180,11 @@ func workspaceChecks(dir string) []checkResult {
 	out = append(out, componentlessUnitsCheck(dir)...)
 	switch url := maprepo.RemoteURL(dir); {
 	case !maprepo.IsRepo(dir):
-		out = append(out, checkResult{name: "Map repository", fix: dir + " is not a git repository; run `atlas -C " + dir + " map init --local`"})
+		out = append(out, checkResult{name: "Map repository", fix: dir + " is not a git repository; run `atlas setup` again to make it one"})
 	case url == "":
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "local-only (no remote)"})
 	case runCmd("git", "ls-remote", url) != nil:
-		out = append(out, checkResult{name: "Map repository", fix: "origin " + url + " does not resolve; fix the URL with `git remote set-url origin <url>` and run `atlas install --map <url>`"})
+		out = append(out, checkResult{name: "Map repository", fix: "origin " + url + " does not resolve; fix it with `git remote set-url origin <url>` and correct the home in ~/.atlas/workspaces.yaml"})
 	default:
 		out = append(out, checkResult{name: "Map repository", ok: true, detail: "origin " + url + " resolves"})
 	}

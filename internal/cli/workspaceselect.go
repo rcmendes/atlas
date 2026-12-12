@@ -31,22 +31,31 @@ func inDir(dir string, fn func() error) error {
 // positional argument, so each parse is followed by another until every flag is consumed.
 // A second positional argument is a usage error.
 func parseNamed(fs *flag.FlagSet, args []string) (string, error) {
-	var name string
+	p, err := parsePositionals(fs, args, 1)
+	if err != nil || len(p) == 0 {
+		return "", err
+	}
+	return p[0], nil
+}
+
+// parsePositionals is parseNamed for up to max positional arguments.
+func parsePositionals(fs *flag.FlagSet, args []string, max int) ([]string, error) {
+	var pos []string
 	for len(args) > 0 {
 		if !strings.HasPrefix(args[0], "-") || args[0] == "-" {
-			if name != "" {
-				return "", errUsage
+			if len(pos) == max {
+				return nil, errUsage
 			}
-			name, args = args[0], args[1:]
+			pos, args = append(pos, args[0]), args[1:]
 			continue
 		}
 		if err := parseArgs(fs, args); err != nil {
-			return "", err
+			return nil, err
 		}
 		args = fs.Args()
 	}
-	_ = fs.Parse(nil) // leave fs.Args() empty: the name is not a stray argument
-	return name, nil
+	_ = fs.Parse(nil) // leave fs.Args() empty: the positionals are not stray arguments
+	return pos, nil
 }
 
 // resolveWorkspace returns the Map folder a command works on (ADR-0010): the named Workspace
@@ -121,7 +130,7 @@ func (r registry) forFolder(cwd, top string) []registryEntry {
 func listedMapFolder(home string, e registryEntry) (string, error) {
 	dir := e.mapFolder(home)
 	if !fileExists(filepath.Join(dir, "workspace.yaml")) {
-		return "", fmt.Errorf("the Map folder of %s (%s) is not on this machine; run atlas install --map %s", e.Name, dir, e.Home)
+		return "", fmt.Errorf("the Map folder of %s (%s) is not on this machine; run atlas join %s", e.Name, dir, e.Home)
 	}
 	return dir, nil
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,12 +19,14 @@ type errNoHarness struct{ home string }
 func (e errNoHarness) Error() string { return "no supported harness found under " + e.home }
 
 // install writes the atlas skill and /atlas-enrich command into each harness found under the
-// home folder. With --map it first lists a Map home kept elsewhere in the Workspace list.
+// home folder. It names no Map: the skill finds each Workspace through the Workspace list.
 func install(args []string, stdout io.Writer, log *slog.Logger) error {
+	for _, a := range args {
+		if a == "--map" || a == "-map" || strings.HasPrefix(a, "--map=") || strings.HasPrefix(a, "-map=") {
+			return errors.New("atlas install --map was replaced: run atlas join <url|dir>")
+		}
+	}
 	fs := newFlagSet("install")
-	mapArg := fs.String("map", "", "Map home to list in the Workspace list: a git URL or an absolute folder")
-	pathArg := fs.String("path", "", "with --map: the Map folder inside its home (default: the root, for a dedicated Map repository)")
-	nameArg := fs.String("name", "", "with --map: the Workspace name (default: from the URL or --path)")
 	harnessArg := fs.String("harness", "", "Harnesses to write, comma-separated ("+strings.Join(harness.Keys(), "|")+"); default: all found")
 	if err := parseArgs(fs, args); err != nil {
 		return err
@@ -31,28 +34,9 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	if fs.NArg() > 0 {
 		return errUsage
 	}
-	mapHome := strings.TrimSpace(*mapArg)
-	if mapHome == "" && (*pathArg != "" || *nameArg != "") {
-		return errUsage
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
-	}
-	if mapHome != "" {
-		if !filepath.IsAbs(mapHome) {
-			if _, err := domain.MapURLFrom(mapHome); err != nil {
-				return err
-			}
-			if err := runCmd("git", "ls-remote", mapHome); err != nil {
-				return fmt.Errorf("--map %s does not resolve: git ls-remote failed: %w; check the URL", mapHome, err)
-			}
-		}
-		e, err := registerMap(home, mapHome, *pathArg, *nameArg)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(stdout, "registered", e.Name, "in", registryFile(home))
 	}
 	var only []string
 	for _, k := range strings.Split(*harnessArg, ",") {
@@ -72,4 +56,34 @@ func install(args []string, stdout io.Writer, log *slog.Logger) error {
 	}
 	log.Info("install completed", "files", len(written))
 	return nil
+}
+
+// join lists a Map kept elsewhere (a teammate's published Map, or a folder) in the Workspace
+// list and installs the skill, so the next agent session can read it.
+func join(args []string, stdout io.Writer, log *slog.Logger) error {
+	fs := newFlagSet("join")
+	nameArg := fs.String("name", "", "the Workspace name (default: from the URL or folder name)")
+	harnessArg := fs.String("harness", "", "Harnesses to install the skill into, comma-separated; default: all found")
+	arg, err := parseNamed(fs, args)
+	if err != nil {
+		return err
+	}
+	if arg == "" {
+		return errUsage
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if _, err := domain.MapURLFrom(arg); err == nil && !filepath.IsAbs(arg) {
+		if err := runCmd("git", "ls-remote", arg); err != nil {
+			return fmt.Errorf("%s does not resolve: git ls-remote failed: %w; check the URL", arg, err)
+		}
+	}
+	e, err := joinMap(home, arg, *nameArg)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "joined %s (Map: %s) in %s\n", e.Name, e.Home, registryFile(home))
+	return installOrNote([]string{"--harness", *harnessArg}, stdout, log)
 }

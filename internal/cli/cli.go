@@ -65,13 +65,13 @@ var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
 		"       atlas scan [<workspace>] [--root <dir>] [--commit]\n" +
 		"       atlas setup [<root>] [--name <name>] [--map <url> | --local] [--harness claude|codex|devin] [--yes]\n" +
-		"       atlas init [--root <dir>] [--force]\n" +
-		"       atlas map init (--local | --remote <url> | --github <owner>/<name>) [--yes]\n" +
+		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
+		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>]\n" +
+		"       atlas enrich [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich apply <unit> [<workspace>] < profile.json\n" +
-		"       atlas enrich run [<workspace>] [--all] [--unit <key>]...\n" +
-		"       atlas install [--map <url|dir> [--path <folder>] [--name <name>]] [--harness claude|codex|devin]\n" +
+		"       atlas install [--harness claude|codex|devin]\n" +
 		"       atlas version\n" +
 		"       atlas doctor [<workspace>]\n" +
 		"       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
@@ -85,11 +85,11 @@ A command works on the Workspace you name, or else on the one the current folder
 a Map folder, a clone of one of its Repositories, or its folder of clones.
 
   atlas setup [<root>] set up a Workspace: write workspace.yaml, scan, list it, install the skill
+  atlas join <url|dir> read a Map kept elsewhere, such as your team's, and install the skill
+  atlas publish <url>  push a local Map to a remote (or --github <owner>/<name>) for the team
   atlas scan           scan the Workspace's clones and write the Map
-  atlas enrich         write Unit profiles: pending and apply (Agent mode), run (API mode)
-  atlas install        install the atlas skill; --map lists a Map kept elsewhere
-  atlas init           write workspace.yaml from a folder of clones or one Repository
-  atlas map init       make the Map folder a git repository, local or published
+  atlas enrich         write Unit profiles with the Anthropic API (agents use /atlas-enrich)
+  atlas install        install or refresh the atlas skill in Claude Code, Codex or Devin
   atlas repos          list the Workspace's Repository remote URLs (for CI)
   atlas benchmark      measure Discovery quality on past Requirements
   atlas doctor         check the install and print a fix per failure
@@ -183,14 +183,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		return nil
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:], stdout)
-	case len(args) > 1 && args[0] == "map" && args[1] == "init":
-		return mapInit(args[2:], stdin, stdout, log)
+	case len(args) > 0 && args[0] == "init", len(args) > 1 && args[0] == "map" && args[1] == "init":
+		return errors.New("atlas init and atlas map init were removed: atlas setup writes workspace.yaml and the Map repository; atlas publish <url> publishes it")
+	case len(args) > 0 && args[0] == "join":
+		return join(args[1:], stdout, log)
+	case len(args) > 0 && args[0] == "publish":
+		return publish(args[1:], stdin, stdout, log)
 	case len(args) > 0 && args[0] == "setup":
 		return setup(args[1:], stdin, stdout, log)
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
-	case len(args) > 0 && args[0] == "init":
-		return initWorkspace(args[1:], stdout)
 	case len(args) > 0 && args[0] == "scan":
 		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
 		if err != nil {
@@ -217,10 +219,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		return listRepos(wsAbs, stdout)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
-	case len(args) > 1 && args[0] == "enrich" && (args[1] == "pending" || args[1] == "apply" || args[1] == "run"):
-		rest := args[2:]
+	case len(args) > 0 && args[0] == "enrich":
+		// Bare enrich is API mode; run stays an alias for workflows already copied into Map repositories.
+		sub, rest := "run", args[1:]
+		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run") {
+			sub, rest = rest[0], rest[1:]
+		}
 		unit := ""
-		if args[1] == "apply" {
+		if sub == "apply" {
 			switch {
 			case len(rest) != 0 && !strings.HasPrefix(rest[0], "-"):
 				unit, rest = rest[0], rest[1:]
@@ -236,10 +242,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 				return nil
 			})
 		})
-		if err != nil || fs.NArg() > 0 || (args[1] == "apply" && (sel.All || len(sel.Units) > 0)) {
+		if err != nil || fs.NArg() > 0 || (sub == "apply" && (sel.All || len(sel.Units) > 0)) {
 			return orUsage(err)
 		}
-		switch args[1] {
+		switch sub {
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":

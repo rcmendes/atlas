@@ -30,7 +30,7 @@ Set `MAP_HOME` in the template to the Map folder (for example `.atlas`) and put 
 ## Behaviour
 
 - Runs nightly and on manual dispatch (`workflow_dispatch`).
-- API-mode Enrichment (`atlas enrich run`) runs only when the `ANTHROPIC_API_KEY` secret is set and the Workspace configures `enrichment:`. Without a key, only the scan runs and Agent mode stays available.
+- API-mode Enrichment (`atlas enrich`) runs only when the `ANTHROPIC_API_KEY` secret is set and the Workspace configures `enrichment:`. Without a key, only the scan runs and Agent mode stays available.
 - Makes no commit when nothing changed.
 - Commits the Map directly to the hosting repository's default branch ("Update Map", with `[skip ci]` for an in-Repository Map); corrections go through Descriptors, never by editing the Map.
 
