@@ -24,6 +24,10 @@ type pending struct {
 	Units []struct {
 		Key, Reason string
 	}
+	DocsDrift []struct {
+		Unit    string
+		Changed []string
+	}
 	Glossary []struct{ Term, Definition, Repository string }
 }
 
@@ -292,5 +296,65 @@ func TestPendingExplainsEmptyAndPendingOnStderr(t *testing.T) {
 	_, _, errs = enrich(t, ws, "", "pending", "--all")
 	if !strings.Contains(errs, "1 of 1 Units pending (0 missing, 0 stale, 1 requested)") {
 		t.Fatal(errs)
+	}
+}
+
+func TestDocsDriftIsAHintAndNeverMakesProfilesStale(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "README.md"), "v1\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 0 || len(p.DocsDrift) != 0 {
+		t.Fatalf("unchanged docs: %+v", p)
+	}
+	write(t, filepath.Join(repo, "README.md"), "v2\n")
+	commit(t, repo)
+	atlas(root, ws)
+	p := pendingOf(t, ws)
+	if len(p.Units) != 0 {
+		t.Fatalf("docs drift must not make the profile pending or stale: %+v", p)
+	}
+	if len(p.DocsDrift) != 1 || p.DocsDrift[0].Unit != "acme/orders" || len(p.DocsDrift[0].Changed) != 1 || p.DocsDrift[0].Changed[0] != "README.md" {
+		t.Fatalf("%+v", p)
+	}
+	// Rewriting the profile records the new hashes and clears the hint.
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	if p := pendingOf(t, ws); len(p.DocsDrift) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestProfileWithoutDocHashesGivesNoDriftHint(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "README.md"), "v1\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if code, _, errs := enrich(t, ws, goodProfile, "apply", "acme/orders"); code != 0 {
+		t.Fatal(errs)
+	}
+	// Simulate a profile stored before this change: no docHashes on it.
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range m["units"].([]any) {
+		delete(u.(map[string]any)["profile"].(map[string]any), "docHashes")
+	}
+	raw, _ = json.Marshal(m)
+	write(t, filepath.Join(ws, "map.json"), string(raw))
+	write(t, filepath.Join(repo, "README.md"), "v2\n")
+	commit(t, repo)
+	atlas(root, ws)
+	if p := pendingOf(t, ws); len(p.Units) != 0 || len(p.DocsDrift) != 0 {
+		t.Fatalf("%+v", p)
 	}
 }
