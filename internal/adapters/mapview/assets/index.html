@@ -15,11 +15,12 @@
     <div id="ws-path" class="path" tabindex="0"></div>
   </div>
   <div class="tabs" role="tablist" aria-label="Layout">
-    <button role="tab" id="tab-graph" aria-selected="true">Graph</button>
-    <button role="tab" id="tab-index" aria-selected="false">Index</button>
+    <button role="tab" id="tab-graph" aria-selected="true">Relationship graph</button>
+    <button role="tab" id="tab-index" aria-selected="false">Map index</button>
   </div>
   <div class="filters">
-    <input id="q" type="search" placeholder="Search units, domains, capabilities" aria-label="Search">
+    <label class="search-label" for="q">Search the Map</label>
+    <input id="q" type="search" placeholder="Units, domains, capabilities…" aria-label="Search">
     <select id="f-kind" aria-label="Unit kind"></select>
     <select id="f-repo" aria-label="Repository"></select>
     <select id="f-domain" aria-label="Domain"></select>
@@ -29,12 +30,13 @@
       <option value="stale">Profile stale</option>
       <option value="missing">No profile</option>
     </select>
-    <span id="impact-chip" class="chip impact" hidden></span>
+    <button id="impact-chip" class="chip impact" hidden></button>
   </div>
   <div id="status" class="status" role="status"></div>
 </header>
 <main>
   <section id="graph-view" class="canvas">
+    <div class="graph-tools"><button id="fit-graph" class="btn">Fit graph</button><span> Select a Unit to explore its relationships</span></div>
     <div id="legend" class="legend" aria-label="Edge types"></div>
     <div id="cy" aria-label="Relationship graph" role="img"></div>
     <p id="empty" class="empty" hidden></p>

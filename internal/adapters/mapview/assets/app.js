@@ -175,10 +175,10 @@
   function style() {
     const edgeRules = EDGES.map((e) => ({ selector: `edge[type = "${e.id}"]`, style: { 'line-color': css(e.color), 'target-arrow-color': css(e.color) } }));
     return [
-      { selector: 'node', style: { label: 'data(label)', color: css('--ink'), 'font-size': 11, 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'ellipsis', 'text-max-width': 120, 'background-color': css('--panel'), 'border-width': 1.5, 'border-color': css('--line') } },
+      { selector: 'node', style: { label: 'data(label)', color: css('--ink'), 'font-size': 11, 'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-max-width': 240, 'text-overflow-wrap': 'anywhere', 'background-color': css('--panel'), 'border-width': 1.5, 'border-color': css('--line') } },
       { selector: ':parent', style: { 'text-valign': 'top', 'text-halign': 'center', 'font-weight': 600, 'padding': 16, 'background-opacity': 0.5 } },
-      { selector: '.repo', style: { 'background-color': css('--repo'), 'border-style': 'solid', 'border-color': css('--line'), 'font-size': 12, color: css('--muted'), shape: 'round-rectangle' } },
-      { selector: '.unit', style: { shape: 'round-rectangle', width: 'label', height: 34, padding: 12, 'border-width': 2 } },
+      { selector: '.repo', style: { 'background-color': css('--repo'), 'border-style': 'solid', 'border-color': css('--line'), 'font-size': 12, 'text-margin-y': -10, 'min-width': 260, color: css('--muted'), shape: 'round-rectangle' } },
+      { selector: '.unit', style: { shape: 'round-rectangle', width: 'label', height: 'label', padding: 20, 'border-width': 2 } },
       { selector: '.unit.Service', style: { 'border-color': css('--service') } },
       { selector: '.unit.Library', style: { 'border-color': css('--library') } },
       { selector: '.unit.Tool', style: { 'border-color': css('--tool') } },
@@ -189,7 +189,7 @@
       { selector: '.store', style: { shape: 'barrel', 'border-color': css('--data'), width: 'label', height: 28, padding: 8 } },
       { selector: '.topic', style: { shape: 'diamond', 'border-color': css('--topic'), width: 'label', height: 34, padding: 14 } },
       { selector: '.external', style: { shape: 'ellipse', 'border-color': css('--external'), width: 'label', height: 28, padding: 10 } },
-      { selector: 'edge', style: { width: 2, 'curve-style': 'bezier', 'target-arrow-shape': 'triangle', 'arrow-scale': 1, label: 'data(label)', 'font-size': 9, color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 0.9, 'text-background-padding': 2, 'text-wrap': 'ellipsis', 'text-max-width': 90 } },
+      { selector: 'edge', style: { width: 2, 'curve-style': 'bezier', 'target-arrow-shape': 'triangle', 'arrow-scale': 1, label: 'data(label)', 'font-size': 9, color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 0.9, 'text-background-padding': 2, 'text-wrap': 'wrap', 'text-max-width': 180, 'text-overflow-wrap': 'anywhere' } },
       ...edgeRules,
       { selector: 'edge[?inferred]', style: { 'line-style': 'dashed', 'line-dash-pattern': [6, 4] } },
       { selector: '.sel', style: { 'overlay-color': css('--focus'), 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
@@ -201,6 +201,12 @@
     if (!cy) {
       cytoscape.use(cytoscapeFcose);
       cy = cytoscape({ container: $('cy'), elements: [], minZoom: 0.15, maxZoom: 3, wheelSensitivity: 0.25 });
+      new ResizeObserver(() => {
+        if (state.view !== 'graph') return;
+        cy.resize();
+        cy.fit(undefined, 64);
+        if (cy.zoom() > 1.25) { cy.zoom(1.25); cy.center(); }
+      }).observe($('cy'));
       cy.on('tap', 'node', (ev) => { const u = ev.target.data('unit'); if (u) { state.selected = u; renderDrawer(); markSelected(); } });
       cy.on('dbltap', 'node.unit', (ev) => { const k = ev.target.data('unit'); state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); });
       cy.on('tap', (ev) => { if (ev.target === cy) { state.selected = null; renderDrawer(); markSelected(); } });
@@ -246,9 +252,40 @@
   const prov = (p) => (p === 'Inferred' ? h('span', { class: 'chip inferred' }, 'Inferred') : null);
   const section = (title, items, empty) => (items.length || empty ? [h('h3', {}, title), items.length ? h('ul', {}, items.map((i) => h('li', {}, i))) : h('p', { class: 'sub' }, empty)] : []);
 
+  // A small, text-only Markdown subset. Raw HTML and link destinations stay inert.
+  function inlineText(text) {
+    return String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g).filter(Boolean).map((part) =>
+      part.startsWith('**') && part.endsWith('**') ? h('strong', {}, part.slice(2, -2)) :
+      part.startsWith('`') && part.endsWith('`') ? h('code', {}, part.slice(1, -1)) : part);
+  }
+  function richText(text) {
+    const box = h('div', { class: 'prose' });
+    let list = null, paragraph = [];
+    const flush = () => { if (paragraph.length) box.append(h('p', {}, inlineText(paragraph.join(' ')))); paragraph = []; };
+    for (const line of String(text).split('\n')) {
+      const item = line.match(/^\s*(?:[-*+] |\d+\. )(.*)$/);
+      const heading = line.match(/^#{1,6}\s+(.*)$/);
+      if (item) {
+        flush();
+        const tag = /^\s*\d/.test(line) ? 'ol' : 'ul';
+        if (!list || list.tagName.toLowerCase() !== tag) { list = h(tag, {}); box.append(list); }
+        list.append(h('li', {}, inlineText(item[1])));
+      } else {
+        list = null;
+        if (heading) { flush(); box.append(h('h4', {}, inlineText(heading[1]))); }
+        else if (!line.trim()) flush();
+        else paragraph.push(line.trim());
+      }
+    }
+    flush();
+    return box;
+  }
+
   function renderDrawer() {
     const d = $('drawer'), s = state.snap, u = s && s.byKey.get(state.selected);
+    const changed = d.hidden === !!u;
     d.hidden = !u;
+    if (changed && cy) requestAnimationFrame(() => { cy.resize(); cy.fit(undefined, 64); if (cy.zoom() > 1.25) { cy.zoom(1.25); cy.center(); } });
     if (!u) return;
     const p = u.profile;
     const affects = [...s.impact(u.key)], calledBy = s.callers.get(u.key) || [];
@@ -259,16 +296,18 @@
         h('button', { class: 'btn', onclick: () => { state.impactOf = state.impactOf === u.key ? null : u.key; state.layoutKey = ''; render(); } }, state.impactOf === u.key ? 'Clear impact' : 'Show impact'),
         (u.components || []).length ? h('button', { class: 'btn', onclick: () => { state.expanded.has(u.key) ? state.expanded.delete(u.key) : state.expanded.add(u.key); render(); } }, state.expanded.has(u.key) ? 'Hide Components' : 'Show Components') : null,
         h('button', { class: 'btn', onclick: () => { state.selected = null; render(); } }, 'Close')),
-      (u.conflicts || []).length || (u.unresolvedUses || []).length ? h('div', { class: 'warnbox' },
+      (u.conflicts || []).length || (u.unresolvedUses || []).length ? h('details', { class: 'warnbox' },
+        h('summary', {}, `${warnCount(u)} Map warnings · Review evidence`),
         (u.conflicts || []).map((c) => h('div', {}, `${c.field} is disputed, showing ${c.chosen}: ` + (c.claims || []).map((k) => `${k.value} per ${k.extractor}`).join(', '))),
         (u.unresolvedUses || []).length ? h('div', {}, 'Unresolved uses: ' + u.unresolvedUses.map((x) => x.name).join(', ')) : null) : null,
       h('h3', {}, 'Unit profile'),
-      p ? h('div', { class: 'profile' }, h('p', {}, p.purpose || ''),
+      p ? h('div', { class: 'profile' }, richText(p.purpose || ''),
         p.stale ? h('p', {}, h('span', { class: 'chip warn' }, 'Stale: its Extracted facts changed')) : null,
-        p.capabilities && p.capabilities.length ? h('p', {}, 'Capabilities: ' + p.capabilities.join(' · ')) : null,
-        p.concepts && p.concepts.length ? h('p', {}, 'Concepts: ' + p.concepts.join(' · ')) : null,
-        p.stack && p.stack.length ? h('p', {}, 'Stack: ' + p.stack.join(', ')) : null,
-        p.owningTeam ? h('p', {}, 'Owning team: ' + p.owningTeam) : null, h('p', { class: 'sub' }, 'Written by: ' + (p.provenance || 'unknown')))
+        ...section('Capabilities', (p.capabilities || []).map((text) => h('div', { class: 'prose' }, richText(text)))),
+        (p.concepts || []).length ? h('section', {}, h('h3', {}, 'Concepts'), h('div', { class: 'tags' }, p.concepts.map((text) => h('span', { class: 'tag' }, text)))) : null,
+        (p.stack || []).length ? h('section', {}, h('h3', {}, 'Stack'), h('div', { class: 'tags' }, p.stack.map((text) => h('span', { class: 'tag mono' }, text)))) : null,
+        p.owningTeam ? h('p', {}, 'Owning team: ' + p.owningTeam) : null,
+        h('p', { class: 'sub provenance' }, 'Written by: ' + (p.provenance || 'unknown')))
         : h('p', { class: 'sub' }, 'No Unit profile yet. Run /atlas-enrich.'),
       ...section('Calls', (u.calls || []).map((c) => [unitLink(c.to), ` via ${c.via}`, prov(c.provenance)])),
       ...section('Called by', calledBy.map(unitLink)),
@@ -296,6 +335,7 @@
   $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
 
+  $('fit-graph').addEventListener('click', () => { if (cy) { cy.resize(); cy.fit(undefined, 64); } });
   poll();
   setInterval(poll, POLL_MS);
 })();
