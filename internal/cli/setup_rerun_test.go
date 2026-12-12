@@ -15,10 +15,13 @@ func TestSetupRerunUpdatesInPlaceAndKeepsTheRemoteMap(t *testing.T) {
 	remote := "https://example.com/acme/map.git"
 	write(t, filepath.Join(home, ".gitconfig"), "[url \""+bare+"\"]\n\tinsteadOf = "+remote+"\n")
 
-	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--map", remote}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes"}, ""); code != 0 {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
-	// A new clone appears; the second run passes no --map and must still publish to the same remote.
+	if code, out, errOut := runCLI([]string{"publish", "acme", remote, "--yes"}, ""); code != 0 {
+		t.Fatalf("publish, exit %d: %s %s", code, out, errOut)
+	}
+	// A new clone appears; the re-run must push the refreshed Map to the same remote.
 	repo := initRepo(t, root, "shipping", "git@github.com:acme/shipping.git")
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"shipping-api\"\n")
 	git(t, repo, "add", ".")
@@ -41,12 +44,15 @@ func TestSetupRerunUpdatesInPlaceAndKeepsTheRemoteMap(t *testing.T) {
 	if n := strings.Count(git(t, ws, "log", "--oneline"), "\n") + 1; n != 2 {
 		t.Errorf("want 2 commits (initial + refresh), got %d", n)
 	}
+	if !strings.Contains(out, "published to "+remote) || strings.Contains(out, "atlas publish acme") {
+		t.Errorf("the plan should name the remote, not suggest publishing again:\n%s", out)
+	}
 }
 
 func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
-	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes"}, ""); code != 0 {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
 	ws := filepath.Join(home, ".atlas", "acme")
@@ -60,7 +66,7 @@ func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
 
-	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes"}, ""); code != 0 {
 		t.Fatalf("re-run, exit %d: %s %s", code, out, errOut)
 	}
 	got := read(t, file)
@@ -77,7 +83,7 @@ func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 func TestSetupRerunKeepsAndFlagsARepositoryWithNoClone(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
-	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes"}, ""); code != 0 {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
 	file := filepath.Join(home, ".atlas", "acme", "workspace.yaml")
@@ -85,7 +91,7 @@ func TestSetupRerunKeepsAndFlagsARepositoryWithNoClone(t *testing.T) {
 	write(t, file, edited)
 
 	// The scan still refuses a Map with a missing clone; workspace.yaml must survive that unchanged.
-	code, out, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, "")
+	code, out, errOut := runCLI([]string{"setup", root, "--yes"}, "")
 	if code == 0 || !strings.Contains(errOut, "could not be opened") {
 		t.Fatalf("re-run should stop at the scan for the missing clone, exit %d: %s %s", code, out, errOut)
 	}
@@ -114,18 +120,22 @@ func TestSetupInRepositoryRerunKeepsHandEdits(t *testing.T) {
 	}
 }
 
-func TestSetupInteractiveEnterTakesEveryDefault(t *testing.T) {
+func TestSetupEnterAtTheOneQuestionProceeds(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
 
-	code, out, errOut := runCLI([]string{"setup", root}, "\n\n\n")
+	code, out, errOut := runCLI([]string{"setup", root}, "\n")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	for _, want := range []string{"Found 2 repositories", "Map location", "Harnesses"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks the %q decision:\n%s", want, out)
+	plan, _, _ := strings.Cut(out, "Proceed? [Y/n]")
+	for _, want := range []string{"Repositories: 2 under", "orders", "Skill: Claude Code", "Map: " + filepath.Join(home, ".atlas", "acme") + ", a local git repository"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Count(out, "?") != 1 {
+		t.Errorf("setup should ask exactly one question:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".atlas", "acme", "map.json")); err != nil {
 		t.Error(err)
@@ -140,18 +150,5 @@ func TestSetupDeclinedConfirmationWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".atlas")); err == nil {
 		t.Error("declined setup wrote files")
-	}
-}
-
-func TestSetupLocalRefusesAMapThatAlreadyPublishes(t *testing.T) {
-	setupHome(t)
-	root := setupRoot(t)
-	bare := bareRemote(t)
-	write(t, filepath.Join(os.Getenv("HOME"), ".gitconfig"), "[url \""+bare+"\"]\n\tinsteadOf = https://example.com/acme/map.git\n")
-	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--map", "https://example.com/acme/map.git"}, ""); code != 0 {
-		t.Fatal(out, errOut)
-	}
-	if code, _, errOut := runCLI([]string{"setup", root, "--yes", "--local"}, ""); code == 0 || !strings.Contains(errOut, "already publishes") {
-		t.Errorf("--local over a published Map should fail clearly, got %d %q", code, errOut)
 	}
 }

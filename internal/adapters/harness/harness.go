@@ -50,25 +50,12 @@ func Keys() []string {
 // Keys are considered, and an unknown key is an error. The files name no Workspace: the skill
 // finds the Map from the checkout or through the Workspace list (ADR-0010).
 func Install(home string, only []string) ([]string, error) {
-	want := map[string]bool{}
-	for _, k := range only {
-		want[k] = true
-		known := false
-		for _, h := range harnesses {
-			known = known || h.Key == k
-		}
-		if !known {
-			return nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
-		}
+	selected, err := selectFound(home, only)
+	if err != nil {
+		return nil, err
 	}
 	var written []string
-	for _, h := range harnesses {
-		if len(want) != 0 && !want[h.Key] {
-			continue
-		}
-		if st, err := os.Stat(filepath.Join(home, filepath.FromSlash(h.Root))); err != nil || !st.IsDir() {
-			continue
-		}
+	for _, h := range selected {
 		for path, asset := range h.files(home) {
 			body, err := assets.ReadFile(asset)
 			if err != nil {
@@ -85,6 +72,42 @@ func Install(home string, only []string) ([]string, error) {
 	}
 	sort.Strings(written)
 	return written, nil
+}
+
+// Found names the harnesses Install would write into: those found under home, limited to
+// only when it is not empty. An unknown key is an error.
+func Found(home string, only []string) ([]string, error) {
+	selected, err := selectFound(home, only)
+	names := make([]string, len(selected))
+	for i, h := range selected {
+		names[i] = h.Name
+	}
+	return names, err
+}
+
+func selectFound(home string, only []string) ([]harness, error) {
+	want := map[string]bool{}
+	for _, k := range only {
+		want[k] = true
+		known := false
+		for _, h := range harnesses {
+			known = known || h.Key == k
+		}
+		if !known {
+			return nil, fmt.Errorf("unknown harness %q (valid: %s)", k, strings.Join(Keys(), ", "))
+		}
+	}
+	var out []harness
+	for _, h := range harnesses {
+		if len(want) != 0 && !want[h.Key] {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(home, filepath.FromSlash(h.Root))); err != nil || !st.IsDir() {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 // files maps each file Install writes for h to the asset it is copied from.

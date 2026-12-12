@@ -86,15 +86,16 @@ func TestSetupInRepositoryInteractiveAsksAndDeclineWritesNothing(t *testing.T) {
 	setupHome(t)
 	root := monoRoot(t)
 
-	code, out, _ := runCLI([]string{"setup", root}, "\n\n")
+	code, out, _ := runCLI([]string{"setup", root}, "\n")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	if !strings.Contains(out, filepath.Join(".atlas", "workspace.yaml")+" for this Repository? (y/n)") {
-		t.Errorf("interactive run did not ask before writing:\n%s", out)
+	plan, _, _ := strings.Cut(out, "Proceed? [Y/n]")
+	if plan == out || !strings.Contains(plan, filepath.Join(root, ".atlas")) || !strings.Contains(plan, "Skill: Claude Code") {
+		t.Errorf("interactive run did not show the plan and ask once before writing:\n%s", out)
 	}
-	if strings.Contains(out, "Map location") {
-		t.Errorf("an in-Repository Map has no remote-or-local decision:\n%s", out)
+	if strings.Count(out, "?") != 1 || strings.Contains(out, "atlas publish") {
+		t.Errorf("an in-Repository Map has one question and nothing to publish:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".atlas", "map.json")); err != nil {
 		t.Error(err)
@@ -109,16 +110,17 @@ func TestSetupInRepositoryInteractiveAsksAndDeclineWritesNothing(t *testing.T) {
 	}
 }
 
-func TestSetupInRepositoryRejectsDedicatedMapFlags(t *testing.T) {
-	setupHome(t)
-	root := monoRoot(t)
-	for _, args := range [][]string{{"--map", "https://example.com/acme/map.git"}, {"--local"}} {
-		code, _, errOut := runCLI([]string{"setup", root, "--yes"}, "")
-		_ = code
-		full := append([]string{"setup", root, "--yes"}, args...)
-		code, _, errOut = runCLI(full, "")
-		if code == 0 || !strings.Contains(errOut, "--map and --local") {
-			t.Errorf("%v: want a refusal explaining --map and --local, got exit %d: %s", args, code, errOut)
+func TestSetupMapAndLocalFlagsPointAtPublish(t *testing.T) {
+	home := setupHome(t)
+	for _, root := range []string{monoRoot(t), setupRoot(t)} {
+		for _, args := range [][]string{{"--map", "https://example.com/acme/map.git"}, {"--local"}, {"--map=x"}} {
+			code, out, errOut := runCLI(append([]string{"setup", root, "--yes"}, args...), "")
+			if code == 0 || !strings.Contains(errOut, "atlas publish") || out != "" {
+				t.Errorf("%v: want a one-line pointer at atlas publish, got exit %d: %s %s", args, code, out, errOut)
+			}
 		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".atlas")); err == nil {
+		t.Error("a refused setup wrote files")
 	}
 }
