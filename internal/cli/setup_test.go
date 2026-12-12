@@ -54,7 +54,7 @@ func TestSetupYesLeavesAScannedLocalMapAndAnInstalledSkill(t *testing.T) {
 	if e := workspaceList(t, home)["acme"]; e.Home != ws || e.Root != root {
 		t.Errorf("Workspace list entry = %+v; want home %s and root %s", e, ws, root)
 	}
-	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich"} {
+	for _, want := range []string{"orders", "billing", "Units found", "wrote", "/atlas-enrich", "atlas publish <url>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary lacks %q:\n%s", want, out)
 		}

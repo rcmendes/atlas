@@ -34,7 +34,7 @@ func withProvider(t *testing.T, p ports.ProfileProvider) {
 func runEnrich(t *testing.T, ws string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := RunIO([]string{"-C", ws, "enrich", "run"}, strings.NewReader(""), &out, &errb)
+	code := RunIO([]string{"-C", ws, "enrich"}, strings.NewReader(""), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -146,6 +146,7 @@ func TestEnrichRunAllRewritesUpToDateProfiles(t *testing.T) {
 	withProvider(t, f)
 	runEnrich(t, ws)
 	var out, errb bytes.Buffer
+	// run stays an alias for workflows already copied into Map repositories.
 	code := RunIO([]string{"-C", ws, "enrich", "run", "--all"}, strings.NewReader(""), &out, &errb)
 	if code != 0 || len(f.seen) != 2 {
 		t.Fatal(code, errb.String(), f.seen)

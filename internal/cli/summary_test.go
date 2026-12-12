@@ -122,7 +122,7 @@ func TestScanPrintsSummaryAndNextStepOnTerminal(t *testing.T) {
 			t.Errorf("summary lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "atlas enrich run") {
+	if strings.Contains(out, "run `atlas enrich`") {
 		t.Errorf("with no API key the next step is Agent mode only:\n%s", out)
 	}
 }
@@ -135,7 +135,7 @@ func TestScanNextStepIsAPIModeWhenTheKeyIsSet(t *testing.T) {
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())
 	}
-	if out := stderr.String(); !strings.Contains(out, "Next step: run `atlas enrich run`") || strings.Contains(out, "/atlas-enrich") {
+	if out := stderr.String(); !strings.Contains(out, "Next step: run `atlas enrich`") || strings.Contains(out, "/atlas-enrich") {
 		t.Errorf("with ANTHROPIC_API_KEY set the next step is API mode:\n%s", out)
 	}
 }

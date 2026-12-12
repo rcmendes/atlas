@@ -130,7 +130,7 @@ func ReadScanRoot(dir string) string {
 }
 
 // ErrNoRepo is returned when committing scan output outside a git repository.
-var ErrNoRepo = errors.New("the Workspace folder is not a git repository; run atlas map init first")
+var ErrNoRepo = errors.New("the Map folder is not a git repository; run atlas setup again to make it one")
 
 // CommitScanOutput commits the Map the scan just wrote when the Workspace folder is a git repository.
 func CommitScanOutput(dir string) (bool, error) {

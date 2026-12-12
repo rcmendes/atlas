@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -177,27 +176,24 @@ func listedRoot(home, ws string) string {
 	return ""
 }
 
-// registerMap implements `atlas install --map <url|dir> [--path <folder>] [--name <name>]`: it
-// reads the Map's workspace.yaml (cloning or pulling a URL home into ~/.atlas/<name>/) and
-// records the Workspace in the Workspace list.
-func registerMap(home, mapArg, pathArg, nameArg string) (registryEntry, error) {
-	mapArg = strings.TrimSpace(mapArg)
-	local := filepath.IsAbs(mapArg)
-	if !local {
-		if _, err := domain.MapURLFrom(mapArg); err != nil {
-			return registryEntry{}, fmt.Errorf("--map must be a git URL or an absolute folder: %w", err)
+// joinMap implements `atlas join <url|dir> [--name <name>]`: it reads the Map's workspace.yaml
+// (cloning or pulling a URL home into ~/.atlas/<name>/, reading a folder in place) and records
+// the Workspace in the Workspace list. The Map folder is the home's root when workspace.yaml
+// sits there (a dedicated Map repository), else its .atlas folder (an In-Repository Map).
+func joinMap(home, arg, nameArg string) (registryEntry, error) {
+	arg = strings.TrimSpace(arg)
+	if _, err := domain.MapURLFrom(arg); err != nil {
+		st, statErr := os.Stat(arg)
+		if statErr != nil || !st.IsDir() {
+			return registryEntry{}, fmt.Errorf("atlas join takes a git URL or a folder: %w", err)
+		}
+		if arg, err = filepath.Abs(arg); err != nil {
+			return registryEntry{}, err
 		}
 	}
-	trimmed := strings.TrimSuffix(strings.TrimSuffix(mapArg, "/"), ".git")
-	base := trimmed[strings.LastIndexAny(trimmed, "/:")+1:]
-	// A visible --path folder usually is the Workspace's name (for example "work" in a
-	// multi-Workspace Map home). A hidden folder such as ".atlas" is instead the in-Repository
-	// Map location, so the Workspace keeps the host repository's base name.
-	workspaceNameSource, p := base, pathArg
-	if pathArg != "" && !strings.HasPrefix(path.Base(pathArg), ".") {
-		workspaceNameSource = path.Base(pathArg)
-	}
-	name, err := domain.WorkspaceNameFrom(firstNonEmpty(nameArg, workspaceNameSource))
+	local := filepath.IsAbs(arg)
+	trimmed := strings.TrimSuffix(strings.TrimSuffix(arg, "/"), ".git")
+	name, err := domain.WorkspaceNameFrom(firstNonEmpty(nameArg, trimmed[strings.LastIndexAny(trimmed, "/:")+1:]))
 	if err != nil {
 		return registryEntry{}, err
 	}
@@ -205,23 +201,25 @@ func registerMap(home, mapArg, pathArg, nameArg string) (registryEntry, error) {
 	if err != nil {
 		return registryEntry{}, err
 	}
-	if err := reg.claim(string(name), mapArg); err != nil {
+	if err := reg.claim(string(name), arg); err != nil {
 		return registryEntry{}, err
 	}
-	dir := mapArg
+	dir := arg
 	if !local {
 		dir = filepath.Join(home, ".atlas", string(name))
-		if err := maprepo.Sync(mapArg, dir); err != nil {
+		if err := maprepo.Sync(arg, dir); err != nil {
 			return registryEntry{}, err
 		}
 	}
-	if p == "" {
-		// A dedicated Map repository is the Map folder itself: the Map sits at its root.
+	var p string
+	switch {
+	case fileExists(filepath.Join(dir, "workspace.yaml")):
 		p = "."
+	case fileExists(filepath.Join(dir, ".atlas", "workspace.yaml")):
+		p = ".atlas"
+	default:
+		return registryEntry{}, fmt.Errorf("%s holds no Map: neither workspace.yaml nor .atlas/workspace.yaml is there", arg)
 	}
-	if filepath.IsAbs(p) || strings.HasPrefix(path.Clean(p), "..") {
-		return registryEntry{}, fmt.Errorf("--path %q must be a folder inside the Map home", p)
-	}
-	e := registryEntry{Name: string(name), Home: mapArg, Path: path.Clean(p)}
+	e := registryEntry{Name: string(name), Home: arg, Path: p}
 	return e, recordWorkspace(home, e, filepath.Join(dir, p))
 }

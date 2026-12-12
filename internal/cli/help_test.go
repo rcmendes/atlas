@@ -22,11 +22,12 @@ func TestHelpPrintsTheCommandsUsageAndFlagsAndExitsZero(t *testing.T) {
 		{[]string{"help"}, list},
 		{[]string{"setup", "--help"}, []string{"atlas setup [<root>]", "-name", "Workspace name", "-yes"}},
 		{[]string{"scan", "-h"}, []string{"atlas scan", "-root", "folder holding a clone"}},
-		{[]string{"init", "-h"}, []string{"atlas init", "-force"}},
-		{[]string{"map", "init", "-h"}, []string{"atlas map init", "-remote", "-github"}},
+		{[]string{"join", "-h"}, []string{"atlas join <url|dir>", "-name", "-harness"}},
+		{[]string{"publish", "-h"}, []string{"atlas publish [<workspace>]", "-github", "-yes"}},
 		{[]string{"install", "--help"}, []string{"atlas install", "-harness"}},
 		{[]string{"repos", "-h"}, []string{"atlas repos [<workspace>]"}},
-		{[]string{"enrich", "run", "-h"}, []string{"atlas enrich run", "-all", "-unit"}},
+		{[]string{"enrich", "-h"}, []string{"atlas enrich [<workspace>]", "-all", "-unit"}},
+		{[]string{"enrich", "run", "-h"}, []string{"atlas enrich [<workspace>]", "-all", "-unit"}},
 		{[]string{"enrich", "apply", "--help"}, []string{"atlas enrich apply <unit> [<workspace>]"}},
 		{[]string{"benchmark", "sample", "-h"}, []string{"atlas benchmark sample", "-n"}},
 		{[]string{"doctor", "-h"}, []string{"atlas doctor [<workspace>]"}},
@@ -75,5 +76,14 @@ func TestSetupInRepositoryWritesTheDetectedRequirementPattern(t *testing.T) {
 	}
 	if !strings.Contains(out, "Detected requirements.pattern") {
 		t.Errorf("proposal not shown:\n%s", out)
+	}
+}
+
+func TestRemovedCommandsPointAtTheirReplacement(t *testing.T) {
+	for _, args := range [][]string{{"init"}, {"init", "--root", "x"}, {"map", "init", "--local"}} {
+		code, out, errOut := runCLI(args, "")
+		if code == 0 || !strings.Contains(errOut, "atlas setup") || !strings.Contains(errOut, "atlas publish") || strings.Contains(out+errOut, "atlas version") {
+			t.Errorf("atlas %v: exit %d, want a one-line pointer:\n%s%s", args, code, out, errOut)
+		}
 	}
 }

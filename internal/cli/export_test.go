@@ -1,6 +1,11 @@
 package cli
 
-import "github.com/rcmendes/atlas/internal/ports"
+import (
+	"io"
+
+	"github.com/rcmendes/atlas/internal/bootstrap"
+	"github.com/rcmendes/atlas/internal/ports"
+)
 
 // WithExtractors adds extractors to the scan until the returned func is called.
 func WithExtractors(extra ...ports.Extractor) func() {
@@ -21,4 +26,15 @@ func WithRunCmd(fake func(name string, args ...string) error) func() {
 	old := runCmd
 	runCmd = fake
 	return func() { runCmd = old }
+}
+
+// WriteWorkspaceYAML is the workspace.yaml step of setup: from the clones under root, or,
+// with root "", for the one Repository at repo into its .atlas folder.
+func WriteWorkspaceYAML(root, ws, repo string, stdout io.Writer) error {
+	if root == "" {
+		r, err := bootstrap.UpdateRepository(repo, ws)
+		return reportWrite(stdout, r, err)
+	}
+	r, err := bootstrap.Update(root, ws)
+	return reportWrite(stdout, r, err)
 }

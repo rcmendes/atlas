@@ -529,7 +529,7 @@ func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
 	}
 }
 
-// listWorkspace replaces the Workspace list with entries, as setup or install --map would write it.
+// listWorkspace replaces the Workspace list with entries, as setup or join would write it.
 func listWorkspace(t *testing.T, home string, entries ...registryEntry) {
 	t.Helper()
 	if err := (registry{Workspaces: entries}).write(home); err != nil {
@@ -557,8 +557,8 @@ func TestDoctorFailsWhenAListedMapHomeIsNotTheMapFoldersOrigin(t *testing.T) {
 	// The mistyped URL from the ticket, listed without any check.
 	listWorkspace(t, home, registryEntry{Name: "acme", Home: "git@github.com:acme/teamigo-hub.git", Path: "."})
 	out, err := runDoctor(t)
-	if err == nil || !strings.Contains(out, "teamigo-hub") || !strings.Contains(out, "atlas install --map git@github.com:acme/teamigo.git") {
-		t.Errorf("want the mismatch and the corrected install command, got %v\n%s", err, out)
+	if err == nil || !strings.Contains(out, "teamigo-hub") || !strings.Contains(out, "atlas join git@github.com:acme/teamigo.git") {
+		t.Errorf("want the mismatch and the corrected join command, got %v\n%s", err, out)
 	}
 	listWorkspace(t, home, registryEntry{Name: "acme", Home: "https://github.com/acme/teamigo", Path: "."})
 	if out, err := runDoctor(t); err != nil {

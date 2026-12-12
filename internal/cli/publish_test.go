@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/cli"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // runCLI executes the CLI with explicit stdin and streams.
@@ -17,8 +18,9 @@ func runCLI(args []string, stdin string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-func mapInit(args ...string) (int, string, string) {
-	return runCLI(withCommand("map init", args), "")
+// publishIn runs atlas publish with the Map folder ws as the current folder.
+func publishIn(ws, stdin string, args ...string) (int, string, string) {
+	return runCLI(append([]string{"-C", ws, "publish"}, args...), stdin)
 }
 
 // withCommand puts the (possibly two-word) command after a leading -C <dir>, which Atlas reads
@@ -46,49 +48,79 @@ func wsFolder(t *testing.T) string {
 	return dir
 }
 
-func TestMapInitLocalCreatesGitRepositoryWithCommitAndStatesTradeOff(t *testing.T) {
+func TestPublishNeedsExactlyOneRemote(t *testing.T) {
 	ws := wsFolder(t)
-	code, out, errOut := mapInit("-C", ws, "--local")
+	if code, _, _ := publishIn(ws, "yes\n"); code == 0 {
+		t.Error("no remote should fail")
+	}
+	if code, _, _ := publishIn(ws, "yes\n", "git@github.com:acme/map.git", "--github", "acme/map"); code == 0 {
+		t.Error("a URL with --github should fail")
+	}
+	if code, _, _ := publishIn(ws, "yes\n", "work", "git@github.com:acme/map.git", "extra"); code == 0 {
+		t.Error("a third positional should fail")
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".git")); err == nil {
+		t.Error("a failed publish should not create the repository")
+	}
+}
+
+func TestPublishRefusesAnInRepositoryMapBeforeAskingOrCreatingAnything(t *testing.T) {
+	repo := initRepo(t, t.TempDir(), "orders", "git@github.com:acme/orders.git")
+	write(t, filepath.Join(repo, ".atlas", "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	var created []string
+	defer cli.WithGitHubCreator(func(n string) (string, error) { created = append(created, n); return "", nil })()
+
+	code, out, errOut := runCLI([]string{"-C", repo, "publish", "--github", "acme/orders-map"}, "yes\n")
+	if code == 0 || !strings.Contains(errOut, "In-Repository Map") || strings.Contains(out, "Type yes") || len(created) != 0 {
+		t.Fatalf("exit %d, created %v: %s %s", code, created, out, errOut)
+	}
+	if r := git(t, repo, "remote", "get-url", "origin"); r != "git@github.com:acme/orders.git" {
+		t.Errorf("the host Repository's origin changed to %q", r)
+	}
+}
+
+func TestPublishRefusesAMapThatAlreadyPublishesElsewhere(t *testing.T) {
+	ws := wsFolder(t)
+	first := bareRemote(t)
+	if code, out, errOut := publishIn(ws, "", first, "--yes"); code != 0 {
+		t.Fatalf("%s %s", out, errOut)
+	}
+	var created []string
+	defer cli.WithGitHubCreator(func(n string) (string, error) { created = append(created, n); return "", nil })()
+	for _, args := range [][]string{{bareRemote(t)}, {"--github", "acme/map"}} {
+		code, out, errOut := publishIn(ws, "yes\n", args...)
+		if code == 0 || !strings.Contains(errOut, "already publishes to "+first) || strings.Contains(out, "Type yes") {
+			t.Errorf("%v: exit %d: %s %s", args, code, out, errOut)
+		}
+	}
+	if len(created) != 0 {
+		t.Errorf("gh repo create ran for a Map that already publishes: %v", created)
+	}
+}
+
+func TestPublishTakesTheWorkspaceByNameWithFlagsAnywhere(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ws := wsFolder(t)
+	write(t, filepath.Join(home, ".atlas", "workspaces.yaml"), "workspaces:\n  - name: work\n    home: "+ws+"\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n")
+	remote := bareRemote(t)
+	code, out, errOut := runCLI([]string{"publish", "--yes", "work", remote}, "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	if n := strings.Count(strings.TrimSpace(git(t, ws, "log", "--oneline")), "\n"); n != 0 {
-		t.Fatalf("want exactly one commit, got %s", git(t, ws, "log", "--oneline"))
+	if r := git(t, ws, "remote", "get-url", "origin"); r != remote {
+		t.Errorf("origin = %q, want %q", r, remote)
 	}
-	if files := git(t, ws, "ls-tree", "-r", "--name-only", "HEAD"); !strings.Contains(files, "workspace.yaml") {
-		t.Errorf("initial commit lacks workspace.yaml: %s", files)
-	}
-	if r := git(t, ws, "remote"); r != "" {
-		t.Errorf("local Map should have no remote, got %q", r)
-	}
-	for _, want := range []string{"sharing", "CI", "other machines", "atlas map init --remote"} {
-		if !strings.Contains(out+errOut, want) {
-			t.Errorf("output should state what is lost (%q):\n%s%s", want, out, errOut)
-		}
+	if got := workspaceList(t, home)["work"].Home; got != "file://localhost"+remote {
+		t.Errorf("Workspace list entry should now use the remote URL, has %q", got)
 	}
 }
 
-func TestMapInitRequiresExactlyOneMode(t *testing.T) {
-	ws := wsFolder(t)
-	if code, _, _ := mapInit("-C", ws); code == 0 {
-		t.Error("no mode flag should fail")
-	}
-	if code, _, _ := mapInit("-C", ws, "--local", "--remote", "git@github.com:acme/map.git"); code == 0 {
-		t.Error("--local with --remote should fail")
-	}
-	if code, _, _ := mapInit("-C", ws, "--github", "acme/map", "--remote", "git@github.com:acme/map.git"); code == 0 {
-		t.Error("--github with --remote should fail")
-	}
-	if _, err := os.Stat(filepath.Join(ws, ".git")); err == nil {
-		t.Error("a failed init should not create the repository")
-	}
-}
-
-func TestMapInitRemoteNeverPublishesWithoutExplicitYes(t *testing.T) {
+func TestPublishRemoteNeverPublishesWithoutExplicitYes(t *testing.T) {
 	remote := bareRemote(t)
 	for _, stdin := range []string{"", "no\n", "y\n"} {
 		ws := wsFolder(t)
-		code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, stdin)
+		code, out, errOut := publishIn(ws, stdin, remote)
 		if code == 0 {
 			t.Errorf("stdin %q: publish without yes should fail", stdin)
 		}
@@ -101,10 +133,10 @@ func TestMapInitRemoteNeverPublishesWithoutExplicitYes(t *testing.T) {
 	}
 }
 
-func TestMapInitRemoteWithYesPushesAndSetsOrigin(t *testing.T) {
+func TestPublishRemoteWithYesPushesAndSetsOrigin(t *testing.T) {
 	remote := bareRemote(t)
 	ws := wsFolder(t)
-	code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
+	code, out, errOut := publishIn(ws, "yes\n", remote)
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -119,13 +151,13 @@ func TestMapInitRemoteWithYesPushesAndSetsOrigin(t *testing.T) {
 	// --yes skips the prompt for scripts and CI.
 	ws2 := wsFolder(t)
 	remote2 := bareRemote(t)
-	code, out, errOut = runCLI([]string{"-C", ws2, "map", "init", "--remote", remote2, "--yes"}, "")
+	code, out, errOut = publishIn(ws2, "", remote2, "--yes")
 	if code != 0 {
 		t.Fatalf("--yes exit %d: %s %s", code, out, errOut)
 	}
 }
 
-func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
+func TestPublishGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 	remote := bareRemote(t)
 	var created []string
 	defer cli.WithGitHubCreator(func(ownerName string) (string, error) {
@@ -133,14 +165,14 @@ func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 		return remote, nil
 	})()
 	ws := wsFolder(t)
-	if code, _, _ := runCLI([]string{"-C", ws, "map", "init", "--github", "acme/map"}, "no\n"); code == 0 {
+	if code, _, _ := publishIn(ws, "no\n", "--github", "acme/map"); code == 0 {
 		t.Fatal("refusal should fail")
 	}
 	if len(created) != 0 {
 		t.Fatalf("gh must not run without yes, ran %v", created)
 	}
 	ws2 := wsFolder(t)
-	code, out, errOut := runCLI([]string{"-C", ws2, "map", "init", "--github", "acme/map"}, "yes\n")
+	code, out, errOut := publishIn(ws2, "yes\n", "--github", "acme/map")
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -152,17 +184,17 @@ func TestMapInitGitHubCreatesRepositoryOnlyAfterYes(t *testing.T) {
 	if local != pushed {
 		t.Errorf("remote main %s != local HEAD %s", pushed, local)
 	}
-	if code, _, _ := runCLI([]string{"-C", ws2, "map", "init", "--github", "bogus"}, "yes\n"); code == 0 {
+	if code, _, _ := publishIn(wsFolder(t), "yes\n", "--github", "bogus"); code == 0 {
 		t.Error("owner/name without exactly one slash should fail")
 	}
 }
 
-func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList(t *testing.T) {
+func TestPublishRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList(t *testing.T) {
 	ws := wsFolder(t)
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	if code, out, errOut := mapInit("-C", ws, "--local"); code != 0 {
-		t.Fatalf("%s %s", out, errOut)
+	if _, err := maprepo.EnsureRepo(ws); err != nil { // the local-only Map setup leaves
+		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
 	write(t, filepath.Join(home, ".atlas", "workspaces.yaml"), "workspaces:\n  - name: work\n    home: "+ws+"\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n")
@@ -171,7 +203,7 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList
 	git(t, ws, "add", ".")
 	git(t, ws, "commit", "-q", "-m", "scan output")
 	remote := bareRemote(t)
-	code, out, errOut := runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
+	code, out, errOut := publishIn(ws, "yes\n", remote)
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
@@ -181,8 +213,8 @@ func TestMapInitRemoteOnExistingLocalMapPushesHistoryAndRepointsTheWorkspaceList
 	if got := workspaceList(t, home)["work"].Home; got != "file://localhost"+remote {
 		t.Errorf("Workspace list entry should now use the remote URL, has %q", got)
 	}
-	// Re-running init is idempotent: no extra commit, still one remote.
-	code, out, errOut = runCLI([]string{"-C", ws, "map", "init", "--remote", remote}, "yes\n")
+	// Re-running publish is idempotent: no extra commit, still one remote.
+	code, out, errOut = publishIn(ws, "yes\n", remote)
 	if code != 0 {
 		t.Fatalf("re-run exit %d: %s %s", code, out, errOut)
 	}

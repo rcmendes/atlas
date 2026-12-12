@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestInstallRegistrationRejectsAMapURLThatDoesNotResolveBeforeWritingRegistry(t *testing.T) {
+func TestJoinRejectsAMapURLThatDoesNotResolveBeforeWritingRegistry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
@@ -26,7 +26,7 @@ func TestInstallRegistrationRejectsAMapURLThatDoesNotResolveBeforeWritingRegistr
 	}
 
 	var out strings.Builder
-	err := install([]string{"--map", "git@github.com:acme/missing-map.git"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := join([]string{"git@github.com:acme/missing-map.git"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil || !strings.Contains(err.Error(), "does not resolve") {
 		t.Fatalf("want registration to reject the non-resolving URL, got %v", err)
 	}
@@ -35,7 +35,7 @@ func TestInstallRegistrationRejectsAMapURLThatDoesNotResolveBeforeWritingRegistr
 	}
 }
 
-func TestInstallRejectsAMapURLThatDoesNotResolveBeforeWritingConfig(t *testing.T) {
+func TestJoinErrorNamesTheURLAndTheCheckThatFailed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
@@ -53,7 +53,7 @@ func TestInstallRejectsAMapURLThatDoesNotResolveBeforeWritingConfig(t *testing.T
 	}
 
 	var out strings.Builder
-	err := install([]string{"--map", "git@github.com:acme/teamigo-hub.git"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := join([]string{"git@github.com:acme/teamigo-hub.git"}, &out, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil {
 		t.Fatal("want install to reject a Map URL that git ls-remote cannot resolve")
 	}
