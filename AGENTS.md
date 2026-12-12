@@ -6,7 +6,7 @@ Atlas maps a Workspace of git Repositories into a Map that AI agents read for Di
 
 ### Issue tracker
 
-Issues are Orbit Tasks, managed with the `orbit` CLI; specs are top-level Tasks of type epic, tickets are their SubTasks. See `docs/agents/issue-tracker.md`.
+Track work with Orbit. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
@@ -15,3 +15,11 @@ The five default triage roles (`needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Layout
+
+Isolation and verify command: `docs/agents/layout.md`.
+
+### Work tracking
+
+Record claims, checkpoints and questions in Orbit. See `docs/agents/work-tracking.md`.
