@@ -77,7 +77,7 @@ func TestSetupInRepositoryRerunIsIdempotent(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ws, ".git")); err == nil {
 		t.Error("re-run turned the in-Repository Map into a nested git repository")
 	}
-	if n := strings.Count(git(t, root, "log", "--oneline"), "\n")+1; n != 1 {
+	if n := strings.Count(git(t, root, "log", "--oneline"), "\n") + 1; n != 1 {
 		t.Errorf("the product Repository gained commits: %d", n)
 	}
 }
