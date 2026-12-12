@@ -75,7 +75,7 @@ A command works on the Workspace you name, or else on the one the current folder
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
 
-When the Workspace folder is inside one of its own Repositories — for example `<product>/.atlas/` — `--root` can be omitted: Atlas verifies that the host Repository's `origin` is the same remote listed in `workspace.yaml`, then scans the host's parent folder, so sibling Repositories of a multi-repo product are still found. The in-Repository Map folder is never extracted, and commits that touch only it neither move the scanned SHA nor cite Requirements nor stale Unit profiles.
+When the Map folder is inside one of the Workspace's Repositories — for example `<product>/.atlas/` — `--root` can be omitted: Atlas verifies that the host Repository's `origin` is the same remote listed in `workspace.yaml`, then scans the host's parent folder, so sibling Repositories of a multi-repo product are still found. The in-Repository Map folder is never extracted, and commits that touch only it neither move the scanned SHA nor cite Requirements nor stale Unit profiles.
 
 ## Quickstart
 
@@ -154,6 +154,8 @@ Copy [templates/atlas-map.yml](./templates/atlas-map.yml) into the repository th
 ### 7. Troubleshoot
 
 Run [`atlas doctor`](./docs/install.md#troubleshoot-with-atlas-doctor). It checks the binary on PATH, required tools, installed harness files, registered Map homes, remote resolution, Workspace folders and clone coverage, printing a fix for each failure.
+
+**Upgrading from v0.16?** `atlas init`, `atlas map init`, `install --map` and the `--workspace` and `scan --commit` flags are gone; each now prints its replacement. Re-run `atlas setup <folder of clones> --name <workspace>` once per Workspace: it moves `~/.atlas/<name>/<name>` up to `~/.atlas/<name>` with its git history, lists the Workspace and installs the one skill that serves every Workspace. `atlas doctor` points out a machine that still needs it.
 
 The individual commands remain useful for scripted or unusual layouts; see the command reference above and the behavior contract in [docs/design.md](./docs/design.md).
 
