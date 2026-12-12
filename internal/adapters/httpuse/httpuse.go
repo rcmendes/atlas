@@ -63,7 +63,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 	byUnit := map[domain.UnitKey]*domain.UnitFact{}
 	var order []domain.UnitKey
 	for _, file := range v.Files() {
-		if !textExt[path.Ext(file)] || ports.IsOpenAPIDoc(file) || ports.Vendored(file) {
+		if !textExt[path.Ext(file)] || ports.IsOpenAPIDoc(file) {
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)

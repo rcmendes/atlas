@@ -6,12 +6,13 @@ import (
 
 	"github.com/rcmendes/atlas/internal/adapters/npm"
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func extract(t *testing.T, tree map[string]string) []domain.UnitFact {
 	t.Helper()
-	got, err := npm.Extractor{}.Extract(testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, nil)
+	got, err := npm.Extractor{}.Extract(ports.Filtered(testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
