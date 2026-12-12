@@ -105,7 +105,7 @@ Ecosystem order:
 
 ## 12. v1 scope
 
-`atlas setup`, `atlas join`, `atlas publish`, `atlas scan`, `atlas enrich` (API mode, and `pending|apply` for Agent mode), `atlas install`, `atlas repos`, `atlas doctor`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI.
+`atlas setup`, `atlas join`, `atlas publish`, `atlas scan`, `atlas enrich` (API mode, and `pending|apply` for Agent mode), `atlas install`, `atlas repos`, `atlas doctor`, the `atlas` skill with three Playbooks, the `/atlas-enrich` command, a CI workflow template, and the benchmark. No query CLI and no MCP server; an MCP server, if added, wraps the CLI. `atlas view` (ADR-0009) is a read-only front door for people, not a query interface for agents.
 
 ## 13. Implementation
 

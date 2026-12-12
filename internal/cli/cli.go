@@ -72,6 +72,7 @@ var (
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich apply <unit> [<workspace>] < profile.json\n" +
 		"       atlas install [--harness claude|codex|devin]\n" +
+		"       atlas view [<workspace>] [--port <n>] [--no-open]\n" +
 		"       atlas version\n" +
 		"       atlas doctor [<workspace>]\n" +
 		"       " + strings.TrimPrefix(benchmarkUsage, "usage: "))
@@ -91,6 +92,7 @@ a Map folder, a clone of one of its Repositories, or its folder of clones.
   atlas enrich         write Unit profiles with the Anthropic API (agents use /atlas-enrich)
   atlas install        install or refresh the atlas skill in Claude Code, Codex or Devin
   atlas repos          list the Workspace's Repository remote URLs (for CI)
+  atlas view           open the read-only Map view in the browser (until Ctrl-C)
   atlas benchmark      measure Discovery quality on past Requirements
   atlas doctor         check the install and print a fix per failure
   atlas version        print the release version and commit
@@ -199,6 +201,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "version":
 		version(stdout)
 		return nil
+	case len(args) > 0 && args[0] == "view":
+		return view(args[1:], stdout)
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:], stdout)
 	case len(args) > 0 && args[0] == "init", len(args) > 1 && args[0] == "map" && args[1] == "init":

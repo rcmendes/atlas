@@ -1,0 +1,66 @@
+:root {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1b1f27; --muted: #667085; --line: #d9dde5;
+  --service: #2f6fed; --library: #0e9384; --tool: #667085; --app: #7a4fd6; --repo: #eef0f4;
+  --warn: #c2570c; --ext: #b54708; --store: #6941c6; --focus: #2f6fed;
+  --calls: #2f6fed; --depends: #475467; --bundles: #7a4fd6; --wraps: #0e9384; --data: #6941c6; --topic: #c11574; --external: #b54708;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11141a; --panel: #1a1e26; --ink: #e8eaf0; --muted: #98a2b3; --line: #2f3542; --repo: #1f242e;
+    --service: #6b9bff; --library: #2ec4b0; --tool: #98a2b3; --app: #a98bf0; --warn: #f0903c; --focus: #6b9bff;
+    --calls: #6b9bff; --depends: #98a2b3; --bundles: #a98bf0; --wraps: #2ec4b0; --data: #a98bf0; --topic: #f06aa8; --external: #f0903c;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 17px; }
+.path { font: 12px ui-monospace, monospace; color: var(--muted); max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.tabs { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.tabs button { border: 0; background: transparent; padding: 5px 14px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--panel); }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; align-items: center; }
+.filters input, .filters select { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; background: var(--bg); }
+.filters input { min-width: 22ch; }
+.status { font-size: 12px; color: var(--muted); }
+.status.bad { color: var(--warn); }
+main { flex: 1; display: flex; min-height: 0; }
+.canvas { flex: 1; position: relative; min-width: 0; overflow: auto; }
+#cy { position: absolute; inset: 0; }
+.legend { position: absolute; z-index: 2; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; max-width: 70%; }
+.legend label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.legend i { width: 18px; height: 0; border-top: 3px solid; display: inline-block; }
+.legend i.dash { border-top-style: dashed; }
+.legend .note { color: var(--muted); }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); text-align: center; padding: 24px; }
+.drawer { width: 420px; max-width: 45vw; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 16px 24px; }
+.drawer h2 { margin: 0 0 2px; font-size: 16px; }
+.drawer h3 { margin: 16px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.drawer ul { margin: 0; padding: 0; list-style: none; }
+.drawer li { padding: 2px 0; }
+.drawer .sub { color: var(--muted); font: 12px ui-monospace, monospace; word-break: break-all; }
+.drawer .actions { display: flex; gap: 6px; margin: 10px 0 0; flex-wrap: wrap; }
+.btn, .link { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.link { border: 0; background: none; padding: 0; color: var(--focus); text-align: left; }
+.link:hover { text-decoration: underline; }
+.chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 11px; margin-left: 4px; white-space: nowrap; }
+.chip.Service { color: var(--service); } .chip.Library { color: var(--library); } .chip.Tool { color: var(--tool); } .chip.App { color: var(--app); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+.chip.inferred { border-style: dashed; color: var(--muted); }
+.chip.impact { color: var(--ink); cursor: pointer; }
+.warnbox { border: 1px solid var(--warn); border-radius: 6px; padding: 6px 10px; margin-top: 10px; font-size: 13px; }
+.profile p { margin: 4px 0; }
+details summary { cursor: pointer; color: var(--muted); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--panel); font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+tbody tr { cursor: pointer; }
+tbody tr:hover, tbody tr.sel { background: var(--repo); }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Cytoscape's own container rule, which it would otherwise inject as an inline <style>. */
+.__________cytoscape_container { position: relative; }

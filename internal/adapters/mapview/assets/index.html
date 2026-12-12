@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Atlas · Map view</title>
+<!-- The id tells Cytoscape its container rule is already here, so it injects no <style> the CSP would block. -->
+<link id="__________cytoscape_stylesheet" rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="id">
+    <h1 id="ws-name">Atlas</h1>
+    <div id="ws-path" class="path" tabindex="0"></div>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Layout">
+    <button role="tab" id="tab-graph" aria-selected="true">Graph</button>
+    <button role="tab" id="tab-index" aria-selected="false">Index</button>
+  </div>
+  <div class="filters">
+    <input id="q" type="search" placeholder="Search units, domains, capabilities" aria-label="Search">
+    <select id="f-kind" aria-label="Unit kind"></select>
+    <select id="f-repo" aria-label="Repository"></select>
+    <select id="f-domain" aria-label="Domain"></select>
+    <select id="f-profile" aria-label="Unit profile">
+      <option value="">Any profile</option>
+      <option value="current">Profile current</option>
+      <option value="stale">Profile stale</option>
+      <option value="missing">No profile</option>
+    </select>
+    <span id="impact-chip" class="chip impact" hidden></span>
+  </div>
+  <div id="status" class="status" role="status"></div>
+</header>
+<main>
+  <section id="graph-view" class="canvas">
+    <div id="legend" class="legend" aria-label="Edge types"></div>
+    <div id="cy" aria-label="Relationship graph" role="img"></div>
+    <p id="empty" class="empty" hidden></p>
+  </section>
+  <section id="index-view" class="canvas" hidden>
+    <table id="units">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+  <aside id="drawer" class="drawer" hidden aria-label="Unit detail"></aside>
+</main>
+<script src="vendor/layout-base.js"></script>
+<script src="vendor/cose-base.js"></script>
+<script src="vendor/cytoscape.min.js"></script>
+<script src="vendor/cytoscape-fcose.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
