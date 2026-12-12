@@ -10,6 +10,8 @@ type Repository struct {
 	Knowledge     bool                  `json:"knowledge,omitempty"`
 	// Docs are the Repository's own AGENTS.md and README files at its root, linked from its page.
 	Docs []string `json:"docs,omitempty"`
+	// DocHashes are the git blob hashes of Docs at the scanned commit, never their content; they reveal Docs drift.
+	DocHashes map[string]string `json:"docHashes,omitempty"`
 	// Skipped lists the folders and exclude entries that hid files from every Extractor, with the rule that matched; never files.
 	Skipped []SkippedGroup `json:"skipped,omitempty"`
 	// Glossary holds the terms of a Knowledge repository, so Enrichment can use the Workspace's vocabulary.

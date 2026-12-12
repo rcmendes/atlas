@@ -1,6 +1,9 @@
 package ports
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
 	"path"
 	"strings"
 
@@ -33,6 +36,23 @@ func RootDocs(v RepositoryView) []string {
 		}
 	}
 	return docs
+}
+
+// RootDocHashes maps each Root doc to its git blob hash, so a later change is detectable without
+// storing content; nil when the Repository has none.
+func RootDocHashes(v RepositoryView) map[string]string {
+	var out map[string]string
+	for _, f := range RootDocs(v) {
+		raw, _ := v.Read(f)
+		h := sha1.New() // git blob id, not a security boundary
+		fmt.Fprintf(h, "blob %d\x00", len(raw))
+		h.Write(raw)
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[f] = hex.EncodeToString(h.Sum(nil))
+	}
+	return out
 }
 
 // Descriptor is what a Repository's people state: its Unit facts and whether it is a Knowledge repository.

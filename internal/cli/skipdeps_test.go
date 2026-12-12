@@ -152,3 +152,27 @@ func TestScanRecordsSkippedPathGroupsNotFiles(t *testing.T) {
 		t.Fatalf("repository page lacks the groups:\n%s", page)
 	}
 }
+
+func TestScanRecordsRootDocHashesNotContent(t *testing.T) {
+	_, repos := scanMapFiles(t, map[string]string{
+		"package.json": `{"name":"hub"}`,
+		"README.md":    "hello\n",
+		"AGENTS.md":    "SECRET-PROSE\n",
+	}, "repositories:\n  - git@github.com:acme/hub.git\n")
+	h, _ := repos[0]["docHashes"].(map[string]any)
+	// git hash-object of "hello\n".
+	if h["README.md"] != "ce013625030ba8dba906f756967f9e9ca394464a" || len(h) != 2 {
+		t.Fatalf("%v", repos[0])
+	}
+	raw, _ := json.Marshal(repos)
+	if strings.Contains(string(raw), "SECRET-PROSE") {
+		t.Fatal("Root docs content leaked into the Map")
+	}
+}
+
+func TestScanWithoutRootDocsRecordsNoHashes(t *testing.T) {
+	_, repos := scanMapFiles(t, map[string]string{"package.json": `{"name":"hub"}`}, "repositories:\n  - git@github.com:acme/hub.git\n")
+	if _, ok := repos[0]["docHashes"]; ok {
+		t.Fatalf("%v", repos[0])
+	}
+}
