@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,71 @@ func TestScanReadsDescriptorEvenWhenExcluded(t *testing.T) {
 	}, "repositories:\n  - git@github.com:acme/hub.git\nexclude:\n  - .atlas.yaml\n")
 	if u := unitByKey(units, "acme/hub"); u == nil || u["kind"] != "App" {
 		t.Fatalf("%v", units)
+	}
+}
+
+func scanMapFiles(t *testing.T, files map[string]string, workspaceYAML string) (ws string, repos []map[string]any) {
+	t.Helper()
+	root, ws := t.TempDir(), t.TempDir()
+	repo := filepath.Join(root, "hub")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	for f, c := range files {
+		write(t, filepath.Join(repo, f), c)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), workspaceYAML)
+	for i := 0; i < 2; i++ {
+		before, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+		if code, err := atlas(root, ws); code != 0 {
+			t.Fatal(code, err)
+		}
+		after, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+		if i == 1 && string(before) != string(after) {
+			t.Fatal("two scans of an unchanged Repository wrote different map.json")
+		}
+		if i == 1 {
+			var m struct {
+				Repositories []map[string]any `json:"repositories"`
+			}
+			if err := json.Unmarshal(after, &m); err != nil {
+				t.Fatal(err)
+			}
+			repos = m.Repositories
+		}
+	}
+	return ws, repos
+}
+
+func TestScanRecordsSkippedPathGroupsNotFiles(t *testing.T) {
+	ws, repos := scanMapFiles(t, map[string]string{
+		"package.json":            `{"name":"hub"}`,
+		"vendor/a/x.go":           "x",
+		"vendor/b/y.go":           "y",
+		"web/node_modules/p/i.js": "x",
+		"spikes/e/p.json":         "x",
+		"docs/examples/p.json":    "x",
+		"libs/x/fixtures/f.json":  "x",
+		"legacy/a/b.go":           "x",
+		"legacy/c.go":             "x",
+	}, "repositories:\n  - git@github.com:acme/hub.git\nexclude:\n  - legacy\n")
+	got, _ := repos[0]["skipped"].([]any)
+	var lines []string
+	for _, g := range got {
+		m := g.(map[string]any)
+		lines = append(lines, m["path"].(string)+" ("+m["rule"].(string)+")")
+	}
+	want := []string{"docs/examples (examples)", "legacy (exclude)", "libs/x/fixtures (fixtures)", "spikes (spikes)", "vendor (dependency folder)", "web/node_modules (dependency folder)"}
+	if len(lines) != len(want) {
+		t.Fatalf("%v want %v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("%v want %v", lines, want)
+		}
+	}
+	page, _ := os.ReadFile(filepath.Join(ws, "repositories", "acme__hub.md"))
+	if !strings.Contains(string(page), "## Skipped path groups") {
+		t.Fatalf("repository page lacks the groups:\n%s", page)
 	}
 }
