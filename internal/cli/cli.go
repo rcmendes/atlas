@@ -63,7 +63,7 @@ func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
-		"       atlas scan [<workspace>] [--root <dir>] [--commit]\n" +
+		"       atlas scan [<workspace>] [--root <dir>]\n" +
 		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
@@ -154,23 +154,41 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 // parseScanFlags parses scan's flags around an optional Workspace name. The Map folder comes
 // from resolveWorkspace; the folder of clones from --root, else from the scan root this
 // machine recorded (scanRootFor).
-func parseScanFlags(args []string) (rootAbs, wsAbs string, commit bool, err error) {
+func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
+	for _, a := range args {
+		if a == "--commit" || a == "-commit" {
+			return "", "", errScanCommitFlag
+		}
+	}
 	fs := newFlagSet("scan")
 	root := fs.String("root", "", "folder holding a clone of each Repository (default: the recorded scan root)")
-	commitArg := fs.Bool("commit", false, "commit the scan output in the Map repository")
 	name, err := parseNamed(fs, args)
 	if err != nil {
-		return "", "", false, err
+		return "", "", err
 	}
 	if wsAbs, err = resolveWorkspace(name); err != nil {
-		return "", "", false, err
+		return "", "", err
 	}
 	if *root != "" {
 		rootAbs, err = filepath.Abs(*root)
 	} else {
 		rootAbs, err = scanRootFor(wsAbs)
 	}
-	return rootAbs, wsAbs, *commitArg, err
+	return rootAbs, wsAbs, err
+}
+
+var errScanCommitFlag = errors.New("scan no longer takes --commit: it commits by itself in a dedicated Map repository, and never in an In-Repository Map's host Repository")
+
+const scanCommitMessage = "atlas scan: refresh the Map"
+
+// commitRefresh commits a refresh in a dedicated Map repository, saying so; any other Map
+// folder is left for its owner to commit.
+func commitRefresh(ws, message string, stdout io.Writer) error {
+	committed, err := maprepo.CommitDedicated(ws, message)
+	if committed {
+		fmt.Fprintf(stdout, "committed %q in %s\n", message, ws)
+	}
+	return err
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Logger) error {
@@ -194,7 +212,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		rootAbs, wsAbs, commit, err := parseScanFlags(args[1:])
+		rootAbs, wsAbs, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
@@ -202,10 +220,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}
-		if commit {
-			if _, err := maprepo.CommitScanOutput(wsAbs); err != nil {
-				return err
-			}
+		if err := commitRefresh(wsAbs, scanCommitMessage, stdout); err != nil {
+			return err
 		}
 		if stderrIsTerminal(stderr) {
 			renderScanSummary(stderr, summary)
@@ -249,7 +265,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
-			return enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, stderr, log)
+			if err := enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, stderr, log); err != nil {
+				return err
+			}
+			return commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout)
 		}
 		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
 	}

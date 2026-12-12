@@ -58,8 +58,8 @@ atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]
                                                   # folder) and install the skill
 atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]
                                                   # push a local Map to a remote after an explicit yes
-atlas scan [<workspace>] [--root <dir>] [--commit] # scan the clones and write the Map; --commit
-                                                  # records it in the Map repository
+atlas scan [<workspace>] [--root <dir>]           # scan the clones and write the Map; commits it
+                                                  # in a dedicated Map repository
 atlas repos [<workspace>]                         # list the Workspace's Repository remote URLs (for CI)
 atlas enrich [<workspace>] [--all] [--unit <key>]... # headless API-mode Enrichment
 atlas enrich pending|apply ...                    # Agent mode, driven by /atlas-enrich
@@ -71,7 +71,7 @@ atlas doctor [<workspace>]                        # check the install, print a f
 
 A command works on the Workspace you name, or else on the one the current folder belongs to: a Map folder, a clone of one of its Repositories, or its folder of clones.
 
-`atlas setup` leaves a dedicated Map as a local git repository. A local Map stays on this machine — no sharing, no CI refresh — but is still versioned, so `atlas scan --commit` works and every refresh is a reviewable commit. Publishing it later is one command, `atlas publish <url>`, which pushes the existing history and updates the Workspace list. `atlas publish` sends the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
+`atlas setup` leaves a dedicated Map as a local git repository. A local Map stays on this machine — no sharing, no CI refresh — but is still versioned: `atlas scan` and `atlas enrich` commit every refresh there, so each one is a reviewable commit. They never commit into an In-Repository Map's host Repository. Publishing it later is one command, `atlas publish <url>`, which pushes the existing history and updates the Workspace list. `atlas publish` sends the Map — which names Repositories and Units and may be private — only after you type an explicit `yes` (or pass `--yes` in scripts); `--github` creates a private repository through the `gh` CLI.
 
 Scans emit structured logs (`scan started`, `scan completed`, warnings for missing clones or unavailable pull-request history) on stderr. When stderr is a terminal, a scan ends with a per-Repository table (Units found, Components and warnings, including why a Repository yielded zero Units) plus the next Enrichment step and the number of Units lacking a Unit profile; pipes and files receive only the structured logs.
 

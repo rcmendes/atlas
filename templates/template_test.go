@@ -30,9 +30,24 @@ func TestWorkflowTemplate(t *testing.T) {
 		t.Error("cannot commit the Map")
 	}
 	s := string(raw)
-	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, "enrich;", "git push", "scan --root", `-C "$home" repos`, "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `-C "$home" scan`, `ATLAS_VERSION="$ATLAS_VERSION"`, "fetch-depth: 0", "github.event.repository.default_branch", "remote get-url origin", `[ -f "$home/workspace.yaml" ]`} {
+	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, `atlas -C "$home" enrich`, "git push", `-C "$home" scan --root "$root"`, `-C "$home" repos`, "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `ATLAS_VERSION="$ATLAS_VERSION"`, "fetch-depth: 0", "github.event.repository.default_branch", "remote get-url origin"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("template missing %q", want)
 		}
+	}
+	// One Workspace per Map repository (ADR-0010): no loop over child folders, no removed flags.
+	for _, gone := range []string{`"$home"/*/workspace.yaml`, "--workspace", "--commit"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("template still has %q", gone)
+		}
+	}
+	// scan and enrich commit in a dedicated Map repository, so the identity is set before them.
+	if id, sc := strings.Index(s, `git config user.email`), strings.Index(s, `-C "$home" scan`); id < 0 || id > sc {
+		t.Error("the git identity must be set before scanning")
+	}
+	// The job commits only an In-Repository Map's folder; a dedicated Map only pushes.
+	publish := s[strings.Index(s, "name: Publish the Map"):]
+	if g, add := strings.Index(publish, `if [ "$MAP_HOME" != "." ]`), strings.Index(publish, "git commit"); g < 0 || add < g || strings.Index(publish, "fi\n") < add {
+		t.Error("only an In-Repository Map should be committed by the job")
 	}
 }

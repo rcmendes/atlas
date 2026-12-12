@@ -152,3 +152,21 @@ func TestEnrichRunAllRewritesUpToDateProfiles(t *testing.T) {
 		t.Fatal(code, errb.String(), f.seen)
 	}
 }
+
+// API-mode Enrichment is a refresh too: in a dedicated Map repository it is one commit, so CI
+// only has to push.
+func TestEnrichRunCommitsInADedicatedMapRepository(t *testing.T) {
+	ws := scannedWS(t)
+	runGit(t, ws, "init", "-q", "-b", "main")
+	runGit(t, ws, "add", "-A")
+	runGit(t, ws, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "scan")
+	withProvider(t, &fakeProvider{reply: `{"purpose":"Stores orders","capabilities":["Place orders"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`})
+	code, out, errs := runEnrich(t, ws)
+	if code != 0 || !strings.Contains(out, `committed "atlas enrich: refresh Unit profiles"`) {
+		t.Fatal(code, out, errs)
+	}
+	st, _ := exec.Command("git", "-C", ws, "status", "--porcelain").Output()
+	if len(st) != 0 {
+		t.Errorf("enrich should leave a clean Map repository:\n%s", st)
+	}
+}
