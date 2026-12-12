@@ -50,7 +50,7 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 		t.Error("unreplaced placeholder")
 	}
 	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
-	if !strings.Contains(cmd, "atlas enrich pending") || !strings.Contains(cmd, "atlas enrich apply") {
+	if !strings.Contains(cmd, `atlas -C "$map" enrich pending`) || !strings.Contains(cmd, `atlas -C "$map" enrich apply`) {
 		t.Error(cmd)
 	}
 	read(t, filepath.Join(home, ".config/devin/skills/atlas/SKILL.md"))
@@ -143,7 +143,7 @@ func TestInstallWithNoArgumentsWritesAWorkspaceAgnosticSkill(t *testing.T) {
 		}
 	}
 	cmd := read(t, filepath.Join(home, ".claude/commands/atlas-enrich.md"))
-	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, "atlas enrich pending") || strings.Contains(cmd, "{{") {
+	if !strings.Contains(cmd, ".atlas/workspace.yaml") || !strings.Contains(cmd, `atlas -C "$map" enrich pending`) || strings.Contains(cmd, "{{") {
 		t.Error(cmd)
 	}
 	for _, want := range []string{"symbolic-ref", "status --porcelain", "refuse", `add -- "$map"`, `map="$top/.atlas"`, "never treat the cache clone", "host Repository's default branch", "checkout's copy, not the cache clone", "workspaces.yaml", "push", "remote show origin", "only for an In-Repository Map", "dedicated Map repository", "local folder", "do not commit or push", `git -C "$map" add -A`} {

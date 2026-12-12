@@ -17,7 +17,7 @@ import (
 func bench(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var o, e bytes.Buffer
-	code := cli.RunIO(append([]string{"benchmark"}, args...), strings.NewReader(""), &o, &e)
+	code := cli.RunIO(withCommand("benchmark", args), strings.NewReader(""), &o, &e)
 	return code, o.String(), e.String()
 }
 
@@ -39,12 +39,13 @@ func benchWorkspace(t *testing.T) string {
 	if err := mapwriter.Write(ws, nil, units, &mapwriter.History{Source: domain.CommitSource}); err != nil {
 		t.Fatal(err)
 	}
+	mapFolder(t, ws)
 	return ws
 }
 
 func TestBenchmarkBuildsCasesFromRequirementHistory(t *testing.T) {
 	ws := benchWorkspace(t)
-	code, out, e := bench(t, "cases", "--workspace", ws)
+	code, out, e := bench(t, "-C", ws, "cases")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -65,7 +66,7 @@ func TestBenchmarkScoresFoundAndWronglyAdded(t *testing.T) {
 	ws := benchWorkspace(t)
 	ans := filepath.Join(t.TempDir(), "answers.json")
 	os.WriteFile(ans, []byte(`{"REQ-1":{"repositories":["acme/orders","acme/billing"],"components":["acme/orders:src/pay","acme/orders:src/ship"]}}`), 0o644)
-	code, out, e := bench(t, "score", "--answers", ans, "--workspace", ws)
+	code, out, e := bench(t, "-C", ws, "score", "--answers", ans)
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -81,14 +82,14 @@ func TestBenchmarkScoresFoundAndWronglyAdded(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	os.WriteFile(ans, []byte(`{"REQ-9":{}}`), 0o644)
-	if code, _, e := bench(t, "score", "--answers", ans, "--workspace", ws); code == 0 || !strings.Contains(e, "REQ-9") {
+	if code, _, e := bench(t, "-C", ws, "score", "--answers", ans); code == 0 || !strings.Contains(e, "REQ-9") {
 		t.Fatal(code, e)
 	}
 }
 
 func TestBenchmarkHidesScoredRequirementFromHistory(t *testing.T) {
 	ws, out := benchWorkspace(t), t.TempDir()
-	if code, _, e := bench(t, "hide", "REQ-1", "--out", out, "--workspace", ws); code != 0 {
+	if code, _, e := bench(t, "-C", ws, "hide", "REQ-1", "--out", out); code != 0 {
 		t.Fatal(e)
 	}
 	raw, _ := os.ReadFile(filepath.Join(out, "map.json"))
@@ -118,13 +119,21 @@ func prefixWorkspace(t *testing.T) string {
 	if err := mapwriter.Write(ws, nil, units, &mapwriter.History{Source: domain.CommitSource}); err != nil {
 		t.Fatal(err)
 	}
+	mapFolder(t, ws)
 	return ws
+}
+
+// mapFolder makes dir a Map folder that commands find with -C: it holds workspace.yaml.
+func mapFolder(t *testing.T, dir string) string {
+	t.Helper()
+	write(t, filepath.Join(dir, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	return dir
 }
 
 func hiddenIDs(t *testing.T, ws, out string, args ...string) string {
 	t.Helper()
-	argv := append([]string{"hide"}, args...)
-	argv = append(argv, "--out", out, "--workspace", ws)
+	argv := append([]string{"-C", ws, "hide"}, args...)
+	argv = append(argv, "--out", out)
 	if code, _, e := bench(t, argv...); code != 0 {
 		t.Fatal(e)
 	}
@@ -150,14 +159,14 @@ func TestBenchmarkHidesPrefixAndMultipleIDs(t *testing.T) {
 
 func TestBenchmarkHideNeedsASselector(t *testing.T) {
 	ws := benchWorkspace(t)
-	if code, _, _ := bench(t, "hide", "--out", t.TempDir(), "--workspace", ws); code == 0 {
+	if code, _, _ := bench(t, "-C", ws, "hide", "--out", t.TempDir()); code == 0 {
 		t.Fatal("expected usage error: no ID or prefix")
 	}
 }
 
 func TestBenchmarkSampleListsIDsOnly(t *testing.T) {
 	ws := benchWorkspace(t)
-	code, out, e := bench(t, "sample", "--workspace", ws)
+	code, out, e := bench(t, "-C", ws, "sample")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -165,7 +174,7 @@ func TestBenchmarkSampleListsIDsOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &ids); err != nil || len(ids) != 2 || ids[0] != "REQ-1" || ids[1] != "REQ-2" {
 		t.Fatal(err, out)
 	}
-	code, out, e = bench(t, "sample", "--n", "1", "--workspace", ws)
+	code, out, e = bench(t, "-C", ws, "sample", "--n", "1")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -174,14 +183,14 @@ func TestBenchmarkSampleListsIDsOnly(t *testing.T) {
 		t.Fatal(err, out)
 	}
 	// The sample is deterministic: the same n picks the same IDs.
-	_, again, _ := bench(t, "sample", "--n", "1", "--workspace", ws)
+	_, again, _ := bench(t, "-C", ws, "sample", "--n", "1")
 	if again != out {
 		t.Fatal("sample is not deterministic")
 	}
 }
 
 func TestBenchmarkNeedsMapAndHistory(t *testing.T) {
-	if code, _, e := bench(t, "cases", "--workspace", t.TempDir()); code == 0 || !strings.Contains(e, "no Map") {
+	if code, _, e := bench(t, "-C", mapFolder(t, t.TempDir()), "cases"); code == 0 || !strings.Contains(e, "no Map") {
 		t.Fatal(code, e)
 	}
 	if code, _, _ := bench(t); code == 0 {

@@ -186,7 +186,7 @@ func TestDoctorFailsOnAnInvalidWorkspaceYAMLAndAnUnscannedMap(t *testing.T) {
 	if err := os.Remove(filepath.Join(ws, "map.json")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runDoctor(t); err == nil || !strings.Contains(out, "atlas scan") {
+	if out, err := runDoctor(t); err == nil || !strings.Contains(out, " scan`") {
 		t.Errorf("want a not-scanned failure pointing at atlas scan, got %v\n%s", err, out)
 	}
 }
@@ -229,7 +229,7 @@ func initDoctorRepo(t *testing.T, root, name, remote string) string {
 }
 
 func TestDoctorFailsWhenAListedRepositoryIsMissingUnderTheInferableScanRoot(t *testing.T) {
-	healthy(t, "")
+	home, _ := healthy(t, "")
 	root := t.TempDir()
 	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
 	ws := filepath.Join(orders, ".atlas")
@@ -243,7 +243,7 @@ func TestDoctorFailsWhenAListedRepositoryIsMissingUnderTheInferableScanRoot(t *t
 		}
 	}
 
-	out, err := runDoctor(t, "--workspace", ws)
+	out, err := runDoctorOn(t, home, ws)
 	if err == nil {
 		t.Fatalf("want a blocking failure for the missing clone:\n%s", out)
 	}
@@ -284,7 +284,7 @@ func TestRepositoryClonesCheckToleratesFewerRemoteURLsThanRepositories(t *testin
 }
 
 func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferableScanRoot(t *testing.T) {
-	healthy(t, "")
+	home, _ := healthy(t, "")
 	root := t.TempDir()
 	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
 	initDoctorRepo(t, root, "billing", "https://github.com/acme/billing.git")
@@ -299,7 +299,7 @@ func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferabl
 		}
 	}
 
-	out, err := runDoctor(t, "--workspace", ws)
+	out, err := runDoctorOn(t, home, ws)
 	if err != nil {
 		t.Fatalf("all clones present, want exit 0: %v\n%s", err, out)
 	}
@@ -316,16 +316,15 @@ func TestDoctorVerifiesClonesUnderTheRecordedScanRootOfALocalOnlyMap(t *testing.
 	if err := os.WriteFile(filepath.Join(ws, ".atlas-scan-root"), []byte(root+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runDoctor(t, "--workspace", ws)
+	out, err := runDoctor(t, "acme")
 	if err != nil || !strings.Contains(out, "pass  Repository clones") || strings.Contains(out, "cannot be determined") {
 		t.Fatalf("want clones verified from the recorded root: %v\n%s", err, out)
 	}
 }
 
 func TestDoctorReportsExplicitlyWhenTheScanRootCannotBeDetermined(t *testing.T) {
-	home, _ := healthy(t, "")
-	ws := domain.DefaultWorkspaceDir(home, "acme")
-	out, err := runDoctor(t, "--workspace", ws)
+	healthy(t, "")
+	out, err := runDoctor(t, "acme")
 	if err != nil {
 		t.Fatalf("an undeterminable scan root is not itself a blocking failure: %v\n%s", err, out)
 	}
@@ -450,15 +449,13 @@ func TestDoctorFlagsARegisteredMapURLThatDoesNotResolve(t *testing.T) {
 	}
 }
 
-func TestDoctorWorkspaceFlagChecksThatFolderOnly(t *testing.T) {
-	home, _ := healthy(t, "")
-	other := filepath.Join(t.TempDir(), "ws")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatal(err)
+func TestDoctorWithANameChecksThatWorkspaceOnly(t *testing.T) {
+	healthy(t, "")
+	if out, err := runDoctor(t, "ghost"); err == nil || !strings.Contains(err.Error(), "ghost") || !strings.Contains(err.Error(), "acme") {
+		t.Errorf("an unknown name should fail naming the listed Workspaces, got %v\n%s", err, out)
 	}
-	out, err := runDoctor(t, "--workspace", other)
-	if err == nil || !strings.Contains(out, other) || strings.Contains(out, filepath.Join(home, ".atlas")) {
-		t.Errorf("want only %s reported as failing, got %v\n%s", other, err, out)
+	if out, err := runDoctor(t, "acme"); err != nil || strings.Count(out, "pass  Workspace ") != 1 {
+		t.Errorf("want exactly the acme Workspace checked, got %v\n%s", err, out)
 	}
 }
 
@@ -506,7 +503,7 @@ func TestDoctorPassesUnitComponentsCheckWhenEveryUnitHasComponents(t *testing.T)
 }
 
 func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
-	healthy(t, "")
+	home, _ := healthy(t, "")
 	old := pullRequests
 	pullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) { return nil, errors.New("no access") }
 	defer func() { pullRequests = old }()
@@ -523,7 +520,7 @@ func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
 		os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644)
 	}
 
-	out, err := runDoctor(t, "--workspace", ws)
+	out, err := runDoctorOn(t, home, ws)
 	if err != nil {
 		t.Fatalf("a warning must not fail doctor: %v\n%s", err, out)
 	}
@@ -572,4 +569,11 @@ func TestDoctorFailsWhenAListedMapHomeIsNotTheMapFoldersOrigin(t *testing.T) {
 // healthyEntry is how setup lists the healthy machine's local acme Workspace.
 func healthyEntry(home string) registryEntry {
 	return registryEntry{Name: "acme", Home: domain.DefaultWorkspaceDir(home, "acme"), Path: "."}
+}
+
+// runDoctorOn lists dir as the Workspace "target" beside the healthy acme one and checks only it.
+func runDoctorOn(t *testing.T, home, dir string) (string, error) {
+	t.Helper()
+	listWorkspace(t, home, healthyEntry(home), registryEntry{Name: "target", Home: dir, Path: "."})
+	return runDoctor(t, "target")
 }

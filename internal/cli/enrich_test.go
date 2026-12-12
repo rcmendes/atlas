@@ -16,7 +16,7 @@ const goodProfile = `{"purpose":"Stores orders","capabilities":["Place orders"],
 func enrich(t *testing.T, ws, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := cli.RunIO(append([]string{"enrich"}, append(args, "--workspace", ws)...), strings.NewReader(stdin), &out, &errb)
+	code := cli.RunIO(append([]string{"-C", ws, "enrich"}, args...), strings.NewReader(stdin), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -180,7 +180,7 @@ func TestPendingIncludesKnowledgeGlossary(t *testing.T) {
 }
 
 func TestEnrichNeedsAMap(t *testing.T) {
-	if code, _, errs := enrich(t, t.TempDir(), "", "pending"); code != 1 || !strings.Contains(errs, "atlas scan") {
+	if code, _, errs := enrich(t, mapFolder(t, t.TempDir()), "", "pending"); code != 1 || !strings.Contains(errs, "atlas scan") {
 		t.Fatal(code, errs)
 	}
 }

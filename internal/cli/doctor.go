@@ -109,17 +109,22 @@ var runCmd = func(name string, args ...string) error {
 }
 
 // doctor prints one line per check, pass, warn or FAIL with a fix, and returns a non-nil
-// error when any blocking check fails. --workspace limits the Workspace checks to one folder;
-// otherwise every Workspace in the Workspace list whose Map folder is on this machine is checked.
+// error when any blocking check fails. A Workspace name limits the Workspace checks to that
+// one; otherwise every Workspace in the Workspace list whose Map folder is on this machine is
+// checked. The current folder never narrows them.
 func doctor(args []string, stdout io.Writer) error {
-	fs, wsArg, err := parseFlags("doctor", args, nil)
-	if err != nil || fs.NArg() > 0 {
-		return orUsage(err)
+	name, err := parseNamed(newFlagSet("doctor"), args)
+	if err != nil {
+		return err
 	}
 	env := doctorEnv()
 	var wsDirs []string
-	if flagSet(fs, "workspace") {
-		wsDirs = []string{wsArg}
+	if name != "" {
+		dir, err := resolveWorkspace(name)
+		if err != nil {
+			return err
+		}
+		wsDirs = []string{dir}
 	} else {
 		reg, _ := readRegistry(env.home) // registryChecks reports an unreadable list
 		for _, e := range reg.Workspaces {

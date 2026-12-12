@@ -23,7 +23,10 @@ func initRepo(t *testing.T, root, folder, remote string) string {
 
 func runInit(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	code := cli.RunIO(append([]string{"init"}, args...), strings.NewReader(""), &out, &errb)
+	if len(args) > 1 && args[0] == "-C" {
+		os.MkdirAll(args[1], 0o755) // -C needs an existing folder, as with git
+	}
+	code := cli.RunIO(withCommand("init", args), strings.NewReader(""), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -35,7 +38,7 @@ func TestInitGeneratesWorkspaceYAMLFromOneLevelOfClones(t *testing.T) {
 	initRepo(t, root, "remoteless", "")
 	write(t, filepath.Join(root, "a-file.txt"), "ignored")
 
-	code, out, errOut := runInit("--root", root, "--workspace", ws)
+	code, out, errOut := runInit("-C", ws, "--root", root)
 	if code != 0 {
 		t.Fatal(code, out, errOut)
 	}
@@ -75,7 +78,7 @@ func TestInitFollowsASymlinkToAClone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, _, errOut := runInit("--root", root, "--workspace", ws)
+	code, _, errOut := runInit("-C", ws, "--root", root)
 	if code != 0 {
 		t.Fatal(code, errOut)
 	}
@@ -94,7 +97,7 @@ func TestInitInfersMajorityGitOrgAndProposesKnowledgeVisibly(t *testing.T) {
 	write(t, filepath.Join(knowledge, "GLOSSARY.md"), "**Order**: a purchase\n")
 	write(t, filepath.Join(knowledge, "docs", "adr", "0001.md"), "# decision\n")
 
-	code, out, errOut := runInit("--root", root, "--workspace", ws)
+	code, out, errOut := runInit("-C", ws, "--root", root)
 	if code != 0 {
 		t.Fatal(code, out, errOut)
 	}
@@ -130,7 +133,7 @@ func TestInitDoesNotInferOrgWithoutAStrictMajority(t *testing.T) {
 	initRepo(t, root, "three", "git@github.com:other/three.git")
 	initRepo(t, root, "four", "git@github.com:other/four.git")
 
-	code, out, errOut := runInit("--root", root, "--workspace", ws)
+	code, out, errOut := runInit("-C", ws, "--root", root)
 	if code != 0 {
 		t.Fatal(code, out, errOut)
 	}
@@ -149,7 +152,7 @@ func TestInitRefusesToOverwriteAndPrintsDiffUnlessForced(t *testing.T) {
 	existing := "repositories:\n  - git@github.com:acme/old.git\n"
 	write(t, filepath.Join(ws, "workspace.yaml"), existing)
 
-	code, out, errOut := runInit("--root", root, "--workspace", ws)
+	code, out, errOut := runInit("-C", ws, "--root", root)
 	if code != 1 {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, out, errOut)
 	}
@@ -165,7 +168,7 @@ func TestInitRefusesToOverwriteAndPrintsDiffUnlessForced(t *testing.T) {
 		t.Fatal("workspace.yaml was overwritten without --force")
 	}
 
-	code, _, errOut = runInit("--root", root, "--workspace", ws, "--force")
+	code, _, errOut = runInit("-C", ws, "--root", root, "--force")
 	if code != 0 {
 		t.Fatal(code, errOut)
 	}
@@ -180,7 +183,7 @@ func TestInitFailsWhenNoUsableRepositoryIsFound(t *testing.T) {
 	write(t, filepath.Join(root, "notes", "README.md"), "not a repository")
 	initRepo(t, root, "remoteless", "")
 
-	code, out, errOut := runInit("--root", root, "--workspace", ws)
+	code, out, errOut := runInit("-C", ws, "--root", root)
 	if code != 1 {
 		t.Fatal(code, out, errOut)
 	}
@@ -209,24 +212,8 @@ func TestInitInsideARepositoryWritesItsOwnMap(t *testing.T) {
 	if strings.Join(cfg.RemoteURLs, "\n") != "git@github.com:acme/orders.git" {
 		t.Fatalf("got %q", cfg.RemoteURLs)
 	}
-	if code, out, errOut := runCLI([]string{"scan", "--workspace", ".atlas"}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"-C", ".atlas", "scan"}, ""); code != 0 {
 		t.Fatal(code, out, errOut)
-	}
-}
-
-func TestInitInsideARepositoryHonoursWorkspaceFlag(t *testing.T) {
-	repo := initRepo(t, t.TempDir(), "orders", "git@github.com:acme/orders.git")
-	ws := filepath.Join(t.TempDir(), "elsewhere")
-	t.Chdir(repo)
-
-	if code, out, errOut := runInit("--workspace", ws); code != 0 {
-		t.Fatal(code, out, errOut)
-	}
-	if _, err := os.Stat(filepath.Join(ws, "workspace.yaml")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".atlas")); err == nil {
-		t.Fatal(".atlas must not be written when --workspace is given")
 	}
 }
 

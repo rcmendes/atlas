@@ -161,7 +161,7 @@ func TestMapInitRemoteRepointsTheWorkspaceListEntry(t *testing.T) {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
 	bare := bareRemote(t)
-	if code, out, errOut := runCLI([]string{"map", "init", "--workspace", filepath.Join(home, ".atlas", "acme"), "--remote", bare, "--yes"}, ""); code != 0 {
+	if code, out, errOut := runCLI([]string{"-C", filepath.Join(home, ".atlas", "acme"), "map", "init", "--remote", bare, "--yes"}, ""); code != 0 {
 		t.Fatalf("map init, exit %d: %s %s", code, out, errOut)
 	}
 	// The remote is a local folder here, so it is listed as a file:// URL the skill clones.
