@@ -45,6 +45,11 @@ func TestWorkflowTemplate(t *testing.T) {
 	if id, sc := strings.Index(s, `git config user.email`), strings.Index(s, `-C "$home" scan`); id < 0 || id > sc {
 		t.Error("the git identity must be set before scanning")
 	}
+	// The read-only clone token must never reach global git config, where its insteadOf rewrite
+	// would also apply to the Map push.
+	if strings.Contains(s, "git config --global") || strings.Count(s, "git clone") != 1 || strings.Count(s, `clone "$url"`) != 2 {
+		t.Error("the clone token must be scoped to the clones through the clone function")
+	}
 	// The job commits only an In-Repository Map's folder; a dedicated Map only pushes.
 	publish := s[strings.Index(s, "name: Publish the Map"):]
 	if g, add := strings.Index(publish, `if [ "$MAP_HOME" != "." ]`), strings.Index(publish, "git commit"); g < 0 || add < g || strings.Index(publish, "fi\n") < add {

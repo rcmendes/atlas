@@ -29,5 +29,5 @@ Set `MAP_HOME` in the template to the Map folder (for example `.atlas`) and put 
 ## Setup
 
 1. Copy the template into the `.github/workflows/` of the repository that hosts the Map (the dedicated Map repository, or the product Repository for an in-Repository Map) and set `ATLAS_VERSION` to the Atlas release to install (a pinned tag, never `@latest`).
-2. Add secret `ATLAS_CLONE_TOKEN` (read access to every listed Repository) if any are private.
+2. Add secret `ATLAS_CLONE_TOKEN` (read access to every listed Repository) if any are private. The job uses it only to clone them; the Map push keeps the workflow's own token.
 3. Optionally add `ANTHROPIC_API_KEY`; if `enrichment.api_key_env` names another variable, rename it in the template's `env`.

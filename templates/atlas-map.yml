@@ -59,17 +59,23 @@ jobs:
       - name: Scan the Workspace
         run: |
           set -euo pipefail
-          if [ -n "$CLONE_TOKEN" ]; then
-            git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
-            git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
-          fi
+          # The clone token only reads the listed Repositories. It applies to these clones alone, never to
+          # global git config, so the Map push below keeps the workflow's own write token.
+          clone() {
+            if [ -n "$CLONE_TOKEN" ]; then
+              auth="https://x-access-token:${CLONE_TOKEN}@github.com/"
+              git -c url."$auth".insteadOf=https://github.com/ -c url."$auth".insteadOf=git@github.com: clone --quiet "$1" "$2"
+            else
+              git clone --quiet "$1" "$2"
+            fi
+          }
           home="$PWD/$MAP_HOME"
           if [ "$MAP_HOME" = "." ]; then
             # Dedicated Map repository: clone each listed Repository (default branch only) into a temporary
             # root. atlas repos parses workspace.yaml, so any git host or URL form works.
             root="$(mktemp -d)"
             atlas -C "$home" repos | while IFS= read -r url; do
-              git clone --quiet "$url" "$root/$(basename "$url" .git)"
+              clone "$url" "$root/$(basename "$url" .git)"
             done
             atlas -C "$home" scan --root "$root"
           else
@@ -83,7 +89,7 @@ jobs:
                 norm() { echo "$1" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#\.git$##'; }
                 [ "$(norm "$(git -C "$dest" remote get-url origin)")" = "$(norm "$url")" ] || { echo "$dest is not a clone of $url" >&2; exit 1; }
               else
-                git clone --quiet "$url" "$dest"
+                clone "$url" "$dest"
               fi
             done
             atlas -C "$home" scan
