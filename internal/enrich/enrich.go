@@ -140,10 +140,6 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err != nil {
 		return err
 	}
-	provider, err := newProvider(cfg.Enrichment)
-	if err != nil {
-		return err
-	}
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return ErrNoMap
@@ -153,7 +149,12 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err != nil {
 		return err
 	}
+	// The summary comes first, so a missing provider still shows what is pending.
 	summarize(stderr, pending, len(m.Units))
+	provider, err := newProvider(cfg.Enrichment)
+	if err != nil {
+		return err
+	}
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
 	var failed []string
 	wrote := 0
