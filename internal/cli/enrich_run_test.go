@@ -73,6 +73,19 @@ func TestEnrichRunWritesOnlyMissingAndStaleProfiles(t *testing.T) {
 	}
 }
 
+func TestEnrichRunPrintsThePendingSummaryEvenWithoutAProvider(t *testing.T) {
+	ws := scannedWS(t)
+	old := newProvider
+	newProvider = func(config.Enrichment) (ports.ProfileProvider, error) {
+		return nil, errors.New("no provider configured")
+	}
+	t.Cleanup(func() { newProvider = old })
+	code, _, errs := runEnrich(t, ws)
+	if code == 0 || !strings.Contains(errs, "1 of 1 Units pending (1 missing, 0 stale, 0 requested)") || !strings.Contains(errs, "no provider configured") {
+		t.Fatalf("exit %d, want the summary then the provider error:\n%s", code, errs)
+	}
+}
+
 func TestEnrichRunLogsStructuredEvents(t *testing.T) {
 	ws := scannedWS(t)
 	f := &fakeProvider{reply: `{"purpose":"Stores orders","capabilities":["Place orders"],"owningTeam":"team-sales","stack":["Rust"],"components":{}}`}
