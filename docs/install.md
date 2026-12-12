@@ -19,6 +19,8 @@ Environment overrides:
 curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | ATLAS_VERSION=v0.1.0 sh
 ```
 
+Running the script again upgrades Atlas. When an `atlas` skill is already installed, it also runs `atlas install`, so the skills match the new binary. A Workspace-specific skill from atlas v0.16 is left alone: migrate that machine with `atlas setup <folder of clones> --name <workspace>`, which lists the Workspace and then installs the current skill.
+
 If the install directory is not on PATH, the script says so. Add it permanently (the line depends on your shell), then verify:
 
 ```bash
@@ -27,7 +29,7 @@ atlas doctor
 
 ## Troubleshoot with Atlas doctor
 
-`atlas doctor` compares the directory holding the running binary with the PATH a login shell computes and prints the exact fix for zsh or bash when they disagree. It also checks the installed harness files, registered Map homes (including whether a resolvable remote contains the configured Workspace path) and Workspace scan state. For an in-Repository Map whose scan root can be inferred, or a local-only Map whose last scan recorded its `--root`, missing Repository clones are blocking failures; when Atlas cannot determine that root, doctor says so explicitly in a non-blocking warning instead of passing the check.
+`atlas doctor` compares the directory holding the running binary with the PATH a login shell computes and prints the exact fix for zsh or bash when they disagree. It also checks the installed harness files, including that they were written by the running Atlas version (each file records it; the fix is `atlas install`) and that none is the v0.16 Workspace-specific skill. It flags a v0.16 `~/.atlas/<name>/<name>` Map folder, which `atlas setup` moves up. It checks registered Map homes (including whether a resolvable remote contains the configured Workspace path) and Workspace scan state. For an in-Repository Map whose scan root can be inferred, or a local-only Map whose last scan recorded its `--root`, missing Repository clones are blocking failures; when Atlas cannot determine that root, doctor says so explicitly in a non-blocking warning instead of passing the check.
 
 ## Verify
 

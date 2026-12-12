@@ -29,6 +29,7 @@ func installChecks(env pathEnv, wsDirs []string) []checkResult {
 		toolCheck("gh", []string{"auth", "status"}, "run `gh auth login`; pull request history needs it", true),
 	}
 	out = append(out, harnessChecks(env.home)...)
+	out = append(out, legacyFolderChecks(env.home)...)
 	out = append(out, registryChecks(env.home)...)
 	if len(wsDirs) == 0 {
 		return append(out, checkResult{name: "Workspace", fix: "no Workspace in ~/.atlas/workspaces.yaml has its Map folder on this machine; run `atlas setup <root>`, or `atlas join <url|dir>` for a Map kept elsewhere"})
@@ -129,30 +130,83 @@ func remoteWorkspaceFolderProblem(home, wsPath string) string {
 	return ""
 }
 
-// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found
-// and carry no unrendered placeholder (what a hand-copied or half-written install leaves). The
-// files name no Map: where each Workspace lives is checked through the Workspace list.
+// harnessChecks verifies that the skill and /atlas-enrich command exist in every harness found,
+// carry no unrendered placeholder (what a hand-copied or half-written install leaves), were
+// written by this Atlas version, and are not the v0.16 Workspace-specific skill. The files name
+// no Map: where each Workspace lives is checked through the Workspace list.
 func harnessChecks(home string) []checkResult {
 	targets := harness.Targets(home)
 	if len(targets) == 0 {
 		return []checkResult{{name: "agent harness", fix: "no Claude Code, Codex or Devin folder found under " + home + "; install one, then run `atlas install`"}}
 	}
+	version, _ := buildinfo.Resolve()
 	var out []checkResult
 	for _, t := range targets {
-		res := checkResult{name: t.Name + " skill and /atlas-enrich", ok: true, detail: "installed"}
+		res := checkResult{name: t.Name + " skill and /atlas-enrich", ok: true, detail: "installed, atlas " + version}
 		for _, f := range t.Files {
-			body, err := os.ReadFile(f)
+			raw, err := os.ReadFile(f)
+			body := string(raw)
 			switch {
 			case err != nil:
 				res.ok, res.fix = false, f+" is missing; run `atlas install`"
-			case strings.Contains(string(body), "CHANGE-ME") || strings.Contains(string(body), "{{"):
+			case workspaceSpecificSkill(body) != "":
+				res.ok, res.fix = false, fmt.Sprintf("%s is the Workspace-specific skill of atlas v0.16 for Workspace %s; migrate with `atlas setup <folder of clones> --name %[2]s`, which lists the Workspace and installs the skill that finds every Workspace", f, workspaceSpecificSkill(body))
+			case strings.Contains(body, "CHANGE-ME") || strings.Contains(body, "{{"):
 				res.ok, res.fix = false, f+" still has a placeholder value; run `atlas install` again"
+			case harness.InstalledVersion(body) != version:
+				res.ok, res.fix = false, fmt.Sprintf("%s was written by %s, not this atlas %s; run `atlas install` to refresh the skills", f, writtenBy(harness.InstalledVersion(body)), version)
 			}
 			if !res.ok {
 				break
 			}
 		}
 		out = append(out, res)
+	}
+	return out
+}
+
+// workspaceSpecificSkill returns the Workspace a v0.16 skill file was rendered for, or "": that
+// skill baked a Config section naming the Workspace and its folder.
+func workspaceSpecificSkill(body string) string {
+	if !strings.Contains(body, "\n- Workspace folder: `") {
+		return ""
+	}
+	_, rest, ok := strings.Cut(body, "\n- Workspace: `")
+	if !ok {
+		return "(unnamed)"
+	}
+	name, _, _ := strings.Cut(rest, "`")
+	return name
+}
+
+func writtenBy(version string) string {
+	if version == "" {
+		return "an older atlas (no version stamp)"
+	}
+	return "atlas " + version
+}
+
+// legacyFolderChecks flags v0.16 Map folders, ~/.atlas/<name>/<name>, which atlas setup moves
+// up to ~/.atlas/<name> with their git history.
+func legacyFolderChecks(home string) []checkResult {
+	entries, err := os.ReadDir(filepath.Join(home, ".atlas"))
+	if err != nil {
+		return nil
+	}
+	var out []checkResult
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name, err := domain.WorkspaceNameFrom(e.Name())
+		if err != nil {
+			continue
+		}
+		legacy := domain.LegacyWorkspaceDir(home, name)
+		if _, err := os.Stat(filepath.Join(legacy, "workspace.yaml")); err != nil {
+			continue
+		}
+		out = append(out, checkResult{name: "Map folder " + legacy, fix: fmt.Sprintf("%s is the v0.16 Map folder layout; migrate with `atlas setup <folder of clones> --name %s`, which moves it to %s with its git history", legacy, name, domain.DefaultWorkspaceDir(home, name))})
 	}
 	return out
 }

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/rcmendes/atlas/internal/buildinfo"
 )
 
 //go:embed assets/*.md
@@ -45,15 +47,49 @@ func Keys() []string {
 	return keys
 }
 
+// stampPrefix starts the line that records which Atlas version wrote an installed file, so
+// doctor can tell skill files left behind by an older binary.
+const stampPrefix = "<!-- atlas-version: "
+
+// stamp puts the version line right after the frontmatter, which harnesses need first.
+func stamp(body []byte, version string) []byte {
+	line := stampPrefix + version + " -->\n"
+	s := string(body)
+	if strings.HasPrefix(s, "---\n") {
+		if end := strings.Index(s[4:], "\n---\n"); end >= 0 {
+			cut := 4 + end + len("\n---\n")
+			return []byte(s[:cut] + line + s[cut:])
+		}
+	}
+	return []byte(line + s)
+}
+
+// InstalledVersion returns the Atlas version recorded in an installed file, or "" when the
+// file has no stamp (written before v0.17, or by hand).
+func InstalledVersion(body string) string {
+	i := strings.Index(body, stampPrefix)
+	if i < 0 {
+		return ""
+	}
+	rest := body[i+len(stampPrefix):]
+	end := strings.Index(rest, " -->")
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
 // Install writes the skill and command into every selected harness found under home and
-// returns the files written. An empty only selects every harness; otherwise only the named
-// Keys are considered, and an unknown key is an error. The files name no Workspace: the skill
-// finds the Map from the checkout or through the Workspace list (ADR-0010).
+// returns the files written, each stamped with this binary's version. An empty only selects
+// every harness; otherwise only the named Keys are considered, and an unknown key is an error.
+// The files name no Workspace: the skill finds the Map from the checkout or through the
+// Workspace list (ADR-0010).
 func Install(home string, only []string) ([]string, error) {
 	selected, err := selectFound(home, only)
 	if err != nil {
 		return nil, err
 	}
+	version, _ := buildinfo.Resolve()
 	var written []string
 	for _, h := range selected {
 		for path, asset := range h.files(home) {
@@ -64,7 +100,7 @@ func Install(home string, only []string) ([]string, error) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return written, err
 			}
-			if err := os.WriteFile(path, body, 0o644); err != nil {
+			if err := os.WriteFile(path, stamp(body, version), 0o644); err != nil {
 				return written, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, path)
