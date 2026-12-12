@@ -200,3 +200,27 @@ func TestSetupStoppedByAMissingCloneStillListsTheMovedMapAndInstallsTheSkill(t *
 		t.Error("the v0.16 skill still points at the moved folder")
 	}
 }
+
+func TestSetupRefusesToWriteIntoAMapThisMachineJoined(t *testing.T) {
+	home := setupHome(t)
+	root := setupRoot(t)
+	// `atlas install --map` cloned the team's Map to ~/.atlas/acme and listed it without a scan root.
+	joined := filepath.Join(home, ".atlas", "acme")
+	write(t, filepath.Join(joined, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	git(t, filepath.Dir(joined), "init", "-q", "-b", "main", joined)
+	git(t, joined, "remote", "add", "origin", "git@github.com:acme/map.git")
+	git(t, joined, "add", ".")
+	git(t, joined, "commit", "-q", "-m", "team Map")
+	write(t, filepath.Join(home, ".atlas", "workspaces.yaml"), "workspaces:\n  - name: acme\n    home: git@github.com:acme/map.git\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n")
+
+	code, _, errOut := runCLI([]string{"setup", root, "--yes"}, "")
+	if code == 0 || !strings.Contains(errOut, "joined") || !strings.Contains(errOut, "--name") {
+		t.Fatalf("setup over a joined Map should refuse with a --name hint, exit %d: %s", code, errOut)
+	}
+	if got := git(t, joined, "log", "--format=%s"); got != "team Map" {
+		t.Errorf("the joined Map changed: %q", got)
+	}
+	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--name", "acme-mine"}, ""); code != 0 {
+		t.Fatalf("--name should set up a Map of your own, exit %d: %s %s", code, out, errOut)
+	}
+}
