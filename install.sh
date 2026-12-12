@@ -57,6 +57,22 @@ chmod +x "$PREFIX/atlas"
 echo "install: atlas installed to $PREFIX/atlas"
 "$PREFIX/atlas" version 2>/dev/null || true
 
+# Refresh the skills an earlier atlas installed, so they match this binary. A v0.16
+# Workspace-specific skill is left for `atlas setup` to migrate: overwriting it before the
+# Workspace is listed would leave agents without a Map.
+found="" v016=""
+for f in "$HOME/.claude/skills/atlas/SKILL.md" "$HOME/.agents/skills/atlas/SKILL.md" "$HOME/.config/devin/skills/atlas/SKILL.md"; do
+	[ -f "$f" ] || continue
+	found=1
+	if grep -q -- '- Workspace folder: `' "$f"; then v016=1; fi
+done
+if [ -n "$v016" ]; then
+	echo "install: an atlas v0.16 Workspace-specific skill is installed; migrate with: atlas setup <folder of clones> --name <workspace>"
+elif [ -n "$found" ]; then
+	echo "install: refreshing the installed atlas skills"
+	"$PREFIX/atlas" install || echo "install: warning: atlas install failed; run it yourself" >&2
+fi
+
 case ":$PATH:" in
 *":$PREFIX:"*) ;;
 *)

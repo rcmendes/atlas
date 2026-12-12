@@ -577,3 +577,56 @@ func runDoctorOn(t *testing.T, home, dir string) (string, error) {
 	listWorkspace(t, home, healthyEntry(home), registryEntry{Name: "target", Home: dir, Path: "."})
 	return runDoctor(t, "target")
 }
+
+func TestDoctorFailsWhenTheSkillWasWrittenByAnotherAtlasVersion(t *testing.T) {
+	home, _ := healthy(t, "")
+	skill := filepath.Join(home, ".claude/skills/atlas/SKILL.md")
+	body, _ := os.ReadFile(skill)
+	version := harness.InstalledVersion(string(body))
+	if version == "" {
+		t.Fatal("atlas install should stamp the skill with its version")
+	}
+	old := strings.Replace(string(body), "atlas-version: "+version+" ", "atlas-version: v0.0.1 ", 1)
+	if err := os.WriteFile(skill, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t)
+	if err == nil || !strings.Contains(out, "written by atlas v0.0.1") || !strings.Contains(out, "run `atlas install`") {
+		t.Errorf("want a version mismatch pointing at atlas install, got %v\n%s", err, out)
+	}
+	// A skill installed before the stamp existed is stale too.
+	unstamped := strings.Replace(old, "<!-- atlas-version: v0.0.1 -->\n", "", 1)
+	if err := os.WriteFile(skill, []byte(unstamped), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runDoctor(t); err == nil || !strings.Contains(out, "no version stamp") {
+		t.Errorf("want an unstamped-skill failure, got %v\n%s", err, out)
+	}
+}
+
+func TestDoctorPointsAV016MachineAtAtlasSetup(t *testing.T) {
+	home, _ := healthy(t, "")
+	// The v0.16 skill baked the Workspace into a Config section.
+	skill := filepath.Join(home, ".claude/skills/atlas/SKILL.md")
+	v016 := "---\nname: atlas\n---\n\n# Atlas\n\n## Config\n\n- Map repository: none (local-only)\n- Workspace: `shop`\n- Workspace folder: `" + home + "/.atlas/shop/shop`\n"
+	if err := os.WriteFile(skill, []byte(v016), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The v0.16 Map folder layout, ~/.atlas/<name>/<name>.
+	legacy := filepath.Join(home, ".atlas", "shop", "shop")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/shop.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t)
+	if err == nil {
+		t.Fatalf("want failure, got pass:\n%s", out)
+	}
+	for _, want := range []string{"Workspace-specific skill of atlas v0.16 for Workspace shop", legacy + " is the v0.16 Map folder layout", "atlas setup <folder of clones> --name shop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}

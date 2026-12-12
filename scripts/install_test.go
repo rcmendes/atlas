@@ -63,7 +63,7 @@ func fakeTarball(t *testing.T) []byte {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	bin := []byte("#!/bin/sh\necho atlas v0.1.0\n")
+	bin := []byte("#!/bin/sh\necho \"atlas v0.1.0 ran with: $*\"\n")
 	if err := tw.WriteHeader(&tar.Header{Name: "atlas", Mode: 0o755, Size: int64(len(bin))}); err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +224,40 @@ func TestInstallScriptPrintsTheExactProfileLineForTheShell(t *testing.T) {
 		if !strings.Contains(out, want) || !strings.Contains(out, profile) {
 			t.Errorf("%s: want %q into %s, got\n%s", shell, want, profile, out)
 		}
+	}
+}
+
+// An upgrade refreshes the skills the previous atlas installed, so they match the new binary;
+// a v0.16 Workspace-specific skill is left for atlas setup, which lists the Workspace first.
+func TestInstallScriptRefreshesInstalledSkills(t *testing.T) {
+	release := t.TempDir()
+	bin := fakeWeb(t, release, []string{"darwin_arm64"})
+	for name, tc := range map[string]struct{ skill, want, not string }{
+		"none":      {"", "", "ran with: install"},
+		"installed": {"---\nname: atlas\n---\n", "ran with: install", "migrate"},
+		"v0.16":     {"## Config\n\n- Workspace: `shop`\n- Workspace folder: `/x`\n", "atlas setup <folder of clones>", "ran with: install"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if tc.skill != "" {
+				dir := filepath.Join(home, ".claude", "skills", "atlas")
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(tc.skill), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := runInstall(t, bin, "FAKE_OS=Darwin", "FAKE_MACHINE=arm64", "HOME="+home)
+			if err != nil {
+				t.Fatalf("install failed: %v\n%s", err, out)
+			}
+			if tc.want != "" && !strings.Contains(out, tc.want) {
+				t.Errorf("want %q in\n%s", tc.want, out)
+			}
+			if strings.Contains(out, tc.not) {
+				t.Errorf("unexpected %q in\n%s", tc.not, out)
+			}
+		})
 	}
 }
