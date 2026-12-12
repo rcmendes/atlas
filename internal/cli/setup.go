@@ -137,10 +137,8 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 	if scanErr != nil {
 		return scanFailureError{err: scanErr, summary: summary}
 	}
-	if maprepo.IsRepo(ws) {
-		if _, err := maprepo.CommitScanOutput(ws); err != nil {
-			return err
-		}
+	if _, err := maprepo.CommitDedicated(ws, scanCommitMessage); err != nil {
+		return err
 	}
 	if published == "" {
 		if err := ensureMapRepo(ws, stdout); err != nil {

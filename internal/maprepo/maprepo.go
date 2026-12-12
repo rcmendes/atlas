@@ -3,7 +3,6 @@
 package maprepo
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,8 +34,22 @@ func hasCommits(dir string) bool {
 	return err == nil
 }
 
+// identity returns git flags for a fallback author when dir's git config names none, so a
+// commit never fails on a machine without one while a configured identity (CI's bot, the user) wins.
+func identity(dir string) []string {
+	name, _ := git(dir, "config", "user.name")
+	email, _ := git(dir, "config", "user.email")
+	if name != "" && email != "" {
+		return nil
+	}
+	return []string{"-c", "user.name=atlas", "-c", "user.email=atlas@localhost"}
+}
+
+func commit(dir string, args ...string) (string, error) {
+	return git(dir, append(identity(dir), append([]string{"commit", "-q"}, args...)...)...)
+}
+
 // CommitAll commits every change under dir and returns whether a commit was created.
-// Commits carry a local identity so they never depend on the machine's git config.
 func CommitAll(dir, message string) (bool, error) {
 	if _, err := git(dir, "add", "-A"); err != nil {
 		return false, err
@@ -44,7 +57,7 @@ func CommitAll(dir, message string) (bool, error) {
 	if out, err := git(dir, "diff", "--cached", "--quiet"); err == nil && out == "" {
 		return false, nil
 	}
-	_, err := git(dir, "-c", "user.name=atlas", "-c", "user.email=atlas@localhost", "commit", "-q", "-m", message)
+	_, err := commit(dir, "-m", message)
 	return err == nil, err
 }
 
@@ -64,7 +77,7 @@ func EnsureRepo(dir string) (initialized bool, err error) {
 		if _, err := git(dir, "add", "-A"); err != nil {
 			return initialized, err
 		}
-		if _, err := git(dir, "-c", "user.name=atlas", "-c", "user.email=atlas@localhost", "commit", "-q", "--allow-empty", "-m", "Initial Map"); err != nil {
+		if _, err := commit(dir, "--allow-empty", "-m", "Initial Map"); err != nil {
 			return initialized, err
 		}
 	}
@@ -129,15 +142,30 @@ func ReadScanRoot(dir string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// ErrNoRepo is returned when committing scan output outside a git repository.
-var ErrNoRepo = errors.New("the Map folder is not a git repository; run atlas setup again to make it one")
+// IsDedicated reports whether dir is the root of its own git repository: a dedicated Map
+// repository, which holds nothing but the Map. An In-Repository Map's folder, or a folder inside
+// some other repository (a dotfiles home), is not.
+func IsDedicated(dir string) bool {
+	return IsRepo(dir) && sameDir(TopLevel(dir), dir)
+}
 
-// CommitScanOutput commits the Map the scan just wrote when the Workspace folder is a git repository.
-func CommitScanOutput(dir string) (bool, error) {
-	if !IsRepo(dir) {
-		return false, ErrNoRepo
+func sameDir(a, b string) bool {
+	clean := func(p string) string {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			p = resolved
+		}
+		return filepath.Clean(p)
 	}
-	return CommitAll(dir, "atlas scan: refresh the Map")
+	return clean(a) == clean(b)
+}
+
+// CommitDedicated commits everything in a dedicated Map repository and reports whether a commit
+// was made. Any other folder is left alone: Atlas never commits into a repository it does not own.
+func CommitDedicated(dir, message string) (bool, error) {
+	if !IsDedicated(dir) {
+		return false, nil
+	}
+	return CommitAll(dir, message)
 }
 
 // HeadSHA reads the tip commit, for messages and tests.

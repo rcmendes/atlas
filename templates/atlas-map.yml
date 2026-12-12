@@ -1,16 +1,17 @@
 # Atlas Map workflow template. Copy to .github/workflows/atlas-map.yml in the Repository that hosts the Map,
 # and set MAP_HOME below. Two setups:
 #
-# 1. Dedicated Map repository (default, MAP_HOME: "."): the Workspace folder itself is the git root,
-#    with workspace.yaml at that root. A repository holding several Workspace folders also works: every
-#    immediate child with a workspace.yaml is scanned. Listed Repositories are cloned into a temporary root.
+# 1. Dedicated Map repository (default, MAP_HOME: "."): the repository holds one Workspace, with workspace.yaml
+#    at its root. Listed Repositories are cloned into a temporary root. atlas scan and atlas enrich commit
+#    their own output there, so the job only pushes.
 #
 # 2. In-Repository Map (MAP_HOME: ".atlas", or whatever folder you chose): the Map is a folder at the root of
 #    a Repository of the Workspace, holding that Workspace's files directly (workspace.yaml, INDEX.md, units/,
 #    repositories/, domains/, map.json). The job runs in that host Repository's CI. It checks the host out,
 #    clones the other Repositories listed in workspace.yaml beside it, scans in the Map folder (atlas -C
 #    <Map folder> scan: Atlas derives the root from the host's parent folder), and commits only the Map folder
-#    to the default branch with "[skip ci]" so the commit does not trigger more CI.
+#    to the default branch with "[skip ci]" so the commit does not trigger more CI. Atlas never commits into
+#    the host itself.
 #
 # Either way, a run with no fact changes makes no commit.
 name: atlas-map
@@ -50,21 +51,32 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/rcmendes/atlas/main/install.sh | ATLAS_VERSION="$ATLAS_VERSION" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Scan each Workspace
+      - name: Set the git identity
+        # Before scanning: in a dedicated Map repository atlas scan and atlas enrich commit with it.
+        run: |
+          git config user.name "atlas[bot]"
+          git config user.email "atlas@users.noreply.github.com"
+      - name: Scan the Workspace
         run: |
           set -euo pipefail
           if [ -n "$CLONE_TOKEN" ]; then
             git config --global url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "https://github.com/"
             git config --global --add url."https://x-access-token:${CLONE_TOKEN}@github.com/".insteadOf "git@github.com:"
           fi
-          atlas=atlas
           home="$PWD/$MAP_HOME"
-          enrich() { if [ -n "$ANTHROPIC_API_KEY" ]; then "$atlas" -C "$1" enrich; fi; }
-          if [ "$MAP_HOME" != "." ]; then
+          if [ "$MAP_HOME" = "." ]; then
+            # Dedicated Map repository: clone each listed Repository (default branch only) into a temporary
+            # root. atlas repos parses workspace.yaml, so any git host or URL form works.
+            root="$(mktemp -d)"
+            atlas -C "$home" repos | while IFS= read -r url; do
+              git clone --quiet "$url" "$root/$(basename "$url" .git)"
+            done
+            atlas -C "$home" scan --root "$root"
+          else
             # In-Repository Map: the host is checked out as $PWD; clone its siblings next to it.
             # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.
             root="$(dirname "$PWD")"
-            "$atlas" -C "$home" repos | while IFS= read -r url; do
+            atlas -C "$home" repos | while IFS= read -r url; do
               dest="$root/$(basename "$url" .git)"
               if [ -d "$dest" ]; then
                 # Same remote ignoring scheme, user and .git; otherwise a different repository sits there.
@@ -74,37 +86,15 @@ jobs:
                 git clone --quiet "$url" "$dest"
               fi
             done
-            "$atlas" -C "$home" scan
-            enrich "$home"
-            exit 0
+            atlas -C "$home" scan
           fi
-          scan_workspace() {
-            dir="$1"
-            root="$(mktemp -d)"
-            # Default branch only: a plain clone checks out the remote's default branch.
-            # atlas repos parses workspace.yaml, so any git host or URL form works.
-            "$atlas" -C "$dir" repos | while IFS= read -r url; do
-              git clone --quiet "$url" "$root/$(basename "$url" .git)"
-            done
-            "$atlas" -C "$dir" scan --root "$root"
-            enrich "$dir"
-          }
-          if [ -f "$home/workspace.yaml" ]; then
-            # Canonical dedicated Map: the Workspace folder itself is the repository root.
-            scan_workspace "$home"
-          else
-            # Multi-Workspace Map home: scan each immediate child holding a workspace.yaml.
-            for ws in "$home"/*/workspace.yaml; do
-              [ -e "$ws" ] || continue
-              scan_workspace "$(dirname "$ws")"
-            done
-          fi
-      - name: Commit the Map
+          if [ -n "$ANTHROPIC_API_KEY" ]; then atlas -C "$home" enrich; fi
+      - name: Publish the Map
         if: github.ref_name == github.event.repository.default_branch
         run: |
-          git config user.name "atlas[bot]"
-          git config user.email "atlas@users.noreply.github.com"
-          msg="Update Map"
-          [ "$MAP_HOME" = "." ] || msg="Update Map [skip ci]"
-          git add -A -- "$MAP_HOME"
-          git diff --cached --quiet || { git commit -m "$msg"; git push; }
+          if [ "$MAP_HOME" != "." ]; then
+            # In-Repository Map: Atlas leaves the host's commits to it, so commit only the Map folder here.
+            git add -A -- "$MAP_HOME"
+            git diff --cached --quiet || git commit -m "Update Map [skip ci]"
+          fi
+          git push
