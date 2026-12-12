@@ -122,11 +122,11 @@ func TestGitDependencyKeepsURLTagAndRenamedPackage(t *testing.T) {
 }
 
 func TestVendoredManifestsAreSkipped(t *testing.T) {
-	got, err := cargo.Extractor{}.Extract(view(map[string]string{
+	got, err := cargo.Extractor{}.Extract(ports.Filtered(view(map[string]string{
 		"target/pkg/Cargo.toml":     "[package]\nname = \"built\"\n",
 		"vendor/dep/Cargo.toml":     "[package]\nname = \"vendored\"\n",
 		"node_modules/x/Cargo.toml": "[package]\nname = \"nm\"\n",
-	}), nil)
+	}), nil), nil)
 	if err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}

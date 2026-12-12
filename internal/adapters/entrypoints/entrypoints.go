@@ -48,9 +48,6 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 	}
 	has := func(p string) bool { _, ok := v.Read(p); return ok }
 	for _, file := range v.Files() {
-		if ports.Vendored(file) {
-			continue
-		}
 		dir, base := path.Dir(file), path.Base(file)
 		if dir == "." {
 			dir = ""

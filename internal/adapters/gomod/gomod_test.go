@@ -96,11 +96,11 @@ func TestNoGoModYieldsNothing(t *testing.T) {
 }
 
 func TestVendoredModulesAreSkipped(t *testing.T) {
-	got, err := gomod.Extractor{}.Extract(view(map[string]string{
+	got, err := gomod.Extractor{}.Extract(ports.Filtered(view(map[string]string{
 		"vendor/x/go.mod":       "module example.com/acme/x\n",
 		"node_modules/y/go.mod": "module example.com/acme/y\n",
 		"target/z/go.mod":       "module example.com/acme/z\n",
-	}), nil)
+	}), nil), nil)
 	if err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}

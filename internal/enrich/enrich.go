@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/config"
@@ -48,9 +49,13 @@ func Pending(ws string, sel Selection, stdout, stderr io.Writer, log *slog.Logge
 	}
 	summarize(stderr, units, len(m.Units))
 	out := struct {
-		Units    []pendingUnit         `json:"units"`
-		Glossary []domain.GlossaryTerm `json:"glossary"`
-	}{Units: units, Glossary: m.Glossary()}
+		Units     []pendingUnit         `json:"units"`
+		DocsDrift []docsDrift           `json:"docsDrift"`
+		Glossary  []domain.GlossaryTerm `json:"glossary"`
+	}{Units: units, DocsDrift: docsDrifts(m), Glossary: m.Glossary()}
+	if len(out.DocsDrift) > 0 {
+		fmt.Fprintf(stderr, "%d Unit profiles were written before their Repository's Root docs changed (docsDrift; optional, not stale)\n", len(out.DocsDrift))
+	}
 	log.Info("enrich pending", "workspace", ws, "units", len(out.Units))
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
@@ -110,7 +115,7 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 	if i < 0 {
 		return fmt.Errorf("unknown unit %q: not in the Map", key)
 	}
-	if err := applyProfileJSON(&m.Units[i], stdin, core.GlossaryHash(m.Glossary())); err != nil {
+	if err := applyProfileJSON(&m.Units[i], stdin, core.GlossaryHash(m.Glossary()), docHashesOf(m, m.Units[i])); err != nil {
 		return err
 	}
 	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
@@ -121,7 +126,7 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
-func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string) error {
+func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string, docHashes map[string]string) error {
 	var p domain.UnitProfile
 	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
@@ -131,7 +136,53 @@ func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string) error 
 	if err := core.ApplyProfile(u, p, glossaryHash); err != nil {
 		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
 	}
+	u.Profile.DocHashes = docHashes
 	return nil
+}
+
+// docHashesOf is the current Root docs hashes of the Unit's Repository.
+func docHashesOf(m mapwriter.Map, u core.MapUnit) map[string]string {
+	for _, r := range m.Repositories {
+		if r.Name == u.Repository {
+			return r.DocHashes
+		}
+	}
+	return nil
+}
+
+// docsDrift is a Unit whose profile was written before its Repository's Root docs changed: a hint, never a stale reason.
+type docsDrift struct {
+	Unit       domain.UnitKey        `json:"unit"`
+	Repository domain.RepositoryName `json:"repository"`
+	Changed    []string              `json:"changed"`
+}
+
+// docsDrifts lists Units with a stored Unit profile whose recorded Root docs hashes differ from the Repository's current
+// ones. A profile with no recorded hashes (written before they existed, or in a Repository with no Root docs) gets no hint.
+func docsDrifts(m mapwriter.Map) []docsDrift {
+	out := []docsDrift{}
+	for _, u := range m.Units {
+		if u.Profile == nil || u.Profile.Provenance == domain.Descriptor || len(u.Profile.DocHashes) == 0 {
+			continue
+		}
+		cur := docHashesOf(m, u)
+		var changed []string
+		for f, h := range u.Profile.DocHashes {
+			if cur[f] != h {
+				changed = append(changed, f)
+			}
+		}
+		for f := range cur {
+			if _, ok := u.Profile.DocHashes[f]; !ok {
+				changed = append(changed, f)
+			}
+		}
+		if len(changed) > 0 {
+			sort.Strings(changed)
+			out = append(out, docsDrift{Unit: u.Key, Repository: u.Repository, Changed: changed})
+		}
+	}
+	return out
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
@@ -167,7 +218,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		if err == nil {
 			for i := range m.Units {
 				if m.Units[i].Key == pu.Key {
-					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw), core.GlossaryHash(glossary))
+					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw), core.GlossaryHash(glossary), docHashesOf(m, m.Units[i]))
 				}
 			}
 		}

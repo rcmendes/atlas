@@ -85,8 +85,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			continue
 		}
 		ex := cfg.Exclude
-		if rel, ok := mapFolderIn(dir, wsDir); ok {
-			ex = append(slices.Clone(cfg.Exclude), rel)
+		mapFolder, _ := mapFolderIn(dir, wsDir)
+		if mapFolder != "" {
+			ex = append(slices.Clone(cfg.Exclude), mapFolder)
 		}
 		view, err := deps.OpenRepository(dir, name, ex)
 		if err != nil {
@@ -100,7 +101,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		}
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
+		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
 			areas = append(areas, deps.ReadProductAreas(view)...)
@@ -197,6 +198,31 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil
+}
+
+// skippedGroups lists, sorted, each folder or exclude entry that hid at least one of files, with its rule.
+// The Map's own folder is not reported: it is Atlas's output, not something a maintainer excluded.
+func skippedGroups(files, exclude []string, mapFolder string) []core.SkippedGroup {
+	seen := map[core.SkippedGroup]bool{}
+	var out []core.SkippedGroup
+	for _, f := range files {
+		m, ok := ports.SkipMatch(f, exclude)
+		if !ok || (mapFolder != "" && m.Rule == ports.RuleExclude && m.Group == mapFolder) {
+			continue
+		}
+		g := core.SkippedGroup{Path: m.Group, Rule: m.Rule}
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return out[i].Rule < out[j].Rule
+	})
+	return out
 }
 
 // zeroUnitReason explains an open Repository that yielded no Unit. Exclusion wins over recognition:

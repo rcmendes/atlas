@@ -124,7 +124,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 	var out []domain.UnitFact
 	seen := map[domain.UnitKey]bool{}
 	for _, file := range v.Files() {
-		if isCompose(file) && !ports.Vendored(file) {
+		if isCompose(file) {
 			fs, _ := compose(v, file, prior)
 			out = append(out, fs...)
 			continue

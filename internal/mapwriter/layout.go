@@ -69,6 +69,12 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 		for _, d := range r.Docs {
 			fmt.Fprintf(&b, "- Docs: %s\n", d)
 		}
+		if len(r.Skipped) > 0 {
+			b.WriteString("\n## Skipped path groups\n\n")
+			for _, g := range r.Skipped {
+				fmt.Fprintf(&b, "- `%s` (%s)\n", g.Path, g.Rule)
+			}
+		}
 		b.WriteString("\n## Units\n\n")
 		for _, u := range held {
 			fmt.Fprintf(&b, "- [%s](../units/%s) (%s)\n", u.DisplayName, UnitFile(u.Key), u.Kind)
