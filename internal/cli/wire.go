@@ -16,6 +16,7 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/gitrepo"
 	"github.com/rcmendes/atlas/internal/adapters/glossary"
 	"github.com/rcmendes/atlas/internal/adapters/gomod"
+	"github.com/rcmendes/atlas/internal/adapters/graphql"
 	"github.com/rcmendes/atlas/internal/adapters/httpuse"
 	"github.com/rcmendes/atlas/internal/adapters/npm"
 	"github.com/rcmendes/atlas/internal/adapters/openapi"
@@ -32,7 +33,7 @@ import (
 
 // extractors is a variable so tests can add a second Extractor; scanDeps sorts them by stage.
 var extractors = func() []ports.Extractor {
-	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
+	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, graphql.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
 }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.

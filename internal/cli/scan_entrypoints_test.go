@@ -60,3 +60,41 @@ func TestScanListsOpenAPIOperationsAsEntryPoints(t *testing.T) {
 		t.Error("two scans of the same SHAs differ")
 	}
 }
+
+func TestScanListsGraphQLRootFieldsAndNeverDescriptions(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, "schema.graphql"), "# SECRETCOMMENT\ntype Query {\n  \"SECRETDESC\"\n  order: Int\n  orders: Int\n}\ntype Mutation { createOrder: Int }\ntype Subscription { placed: Int }\nextend type Query { me: Int }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "gql")
+	if code, out, errOut := scanCLI(root, ws); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	if strings.Contains(string(raw), "SECRET") {
+		t.Error("description or comment reached the Map")
+	}
+	var m struct {
+		Units []struct {
+			Interfaces  []struct{ Kind, Name string }
+			EntryPoints []struct {
+				Name      string
+				Interface struct{ Kind, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	var names []string
+	for _, e := range m.Units[0].EntryPoints {
+		if e.Interface.Kind != "GraphQL" {
+			t.Errorf("%+v", e)
+		}
+		names = append(names, e.Name)
+	}
+	if strings.Join(names, ",") != "Mutation.createOrder,Query.me,Query.order,Query.orders,Subscription.placed" {
+		t.Fatalf("%v", names)
+	}
+}
