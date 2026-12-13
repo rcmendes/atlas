@@ -18,6 +18,8 @@ type StoredProfile struct {
 	Stale       bool              `json:"stale,omitempty"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
 	TreeHash    string            `json:"treeHash,omitempty"`
+	// FingerprintVersion is the form of fingerprint() the profile was written with; 0 on profiles that predate it.
+	FingerprintVersion int `json:"fingerprintVersion,omitempty"`
 	// GlossaryHash is GlossaryHash(terms) when the profile was written; empty on profiles stored before it existed.
 	GlossaryHash string `json:"glossaryHash,omitempty"`
 	// StaleReason is "glossary changed" when only the glossary made the profile stale; empty otherwise.
@@ -35,6 +37,10 @@ func GlossaryHash(terms []domain.GlossaryTerm) string {
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:8])
 }
+
+// fingerprintVersion changes whenever fingerprint() takes in more facts, so profiles written under an older form go
+// stale once even when their tree is unchanged. Version 1: contract Entry points.
+const fingerprintVersion = 1
 
 // fingerprint hashes what a Unit profile depends on: Components, Interfaces and dependencies by name.
 // Pins, SHAs and file contents are left out, so edits that leave these alone do not change it.
@@ -116,7 +122,7 @@ func CarryProfiles(prev, units []MapUnit, glossaryHash string) {
 		sp := *p.Profile
 		// An unknown tree ("") cannot prove the files are unchanged, so only the fingerprint decides.
 		treeSame := sp.TreeHash != "" && sp.TreeHash == u.TreeHash
-		sp.Stale = !treeSame && sp.Fingerprint != u.Fingerprint
+		sp.Stale = sp.Fingerprint != u.Fingerprint && (!treeSame || sp.FingerprintVersion != fingerprintVersion)
 		sp.StaleReason = ""
 		// A profile stored without a glossary hash predates it; it is not made stale by the glossary.
 		if !sp.Stale && sp.GlossaryHash != "" && sp.GlossaryHash != glossaryHash {
@@ -169,6 +175,6 @@ func ApplyProfile(u *MapUnit, p domain.UnitProfile, glossaryHash string) error {
 		sort.Strings(problems)
 		return fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
-	u.Profile = &StoredProfile{UnitProfile: p, Provenance: domain.Inferred, Fingerprint: u.Fingerprint, TreeHash: u.TreeHash, GlossaryHash: glossaryHash}
+	u.Profile = &StoredProfile{UnitProfile: p, Provenance: domain.Inferred, Fingerprint: u.Fingerprint, FingerprintVersion: fingerprintVersion, TreeHash: u.TreeHash, GlossaryHash: glossaryHash}
 	return nil
 }
