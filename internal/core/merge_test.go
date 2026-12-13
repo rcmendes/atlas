@@ -283,3 +283,29 @@ func TestExternalSystemReadsOlderStringFormat(t *testing.T) {
 		t.Fatal(err, u.ExternalSystems)
 	}
 }
+
+// gRPC and GraphQL Interfaces are listed on their Unit and never resolve host or name based Calls.
+func TestMergeKeepsGRPCAndGraphQLInterfacesOutOfRelationships(t *testing.T) {
+	prov := fact("acme/orders", domain.Extracted, "grpc", "orders", domain.Service)
+	prov.Provides = []domain.Interface{
+		{Kind: domain.GRPC, Name: "orders.v1.OrderService", BaseHosts: []domain.Host{"orders.internal"}, Provenance: domain.Extracted},
+		{Kind: domain.GraphQL, Name: "schema.graphql", Provenance: domain.Extracted},
+	}
+	prov.EntryPoints = []domain.EntryPoint{{Kind: domain.OperationEntry, Name: "orders.v1.OrderService/Create",
+		Interface: &domain.InterfaceRef{Kind: domain.GRPC, Name: "orders.v1.OrderService"}}}
+	caller := fact("acme/web", domain.Extracted, "httpuse", "web", domain.App)
+	caller.Uses = []domain.InterfaceUse{{Kind: domain.HostUse, Name: "orders.internal"}}
+	got := core.MergeFacts([]domain.UnitFact{prov, caller}, core.Classifier{})
+	for _, u := range got {
+		switch u.Key {
+		case "acme/orders":
+			if len(u.Interfaces) != 2 || len(u.EntryPoints) != 1 {
+				t.Errorf("orders: %+v", u)
+			}
+		case "acme/web":
+			if len(u.Calls) != 0 {
+				t.Errorf("web called a non-HTTP Interface: %+v", u.Calls)
+			}
+		}
+	}
+}
