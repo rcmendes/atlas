@@ -35,6 +35,8 @@ type Source struct {
 	SHA        string         `json:"sha"`
 	Extractor  string         `json:"extractor"`
 	Location   string         `json:"location"`
+	// Line is the 1-based line of the fact inside Location, when the Extractor knows it.
+	Line int `json:"line,omitempty"`
 }
 
 // Component is a named part inside a Unit, keyed by the Unit key plus its path inside the Unit.
@@ -69,6 +71,9 @@ type RequirementEntry struct {
 	Commits []string          `json:"commits"`
 	// PullRequests are the numbers of the citing pull requests (Commits then holds their merge commits alongside any direct commits).
 	PullRequests []int `json:"pullRequests,omitempty"`
+	// URL opens the tracker item; Hint is the title of the first pull request that cites the Requirement.
+	URL  string `json:"url,omitempty"`
+	Hint string `json:"hint,omitempty"`
 }
 
 // Commit is one default-branch commit: its full message and the repository paths it changed.
@@ -142,7 +147,9 @@ type Bundle struct {
 type InterfaceKind string
 
 const (
-	HTTP InterfaceKind = "HTTP"
+	HTTP    InterfaceKind = "HTTP"
+	GRPC    InterfaceKind = "gRPC"
+	GraphQL InterfaceKind = "GraphQL"
 	// Package is a published package name (crate, module, npm or pub package) a Unit provides.
 	Package InterfaceKind = "package"
 )
@@ -180,6 +187,8 @@ const (
 	ExportedAPIEntry EntryPointKind = "exported-api"
 	// CommandEntry is a CLI command or subcommand.
 	CommandEntry EntryPointKind = "command"
+	// OperationEntry is one operation of an API contract; the Interface kind says the protocol.
+	OperationEntry EntryPointKind = "operation"
 )
 
 // EntryPoint is a place where control or data enters a Unit or Component from outside
@@ -189,6 +198,16 @@ type EntryPoint struct {
 	Kind      EntryPointKind `json:"kind"`
 	Name      string         `json:"name"`
 	Source    Source         `json:"source"`
+	// Interface is the Interface a contract operation belongs to; empty for entry points that belong to none.
+	Interface *InterfaceRef `json:"interface,omitempty"`
+	// URL opens the entry point's file at the scanned SHA; empty when the Repository host gives no links.
+	URL string `json:"url,omitempty"`
+}
+
+// InterfaceRef names an Interface by kind and name.
+type InterfaceRef struct {
+	Kind InterfaceKind `json:"kind"`
+	Name string        `json:"name"`
 }
 
 // InterfaceUse is a Unit referring to an HTTP Interface by env var name or base-URL host; InfraVarUse records
