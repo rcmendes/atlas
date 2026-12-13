@@ -284,11 +284,13 @@
   // Entry points sit under their Interface; those with none (CLI commands) go in a Commands group. Long groups start collapsed.
   const GROUP_OPEN_MAX = 8;
   const isWeb = (url) => /^https?:\/\//i.test(url || '');
+  // Anchors only for http(s): a crafted URL such as javascript: never becomes a link.
+  const webLink = (url, child) => (isWeb(url) ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, child) : child);
   function entryRow(e) {
-    const name = h('code', {}, e.name);
-    // Anchors only for http(s): a crafted URL such as javascript: never becomes a link.
-    return h('li', { class: 'ep' }, isWeb(e.url) ? h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, name) : name);
+    return h('li', { class: 'ep' }, webLink(e.url, h('code', {}, e.name)));
   }
+  // A Requirement links to its tracker item; the pull request hint follows as plain text.
+  const requirementRow = (r) => h('li', { class: 'req' }, [webLink(r.url, h('code', {}, r.id)), r.hint ? ` · ${r.hint}` : null].filter(Boolean));
   function entryPointGroups(u) {
     const groups = new Map();
     for (const e of u.entryPoints || []) {
@@ -347,7 +349,7 @@
       ...section('Topics', (u.publishesConsumes || []).map((x) => [x.name, prov(x.provenance)])),
       ...section('External systems', (u.externalSystems || []).map((x) => [x.name, h('span', { class: 'sub' }, '  ' + (x.via || []).join(', ')), prov(x.provenance)])),
       (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), h('ul', {}, u.externalLibraries.map((l) => h('li', {}, l.name + (l.pin ? ' @ ' + l.pin : ''))))) : null,
-      (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map((r) => h('li', {}, [r.id, r.title].filter(Boolean).join(' · ') || JSON.stringify(r))))) : null].filter(Boolean));
+      (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map(requirementRow))) : null].filter(Boolean));
   }
 
   // ---- wiring ----

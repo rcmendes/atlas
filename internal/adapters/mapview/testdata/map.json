@@ -381,6 +381,15 @@
      "commits": [
       "b2"
      ]
+    },
+    {
+     "id": "LED-3",
+     "source": "pull_request",
+     "commits": [
+      "c3"
+     ],
+     "url": "javascript:alert(1)",
+     "hint": "<img src=x onerror=alert(1)>"
     }
    ],
    "calls": [],
