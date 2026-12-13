@@ -31,7 +31,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)
-		if !ok {
+		if !ok || ports.UsedContract(prior, unit.UnitKey, file) {
 			continue
 		}
 		raw, _ := v.Read(file)

@@ -96,3 +96,55 @@ func TestScanListsProtoMethodsAsEntryPoints(t *testing.T) {
 		t.Fatalf("%d %+v", grpcs, u.EntryPoints)
 	}
 }
+
+func TestScanDescriptorEntryPointsAndUses(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, ".atlas.yaml"), "units:\n  - path: \"\"\n    entry_points:\n      - {name: orders sync, path: cmd/sync.go, line: 12}\n      - {name: orders gc, path: cmd/gc.go}\n    uses: [vendor/pay/openapi.yaml, vendor/pay/pay.proto]\n")
+	write(t, filepath.Join(repo, "openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n")
+	write(t, filepath.Join(repo, "vendor/pay/openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Pay API\npaths:\n  /pay:\n    get: {}\n")
+	write(t, filepath.Join(repo, "vendor/pay/pay.proto"), "package pay;\nservice P { rpc Charge(X) returns (X); }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "x")
+	git(t, repo, "remote", "add", "origin", "https://github.com/org/orders.git")
+	if code, out, errOut := scanCLI(root, ws); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Interfaces  []struct{ Kind, Name string }
+			EntryPoints []struct {
+				Kind, Name, URL string
+				Interface       *struct{ Kind, Name string }
+				Source          struct{ Location string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	u := m.Units[0]
+	var cmds, ops int
+	for _, e := range u.EntryPoints {
+		switch e.Kind {
+		case "command":
+			cmds++
+			if e.Interface != nil || !strings.HasPrefix(e.URL, "https://github.com/org/orders/blob/") || strings.HasPrefix(e.Source.Location, "vendor") {
+				t.Errorf("%+v", e)
+			}
+		case "operation":
+			ops++
+			if e.Source.Location != "openapi.yaml" {
+				t.Errorf("used contract gave an Entry point: %+v", e)
+			}
+		}
+	}
+	if cmds != 2 || ops != 1 || len(u.Interfaces) != 2 || u.Interfaces[1].Name != "Orders API" {
+		t.Fatalf("cmds=%d ops=%d %+v", cmds, ops, u)
+	}
+	if !strings.Contains(string(raw), "vendor/pay/pay.proto") {
+		t.Error("used contract is not recorded as a use")
+	}
+}
