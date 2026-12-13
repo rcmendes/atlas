@@ -1,0 +1,106 @@
+package graphql_test
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rcmendes/atlas/internal/adapters/graphql"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/testutil"
+)
+
+var prior = []domain.UnitFact{{
+	UnitKey: "acme/orders", DisplayName: "orders", Kind: domain.Service, Provenance: domain.Extracted,
+	Source:     domain.Source{Repository: "acme/orders"},
+	Components: []domain.Component{{Key: "acme/orders#api", Path: "api"}},
+}}
+
+const schema = `# the root
+"""Block description with type Query { fake: Int }"""
+type Query {
+  "one order"
+  order(id: ID!, opts: [String!] = ["a", "b"]): Order @deprecated(reason: "x { y }")
+  orders: [Order!]!
+}
+
+type Mutation {
+  createOrder(input: NewOrder!): Order
+}
+
+type Subscription { orderPlaced: Order }
+
+type Order { id: ID! secret: String }
+
+extend type Query {
+  # comment
+  me: User
+}
+`
+
+func TestRootFieldsBecomeEntryPointsUnderGraphQLInterface(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/orders", Rev: "abc", Tree: map[string]string{"api/schema.graphql": schema}}
+	got, err := graphql.Extractor{}.Extract(v, prior)
+	if err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+	in := got[0].Provides
+	if len(in) != 1 || in[0].Kind != domain.GraphQL || in[0].Name != "api/schema.graphql" {
+		t.Fatalf("%+v", in)
+	}
+	type row struct {
+		name string
+		line int
+	}
+	var rows []row
+	for _, e := range got[0].EntryPoints {
+		if e.Kind != domain.OperationEntry || e.Component != "acme/orders#api" || e.Source.Location != "api/schema.graphql" ||
+			e.Interface == nil || *e.Interface != (domain.InterfaceRef{Kind: domain.GraphQL, Name: "api/schema.graphql"}) {
+			t.Fatalf("%+v", e)
+		}
+		rows = append(rows, row{e.Name, e.Source.Line})
+	}
+	want := []row{{"Query.order", 5}, {"Query.orders", 6}, {"Mutation.createOrder", 10}, {"Subscription.orderPlaced", 13}, {"Query.me", 19}}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("%v", rows)
+	}
+}
+
+func TestSchemaWithNoRootFieldsDefinesNoInterface(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/orders", Tree: map[string]string{
+		"a.graphql": "type Order { id: ID! }\ntype Query\n",
+		"b.gql":     "# only a comment\n",
+	}}
+	got, err := graphql.Extractor{}.Extract(v, prior)
+	if err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestMalformedSchemaIsSkippedWithAWarningNamingIt(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/orders", Tree: map[string]string{
+		"bad.graphql": "type Query { a: Int ",
+		"ok.graphql":  "type Query { a: Int }",
+	}}
+	got, err := graphql.Extractor{}.Extract(v, prior)
+	var w ports.Warnings
+	if !errors.As(err, &w) || len(w) != 1 || !strings.Contains(w[0], "bad.graphql") {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].EntryPoints) != 1 {
+		t.Fatalf("scan should go on: %+v", got)
+	}
+}
+
+func TestContractListedUnderUsesIsNotProvided(t *testing.T) {
+	p := append([]domain.UnitFact{}, prior...)
+	p = append(p, domain.UnitFact{UnitKey: "acme/orders", Provenance: domain.Descriptor,
+		Uses: []domain.InterfaceUse{{Kind: domain.ContractUse, Name: "api/schema.graphql"}}})
+	v := testutil.FileTree{Repo: "acme/orders", Tree: map[string]string{"api/schema.graphql": schema, "api/other.graphql": "type Query { a: Int }"}}
+	got, err := graphql.Extractor{}.Extract(v, p)
+	if err != nil || len(got) != 1 || got[0].Provides[0].Name != "api/other.graphql" {
+		t.Fatal(got, err)
+	}
+}
