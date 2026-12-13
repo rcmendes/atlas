@@ -121,7 +121,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 					if pr.FilesTruncated {
 						truncated++
 					}
-					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number}}, ex)...)
+					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
 				}
 				viaPR++
 			} else {

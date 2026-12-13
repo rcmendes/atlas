@@ -83,6 +83,8 @@ type Commit struct {
 	Files   []string
 	// PR is the pull request number when this change is a merged pull request's description (0 for a plain commit).
 	PR int
+	// PRTitle is that pull request's title (empty for a plain commit).
+	PRTitle string
 }
 
 type DependencyKind string

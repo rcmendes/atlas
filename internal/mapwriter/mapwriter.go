@@ -258,7 +258,12 @@ func reqList(rs []domain.RequirementEntry) string {
 		if r.URL != "" {
 			id = fmt.Sprintf("[%s](%s)", id, r.URL)
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s %s)", id, r.Source, refs))
+		part := fmt.Sprintf("%s (%s %s)", id, r.Source, refs)
+		if r.Hint != "" {
+			// The title is untrusted text: a double-backtick code span keeps it from reading as markdown.
+			part += " — `` " + strings.Join(strings.Fields(r.Hint), " ") + " ``"
+		}
+		parts = append(parts, part)
 	}
 	if len(parts) == 0 {
 		return ""
