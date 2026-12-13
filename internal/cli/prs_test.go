@@ -141,3 +141,31 @@ func TestTruncatedPullRequestFilesMarkHistoryPartial(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestRequirementHintIsTheCitingPullRequestTitle(t *testing.T) {
+	root, ws := prFixture(t)
+	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{
+		"acme/orders": {{Number: 12, Title: "REQ-5 Add `export`", MergeSHA: "m1", Files: []string{"src/x.rs"}}},
+	})()
+	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct{ Requirements []struct{ ID, Hint string } }
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	hints := map[string]string{}
+	for _, r := range m.Units[0].Requirements {
+		hints[r.ID] = r.Hint
+	}
+	if hints["REQ-5"] != "REQ-5 Add `export`" || hints["REQ-9"] != "" {
+		t.Fatalf("hints %v\n%s", hints, raw)
+	}
+	md, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	if !strings.Contains(string(md), "REQ-5 (pull_request #12 m1) — `` REQ-5 Add `export` ``") {
+		t.Fatalf("markdown lacks hint:\n%s", md)
+	}
+}
