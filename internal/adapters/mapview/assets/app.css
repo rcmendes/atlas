@@ -124,3 +124,14 @@ th, td { padding: 14px 16px; overflow-wrap: anywhere; }
 details.warnbox { margin: 20px 0 0; }
 .warnbox summary { color: var(--warn); font-weight: 500; }
 .warnbox[open] summary { margin-bottom: 12px; }
+
+/* Entry points: one collapsible group per Interface. */
+.drawer .eps { margin: 4px 0; }
+.drawer .eps summary { display: flex; align-items: center; gap: 4px; min-height: 24px; color: var(--ink); }
+.drawer .eps .chip { margin-left: 0; }
+.drawer .ep-name { overflow-wrap: anywhere; font: 12px ui-monospace, monospace; }
+.drawer .ep-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.drawer .eps ul { margin: 2px 0 6px 12px; border-left: 1px solid var(--line); padding-left: 8px; }
+.drawer .ep code { font-size: 12px; overflow-wrap: anywhere; }
+.drawer .ep a { color: var(--focus); text-decoration: none; }
+.drawer .ep a:hover { text-decoration: underline; }
