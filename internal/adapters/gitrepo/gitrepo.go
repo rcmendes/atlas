@@ -78,7 +78,13 @@ func Open(dir string, name domain.RepositoryName, exclude []string) (*Repository
 func (r *Repository) Name() domain.RepositoryName { return r.name }
 func (r *Repository) SHA() string                 { return r.sha }
 func (r *Repository) DefaultBranch() string       { return r.defaultBranch }
-func (r *Repository) Files() []string             { return r.files }
+
+// Remote is the origin URL from git config, possibly with credentials; "" when there is none.
+func (r *Repository) Remote() string {
+	u, _ := git(r.dir, "config", "--get", "remote.origin.url")
+	return u
+}
+func (r *Repository) Files() []string { return r.files }
 func (r *Repository) Read(p string) ([]byte, bool) {
 	if !r.set[p] {
 		return nil, false
