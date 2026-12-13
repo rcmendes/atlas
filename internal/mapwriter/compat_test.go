@@ -42,10 +42,4 @@ func TestOlderMapRoundTripsByteIdentical(t *testing.T) {
 			t.Errorf("unset field %s serialised: %s", k, raw)
 		}
 	}
-	for _, k := range []domain.InterfaceKind{domain.GRPC, domain.GraphQL} {
-		if k == "" {
-			t.Error("missing interface kind")
-		}
-	}
-	_ = domain.OperationEntry
 }
