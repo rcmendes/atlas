@@ -102,3 +102,11 @@ func TestMalformedContractIsSkippedWithAWarningNamingIt(t *testing.T) {
 		t.Fatalf("scan should go on: %+v", got)
 	}
 }
+
+func TestVendoredOpenAPIIsSkipped(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/billing", Tree: map[string]string{"vendor/x/openapi.yaml": "openapi: 3.0.0\ninfo:\n  title: X\n"}}
+	got, err := openapi.Extractor{}.Extract(v, prior)
+	if err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}

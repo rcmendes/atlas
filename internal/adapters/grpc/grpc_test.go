@@ -90,3 +90,11 @@ func TestMalformedProtoIsSkippedWithAWarning(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestVendoredProtoIsSkipped(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/orders", Tree: map[string]string{"node_modules/x/o.proto": twoServices}}
+	got, err := grpc.Extractor{}.Extract(v, prior)
+	if err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
