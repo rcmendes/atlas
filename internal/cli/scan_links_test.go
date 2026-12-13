@@ -83,3 +83,26 @@ func TestScanNeverPublishesRemoteCredentials(t *testing.T) {
 		t.Error("a credential reached the Map")
 	}
 }
+
+func TestUnitPageLinksEntryPointsToTheirFile(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "api")
+	git(t, repo, "remote", "add", "origin", "https://github.com/acme/orders.git")
+	sha := git(t, repo, "rev-parse", "HEAD")
+	if code, out, errOut := scanCLI(root, ws); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	pages, _ := filepath.Glob(filepath.Join(ws, "units", "*.md"))
+	var all string
+	for _, p := range pages {
+		b, _ := os.ReadFile(p)
+		all += string(b)
+	}
+	want := "- `GET /orders` ([openapi.yaml:6](https://github.com/acme/orders/blob/" + sha + "/openapi.yaml#L6))"
+	if !strings.Contains(all, "### HTTP `Orders API`") || !strings.Contains(all, want) {
+		t.Fatalf("want %q in\n%s", want, all)
+	}
+}

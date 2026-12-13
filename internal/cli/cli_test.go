@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -989,5 +990,51 @@ func TestEntryPointsRenderOnUnitPageAndInMapJSON(t *testing.T) {
 		!strings.Contains(string(page), "route `GET /orders`") ||
 		!strings.Contains(string(page), "handler `BillingHandler`") {
 		t.Fatal(string(page))
+	}
+}
+
+type groupedEntryExtractor struct{}
+
+func (groupedEntryExtractor) Name() string       { return "grouped" }
+func (groupedEntryExtractor) Stage() ports.Stage { return ports.Surface }
+func (groupedEntryExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	src := func(line int) domain.Source {
+		return domain.Source{Repository: v.Name(), SHA: v.SHA(), Extractor: "grouped", Location: "api.yaml", Line: line}
+	}
+	ref := &domain.InterfaceRef{Kind: domain.HTTP, Name: "Orders API"}
+	eps := []domain.EntryPoint{{Kind: domain.CommandEntry, Name: "orders serve", Source: src(0), URL: "https://github.com/o/r/blob/s/cli.go"}}
+	for i := 0; i < 300; i++ {
+		eps = append(eps, domain.EntryPoint{Kind: domain.OperationEntry, Name: fmt.Sprintf("GET /o%d", i), Source: src(i + 1), Interface: ref, URL: fmt.Sprintf("https://github.com/o/r/blob/s/api.yaml#L%d", i+1)})
+	}
+	eps = append(eps, domain.EntryPoint{Kind: domain.OperationEntry, Name: "<img src=x> `x` [a](http://evil)", Source: src(9), Interface: ref})
+	return []domain.UnitFact{{UnitKey: "acme/orders", DisplayName: "orders-api", Kind: domain.Service, Provenance: domain.Extracted, Source: src(0), EntryPoints: eps}}, nil
+}
+
+func TestUnitPageGroupsEntryPointsUnderTheirInterface(t *testing.T) {
+	defer cli.WithExtractors(groupedEntryExtractor{})()
+	root, ws, _ := fixture(t)
+	if code, err := atlas(root, ws); code != 0 {
+		t.Fatal(code, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+	page := string(raw)
+	i := strings.Index(page, "## Entry points")
+	if i < 0 {
+		t.Fatal(page)
+	}
+	sec := page[i:]
+	if j := strings.Index(sec[3:], "\n## "); j >= 0 {
+		sec = sec[:j+3]
+	}
+	for _, want := range []string{"### HTTP `Orders API`", "### Commands", "- `GET /o299` (`api.yaml:300`)", "- `orders serve` (`api.yaml`)", "- ``<img src=x> `x` [a](http://evil)`` (`api.yaml:9`)"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("missing %q in\n%s", want, sec)
+		}
+	}
+	if n := strings.Count(sec, "- `GET /o"); n != 300 {
+		t.Errorf("%d operation lines, want 300", n)
+	}
+	if strings.Index(sec, "### Commands") < strings.Index(sec, "- `GET /o299`") {
+		t.Error("commands group must follow the Interface groups")
 	}
 }
