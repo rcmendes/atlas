@@ -47,6 +47,8 @@ type RepositorySummary struct {
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
+	// EntryPoints counts contract Entry points by Interface kind.
+	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
 	Enrichment core.Enrichment
 }
@@ -102,6 +104,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
 		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view)}
+		if rm, ok := view.(ports.Remoter); ok {
+			repo.WebBase = core.WebBase(rm.Remote())
+		}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
 			areas = append(areas, deps.ReadProductAreas(view)...)
@@ -166,7 +171,25 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		terms = append(terms, r.Glossary...)
 	}
 	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
+	core.LinkEntryPoints(units, repos)
 	summary.Repositories = rows
+	summary.EntryPoints = map[domain.InterfaceKind]int{}
+	unlinked := map[domain.RepositoryName]bool{}
+	for _, u := range units {
+		for _, e := range u.EntryPoints {
+			if e.Interface != nil {
+				summary.EntryPoints[e.Interface.Kind]++
+			}
+			if e.URL == "" {
+				unlinked[u.Repository] = true
+			}
+		}
+	}
+	for name := range unlinked {
+		const note = "no links (unknown host or no remote)"
+		log.Info("entry points have no links", "repository", name, "problem", note)
+		rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, note)
+	}
 	summary.Enrichment = cfg.Enrichment
 	for _, u := range units {
 		i, ok := rowOf[u.Repository]

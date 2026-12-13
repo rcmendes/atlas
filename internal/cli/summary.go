@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -42,6 +43,14 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", r.Name, r.Units, r.Components, warnings)
 	}
 	tw.Flush()
+	var kinds []string
+	for k, n := range s.EntryPoints {
+		kinds = append(kinds, fmt.Sprintf("%d %s", n, k))
+	}
+	sort.Strings(kinds)
+	if len(kinds) > 0 {
+		fmt.Fprintf(w, "Entry points: %s.\n", strings.Join(kinds, ", "))
+	}
 	need := fmt.Sprintf("%d Units lack a Unit profile", s.UnitsMissingProfile)
 	if s.UnitsMissingProfile == 1 {
 		need = "1 Unit lacks a Unit profile"

@@ -76,6 +76,11 @@ func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (d
 	return best, found
 }
 
+// Remoter is implemented by views that know their origin remote URL.
+type Remoter interface {
+	Remote() string
+}
+
 // CommitHistory is implemented by views that can list default-branch commits (newest first).
 type CommitHistory interface {
 	Commits() ([]domain.Commit, error)
