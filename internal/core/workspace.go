@@ -16,6 +16,8 @@ type Workspace struct {
 	InternalPrefixes, InternalOrgs []string
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
 	RequirementPattern *regexp.Regexp
+	// RequirementURL is an http(s) template with one {id}; empty leaves Requirements as plain IDs.
+	RequirementURL string
 	// Exclude lists Repository-relative paths (prefixes or path.Match globs) Atlas never maps, in every Repository.
 	Exclude     []string
 	Conventions []domain.ConventionRule

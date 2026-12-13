@@ -225,3 +225,48 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		}
 	})
 }
+
+func TestScanLinksRequirementsThroughTheTemplate(t *testing.T) {
+	for _, tc := range []struct{ yaml, wantURL string }{
+		{"  url: https://tracker.example/browse/{id}\n", "https://tracker.example/browse/PAY-1"},
+		{"", ""},
+	} {
+		root := t.TempDir()
+		repo := filepath.Join(root, "orders")
+		git(t, root, "init", "-q", "-b", "main", repo)
+		git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+		write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+		write(t, filepath.Join(repo, "src/lib.rs"), "")
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", "PAY-1 init")
+		ws := filepath.Join(repo, ".atlas")
+		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'PAY-[0-9]+'\n"+tc.yaml)
+		if code, _, errOut := runCLI([]string{"-C", ws, "scan"}, ""); code != 0 {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Units []struct{ Requirements []struct{ ID, URL string } }
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 || len(m.Units[0].Requirements) != 1 {
+			t.Fatalf("%v\n%s", err, raw)
+		}
+		if r := m.Units[0].Requirements[0]; r.ID != "PAY-1" || r.URL != tc.wantURL {
+			t.Fatalf("%+v, want url %q", r, tc.wantURL)
+		}
+		md, err := os.ReadFile(filepath.Join(ws, "units", "acme__orders.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "- PAY-1 ("
+		if tc.wantURL != "" {
+			want = "- [PAY-1](" + tc.wantURL + ") ("
+		}
+		if !strings.Contains(string(md), want) {
+			t.Fatalf("markdown lacks %q:\n%s", want, md)
+		}
+	}
+}

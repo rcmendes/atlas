@@ -254,7 +254,11 @@ func reqList(rs []domain.RequirementEntry) string {
 		for _, n := range r.PullRequests {
 			refs = fmt.Sprintf("#%d ", n) + refs
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, refs))
+		id := string(r.ID)
+		if r.URL != "" {
+			id = fmt.Sprintf("[%s](%s)", id, r.URL)
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s %s)", id, r.Source, refs))
 	}
 	if len(parts) == 0 {
 		return ""
