@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -30,15 +31,28 @@ type doc struct {
 
 func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
 	var out []domain.UnitFact
+	var warns ports.Warnings
 	for _, file := range v.Files() {
 		if !ports.IsOpenAPIDoc(file) {
 			continue
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)
+		if !ok {
+			continue // outside any Unit
+		}
 		raw, _ := v.Read(file)
+		var root yaml.Node
 		var d doc
-		if !ok || yaml.Unmarshal(raw, &d) != nil || (d.OpenAPI == "" && d.Swagger == "") {
-			continue // not a valid document, or outside any Unit
+		err := yaml.Unmarshal(raw, &root)
+		if err == nil && root.Kind != 0 {
+			err = root.Decode(&d)
+		}
+		if err != nil {
+			warns = append(warns, fmt.Sprintf("%s: skipped, malformed contract: %v", file, err))
+			continue
+		}
+		if d.OpenAPI == "" && d.Swagger == "" {
+			continue // not an OpenAPI document
 		}
 		src := ports.Source(v, "openapi", file)
 		name := strings.TrimSpace(d.Info.Title)
@@ -55,13 +69,55 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 				hosts = append(hosts, h)
 			}
 		}
-		out = append(out, domain.UnitFact{
+		f := domain.UnitFact{
 			UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: unit.Kind,
 			Provenance: domain.Extracted, Source: src,
 			Provides: []domain.Interface{{Kind: domain.HTTP, Name: name, BaseHosts: hosts, Provenance: domain.Extracted, Source: src}},
-		})
+		}
+		comp := ports.ComponentOf(prior, unit.UnitKey, unit.Path, file)
+		ref := &domain.InterfaceRef{Kind: domain.HTTP, Name: name}
+		for _, o := range operations(&root) {
+			s := src
+			s.Line = o.line
+			f.EntryPoints = append(f.EntryPoints, domain.EntryPoint{Component: comp, Kind: domain.OperationEntry, Name: o.name, Source: s, Interface: ref})
+		}
+		out = append(out, f)
+	}
+	if len(warns) > 0 {
+		return out, warns
 	}
 	return out, nil
+}
+
+type operation struct {
+	name string
+	line int
+}
+
+var methods = map[string]bool{"get": true, "put": true, "post": true, "delete": true, "options": true, "head": true, "patch": true, "trace": true}
+
+// operations lists method plus path for each entry under `paths`, in file order. Only keys are read, never descriptions.
+func operations(root *yaml.Node) []operation {
+	n := root
+	if n.Kind == yaml.DocumentNode && len(n.Content) > 0 {
+		n = n.Content[0]
+	}
+	var out []operation
+	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value != "paths" || n.Content[i+1].Kind != yaml.MappingNode {
+			continue
+		}
+		paths := n.Content[i+1].Content
+		for j := 0; j+1 < len(paths); j += 2 {
+			item := paths[j+1]
+			for k := 0; item.Kind == yaml.MappingNode && k+1 < len(item.Content); k += 2 {
+				if m := item.Content[k]; methods[strings.ToLower(m.Value)] {
+					out = append(out, operation{strings.ToUpper(m.Value) + " " + paths[j].Value, m.Line})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // hostOf takes a server URL or bare host; relative and templated servers have no usable host.
