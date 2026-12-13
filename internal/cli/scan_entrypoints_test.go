@@ -1,0 +1,62 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestScanListsOpenAPIOperationsAsEntryPoints(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[workspace]\nmembers = [\"crates/api\"]\n\n[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, "crates/api/Cargo.toml"), "[package]\nname = \"orders-http\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, "crates/api/openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n    post: {}\n  /orders/{id}:\n    get: {}\n")
+	write(t, filepath.Join(repo, "bad/openapi.json"), "{ not json: [")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "api")
+
+	code, out, errOut := scanCLI(root, ws)
+	if code != 0 || !strings.Contains(errOut+out, "bad/openapi.json") {
+		t.Fatalf("exit %d, want a warning naming the malformed file:\n%s%s", code, out, errOut)
+	}
+	first, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Interfaces  []struct{ Kind, Name string }
+			EntryPoints []struct {
+				Component, Kind, Name string
+				Source                struct {
+					Location string
+					Line     int
+				}
+				Interface struct{ Kind, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal(first, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(first))
+	}
+	u := m.Units[0]
+	if len(u.Interfaces) != 3 || u.Interfaces[2].Kind != "HTTP" || u.Interfaces[2].Name != "Orders API" || len(u.EntryPoints) != 3 {
+		t.Fatalf("%+v", u)
+	}
+	for i, want := range []struct {
+		name string
+		line int
+	}{{"GET /orders", 6}, {"POST /orders", 7}, {"GET /orders/{id}", 9}} {
+		e := u.EntryPoints[i]
+		if e.Kind != "operation" || e.Name != want.name || e.Source.Line != want.line || e.Source.Location != "crates/api/openapi.yaml" ||
+			e.Interface.Kind != "HTTP" || e.Interface.Name != "Orders API" || e.Component != "acme/orders/crates/api" {
+			t.Errorf("%d: %+v", i, e)
+		}
+	}
+	if code, _, _ := scanCLI(root, ws); code != 0 {
+		t.Fatal(code)
+	}
+	if second, _ := os.ReadFile(filepath.Join(ws, "map.json")); string(first) != string(second) {
+		t.Error("two scans of the same SHAs differ")
+	}
+}

@@ -57,6 +57,12 @@ type Extractor interface {
 	Extract(view RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error)
 }
 
+// Warnings is returned by an Extractor next to its facts when it skipped some input (a malformed file):
+// the scan keeps the facts, logs each message and shows it in the summary.
+type Warnings []string
+
+func (w Warnings) Error() string { return strings.Join(w, "; ") }
+
 // UnitOf finds the Unit of repo in prior whose folder holds file: the one with the longest path.
 func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (domain.UnitFact, bool) {
 	var best domain.UnitFact
@@ -120,4 +126,22 @@ func IsOpenAPIDoc(file string) bool {
 func IsDockerfile(file string) bool {
 	b := path.Base(file)
 	return b == "Dockerfile" || strings.HasPrefix(b, "Dockerfile.") || strings.HasSuffix(b, ".Dockerfile")
+}
+
+// ComponentOf is the key of the Component of unit whose folder holds file (the longest match), or "" when the Unit itself holds it.
+// Component paths in prior are relative to the Unit folder.
+func ComponentOf(prior []domain.UnitFact, unit domain.UnitKey, unitPath, file string) domain.ComponentKey {
+	rel := strings.TrimPrefix(strings.TrimPrefix(file, unitPath), "/")
+	var best domain.Component
+	for _, f := range prior {
+		if f.UnitKey != unit {
+			continue
+		}
+		for _, c := range f.Components {
+			if c.Path != "" && strings.HasPrefix(rel, c.Path+"/") && len(c.Path) > len(best.Path) {
+				best = c
+			}
+		}
+	}
+	return best.Key
 }

@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -136,6 +137,14 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		filtered := ports.Filtered(view, ex)
 		for _, x := range xs {
 			fx, err := x.Extract(filtered, facts)
+			var warns ports.Warnings
+			if errors.As(err, &warns) {
+				for _, w := range warns {
+					log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
+				}
+				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, warns...)
+				err = nil
+			}
 			if err != nil {
 				return Summary{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 			}
