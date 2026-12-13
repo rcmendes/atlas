@@ -29,7 +29,11 @@ func WebBase(remote string) string {
 	if p == "" {
 		return ""
 	}
-	return "https://" + host + "/" + p
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return "https://" + host + "/" + strings.Join(segs, "/")
 }
 
 // FileURL is the link to a file (and line, when line > 0) at sha in the host's own syntax; "" when base is empty.
