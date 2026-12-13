@@ -43,6 +43,10 @@ type probeResult struct {
 	Plain     []string `json:"plain"`
 	Imgs      int      `json:"imgs"`
 	XSSAsText bool     `json:"xssAsText"`
+	Reqs      []struct {
+		Text, Anchor, Rel, Target string
+	} `json:"reqs"`
+	HintImgs int `json:"hintImgs"`
 }
 
 func TestDrawerEntryPointsInBrowser(t *testing.T) {
@@ -79,6 +83,8 @@ func TestDrawerEntryPointsInBrowser(t *testing.T) {
 	  const anchors = [...d.querySelectorAll('.ep a')].map(a => ({Text: a.textContent, Rel: a.rel, Target: a.target}));
 	  const plain = [...d.querySelectorAll('.ep')].filter(li => !li.querySelector('a')).map(li => li.textContent);
 	  return {groups, anchors, plain, imgs: d.querySelectorAll('img').length,
+	    reqs: [...d.querySelectorAll('li.req')].map(li => { const a = li.querySelector('a'); return {Text: li.textContent, Anchor: a ? a.textContent : '', Rel: a ? a.rel : '', Target: a ? a.target : ''}; }),
+	    hintImgs: d.querySelectorAll('li.req img').length,
 	    xssAsText: [...d.querySelectorAll('.ep code')].some(c => c.textContent === '<img src=x onerror=alert(1)>')};
 	})()`
 	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank")); err != nil { // starts the browser, which a timeout must not wrap
@@ -142,5 +148,18 @@ func TestDrawerEntryPointsInBrowser(t *testing.T) {
 	}
 	if !got.XSSAsText || got.Imgs != 0 {
 		t.Errorf("hostile operation name rendered as markup: asText=%v imgs=%d", got.XSSAsText, got.Imgs)
+	}
+	reqs := map[string][4]string{}
+	for _, r := range got.Reqs {
+		reqs[r.Text] = [4]string{r.Anchor, r.Rel, r.Target}
+	}
+	if r := reqs["LED-1 · Add invoice export"]; r != [4]string{"LED-1", "noopener noreferrer", "_blank"} {
+		t.Errorf("linked Requirement with hint = %v; all = %v", r, got.Reqs)
+	}
+	if r, ok := reqs["LED-2"]; !ok || r[0] != "" {
+		t.Errorf("Requirement without URL or hint should be plain text; all = %v", got.Reqs)
+	}
+	if r, ok := reqs["LED-3 · <img src=x onerror=alert(1)>"]; !ok || r[0] != "" || got.HintImgs != 0 {
+		t.Errorf("javascript: URL or hostile hint mishandled; all = %v imgs=%d", got.Reqs, got.HintImgs)
 	}
 }
