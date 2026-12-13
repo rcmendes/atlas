@@ -47,7 +47,7 @@ type RepositorySummary struct {
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
-	// EntryPoints counts contract Entry points by Interface kind.
+	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
 	Enrichment core.Enrichment
@@ -179,6 +179,8 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		for _, e := range u.EntryPoints {
 			if e.Interface != nil {
 				summary.EntryPoints[e.Interface.Kind]++
+			} else if e.Kind == domain.CommandEntry {
+				summary.EntryPoints["command"]++
 			}
 			if e.URL == "" {
 				unlinked[u.Repository] = true
