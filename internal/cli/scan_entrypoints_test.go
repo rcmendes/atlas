@@ -94,7 +94,7 @@ func TestScanListsGraphQLRootFieldsAndNeverDescriptions(t *testing.T) {
 		}
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, ",") != "Mutation.createOrder,Query.me,Query.order,Query.orders,Subscription.placed" {
+	if strings.Join(names, ",") != "Query.order,Query.orders,Mutation.createOrder,Subscription.placed,Query.me" {
 		t.Fatalf("%v", names)
 	}
 }
