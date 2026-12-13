@@ -61,6 +61,42 @@ func TestScanListsOpenAPIOperationsAsEntryPoints(t *testing.T) {
 	}
 }
 
+func TestScanListsProtoMethodsAsEntryPoints(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
+	write(t, filepath.Join(repo, "orders.proto"), "package orders.v1;\n// rpc Secret(A) returns (A);\nservice S1 { rpc A(X) returns (X); rpc B(X) returns (X); }\nservice S2 { rpc C(X) returns (X); }\n")
+	write(t, filepath.Join(repo, "types.proto"), "message X {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "proto")
+	if code, out, errOut := scanCLI(root, ws); code != 0 {
+		t.Fatal(code, out, errOut)
+	}
+	raw, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	var m struct {
+		Units []struct {
+			Interfaces  []struct{ Kind, Name string }
+			EntryPoints []struct {
+				Name      string
+				Interface struct{ Kind, Name string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || len(m.Units) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	u := m.Units[0]
+	grpcs := 0
+	for _, i := range u.Interfaces {
+		if i.Kind == "gRPC" {
+			grpcs++
+		}
+	}
+	if grpcs != 1 || len(u.EntryPoints) != 3 || u.EntryPoints[0].Name != "orders.v1.S1/A" || u.EntryPoints[0].Interface.Kind != "gRPC" || strings.Contains(string(raw), "Secret") {
+		t.Fatalf("%d %+v", grpcs, u.EntryPoints)
+	}
+}
+
 func TestScanListsGraphQLRootFieldsAndNeverDescriptions(t *testing.T) {
 	root, ws, _ := fixture(t)
 	repo := filepath.Join(root, "orders")
