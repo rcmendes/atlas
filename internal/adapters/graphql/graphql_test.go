@@ -93,3 +93,14 @@ func TestMalformedSchemaIsSkippedWithAWarningNamingIt(t *testing.T) {
 		t.Fatalf("scan should go on: %+v", got)
 	}
 }
+
+func TestContractListedUnderUsesIsNotProvided(t *testing.T) {
+	p := append([]domain.UnitFact{}, prior...)
+	p = append(p, domain.UnitFact{UnitKey: "acme/orders", Provenance: domain.Descriptor,
+		Uses: []domain.InterfaceUse{{Kind: domain.ContractUse, Name: "api/schema.graphql"}}})
+	v := testutil.FileTree{Repo: "acme/orders", Tree: map[string]string{"api/schema.graphql": schema, "api/other.graphql": "type Query { a: Int }"}}
+	got, err := graphql.Extractor{}.Extract(v, p)
+	if err != nil || len(got) != 1 || got[0].Provides[0].Name != "api/other.graphql" {
+		t.Fatal(got, err)
+	}
+}

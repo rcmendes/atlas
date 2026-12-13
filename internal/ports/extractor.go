@@ -76,6 +76,11 @@ func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (d
 	return best, found
 }
 
+// Remoter is implemented by views that know their origin remote URL.
+type Remoter interface {
+	Remote() string
+}
+
 // CommitHistory is implemented by views that can list default-branch commits (newest first).
 type CommitHistory interface {
 	Commits() ([]domain.Commit, error)
@@ -144,4 +149,20 @@ func ComponentOf(prior []domain.UnitFact, unit domain.UnitKey, unitPath, file st
 		}
 	}
 	return best.Key
+}
+
+// UsedContract says whether a Descriptor lists file under `uses` for unit: the Unit then uses that contract's
+// Interface instead of providing it, and gets no Entry points from it.
+func UsedContract(prior []domain.UnitFact, unit domain.UnitKey, file string) bool {
+	for _, f := range prior {
+		if f.UnitKey != unit || f.Provenance != domain.Descriptor {
+			continue
+		}
+		for _, u := range f.Uses {
+			if u.Kind == domain.ContractUse && u.Name == file {
+				return true
+			}
+		}
+	}
+	return false
 }
