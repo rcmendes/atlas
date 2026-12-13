@@ -29,6 +29,7 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 		files []string
 		sha   string
 		pr    int
+		title string
 	}{}
 	for repo, cs := range commits {
 		for _, c := range cs {
@@ -44,7 +45,8 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 					files []string
 					sha   string
 					pr    int
-				}{ids, c.Files, c.SHA, c.PR})
+					title string
+				}{ids, c.Files, c.SHA, c.PR, c.PRTitle})
 			}
 		}
 	}
@@ -52,6 +54,10 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 		by := map[domain.RequirementID]map[string]bool{}
 		direct := map[domain.RequirementID]bool{}
 		prs := map[domain.RequirementID]map[int]bool{}
+		hints := map[domain.RequirementID]struct {
+			pr    int
+			title string
+		}{}
 		for _, c := range cited[repo] {
 			if !touches(c.files, dir) {
 				continue
@@ -68,6 +74,13 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 						prs[id] = map[int]bool{}
 					}
 					prs[id][c.pr] = true
+					// The first citing pull request is the lowest-numbered one.
+					if h, ok := hints[id]; !ok || c.pr < h.pr {
+						hints[id] = struct {
+							pr    int
+							title string
+						}{c.pr, c.title}
+					}
 				}
 			}
 		}
@@ -82,6 +95,7 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 				e.PullRequests = append(e.PullRequests, n)
 			}
 			sort.Ints(e.PullRequests)
+			e.Hint = hints[id].title
 			switch {
 			case len(e.PullRequests) > 0 && direct[id]:
 				e.Source = domain.MixedSource
