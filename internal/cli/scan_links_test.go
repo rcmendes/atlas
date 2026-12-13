@@ -101,7 +101,7 @@ func TestUnitPageLinksEntryPointsToTheirFile(t *testing.T) {
 		b, _ := os.ReadFile(p)
 		all += string(b)
 	}
-	want := "- `GET /orders` ([openapi.yaml:5](https://github.com/acme/orders/blob/" + sha + "/openapi.yaml#L5))"
+	want := "- `GET /orders` ([openapi.yaml:6](https://github.com/acme/orders/blob/" + sha + "/openapi.yaml#L6))"
 	if !strings.Contains(all, "### HTTP `Orders API`") || !strings.Contains(all, want) {
 		t.Fatalf("want %q in\n%s", want, all)
 	}
