@@ -165,6 +165,18 @@ _Avoid_: Profile, summary, README, description
 A Unit profile written before a change to its Unit that altered the Unit's Extracted facts, such as a new Component, Interface, Entry point or dependency. It is kept until it is rewritten.
 _Avoid_: Stale profile, outdated profile, expired profile
 
+**Root docs**:
+A Repository's own README and AGENTS.md files at its root. Atlas records their paths and a hash of each, and never reads their content.
+_Avoid_: Docs, readme files
+
+**Docs drift**:
+A change to a Repository's *Root docs* since a Unit profile was written. It is reported as a hint beside the Unit profile and never makes it stale.
+_Avoid_: Stale docs, doc staleness
+
+**Skipped path group**:
+A folder or `exclude` entry that hid files from every Extractor in a Repository, recorded in the Map with the rule that matched it. Individual skipped files are not recorded.
+_Avoid_: Ignored files, excluded files
+
 **Capability**:
 A business ability a Unit or Component provides, such as "issue refunds" or "compute shipping cost".
 _Avoid_: Feature, function, responsibility

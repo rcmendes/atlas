@@ -105,7 +105,7 @@ func TestMalformedContractIsSkippedWithAWarningNamingIt(t *testing.T) {
 
 func TestVendoredOpenAPIIsSkipped(t *testing.T) {
 	v := testutil.FileTree{Repo: "acme/billing", Tree: map[string]string{"vendor/x/openapi.yaml": "openapi: 3.0.0\ninfo:\n  title: X\n"}}
-	got, err := openapi.Extractor{}.Extract(v, prior)
+	got, err := openapi.Extractor{}.Extract(ports.Filtered(v, nil), prior)
 	if err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}

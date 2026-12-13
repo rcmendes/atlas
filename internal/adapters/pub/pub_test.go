@@ -7,6 +7,7 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/cargo"
 	"github.com/rcmendes/atlas/internal/adapters/pub"
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/testutil"
 )
 
@@ -163,11 +164,11 @@ func TestNoPubspecYieldsNothingAndInvalidYamlErrors(t *testing.T) {
 }
 
 func TestVendoredPubspecsAreSkipped(t *testing.T) {
-	got, err := pub.Extractor{}.Extract(testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
+	got, err := pub.Extractor{}.Extract(ports.Filtered(testutil.FileTree{Repo: "acme/mobile", Rev: "abc", Tree: map[string]string{
 		"node_modules/x/pubspec.yaml": "name: x\n",
 		"vendor/y/pubspec.yaml":       "name: y\n",
 		"target/z/pubspec.yaml":       "name: z\n",
-	}}, nil)
+	}}, nil), nil)
 	if err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}

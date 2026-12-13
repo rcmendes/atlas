@@ -22,6 +22,9 @@ type StoredProfile struct {
 	FingerprintVersion int `json:"fingerprintVersion,omitempty"`
 	// GlossaryHash is GlossaryHash(terms) when the profile was written; empty on profiles stored before it existed.
 	GlossaryHash string `json:"glossaryHash,omitempty"`
+	// DocHashes are the Root docs hashes of the Unit's Repository when the profile was written; empty on profiles stored
+	// before they existed, which get no Docs drift hint. Unlike GlossaryHash they never make the profile stale.
+	DocHashes map[string]string `json:"docHashes,omitempty"`
 	// StaleReason is "glossary changed" when only the glossary made the profile stale; empty otherwise.
 	StaleReason string `json:"staleReason,omitempty"`
 }

@@ -30,7 +30,7 @@ type pubspec struct {
 func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
 	var facts []domain.UnitFact
 	for _, file := range v.Files() {
-		if path.Base(file) != "pubspec.yaml" || ports.Vendored(file) {
+		if path.Base(file) != "pubspec.yaml" {
 			continue
 		}
 		raw, _ := v.Read(file)
@@ -91,7 +91,7 @@ func (NativeAssetsExtractor) Stage() ports.Stage { return ports.Surface }
 func (NativeAssetsExtractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
 	var out []domain.UnitFact
 	for _, file := range v.Files() {
-		if path.Base(file) != "build.dart" || path.Base(path.Dir(file)) != "hook" || ports.Vendored(file) {
+		if path.Base(file) != "build.dart" || path.Base(path.Dir(file)) != "hook" {
 			continue
 		}
 		pkgDir := path.Dir(path.Dir(file))
