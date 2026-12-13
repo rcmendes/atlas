@@ -73,8 +73,14 @@ _Avoid_: Infra, ops config
 ### Interfaces and relationships
 
 **Interface**:
-A named thing a Unit exposes for others to use: an HTTP or gRPC API, a Topic, a published library package or a data store schema. A Unit *provides* or *uses* an Interface.
-_Avoid_: Contract, endpoint (for the whole thing), API (as a generic term)
+A named thing a Unit exposes for others to use: an HTTP, gRPC or GraphQL API, a Topic, a published library package or a data store schema. A Unit *provides* or *uses* an Interface.
+_Avoid_: endpoint (for the whole thing), API (as a generic term)
+
+**Contract file**:
+A file that declares an API Interface and its operations: an OpenAPI document, a `.proto` file or a GraphQL schema. Its operations become Entry points under that Interface. Not a synonym for Interface.
+
+**gRPC Interface** / **GraphQL Interface**:
+An Interface of kind gRPC (one `.proto` file; its `rpc` methods are the Entry points) or GraphQL (one schema file; its root Query, Mutation and Subscription fields are the Entry points).
 
 **Topic**:
 A named message channel that Units publish to or consume from.
@@ -101,7 +107,10 @@ _Avoid_: Dangling edge, unknown dependency
 
 **Relationship**:
 A typed link between two Units, derived from one providing an Interface that the other uses, or from one packaging the other. Relationships connect Units, never Repositories.
-_Avoid_: Edge, link, dependency (as a generic term)
+_Avoid_: Edge, dependency (as a generic term)
+
+**Permalink**:
+The URL the Map stores on an Entry point or Requirement, pointing at its file and line at a commit SHA, or at the tracker. Written at scan time; never guessed for an unknown host. Not a Relationship.
 
 **Depends on**:
 A Relationship in which a Unit uses a Library unit's published package.
