@@ -150,3 +150,19 @@ func ComponentOf(prior []domain.UnitFact, unit domain.UnitKey, unitPath, file st
 	}
 	return best.Key
 }
+
+// UsedContract says whether a Descriptor lists file under `uses` for unit: the Unit then uses that contract's
+// Interface instead of providing it, and gets no Entry points from it.
+func UsedContract(prior []domain.UnitFact, unit domain.UnitKey, file string) bool {
+	for _, f := range prior {
+		if f.UnitKey != unit || f.Provenance != domain.Descriptor {
+			continue
+		}
+		for _, u := range f.Uses {
+			if u.Kind == domain.ContractUse && u.Name == file {
+				return true
+			}
+		}
+	}
+	return false
+}

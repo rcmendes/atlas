@@ -111,3 +111,32 @@ units:
 		t.Fatalf("%+v", deps)
 	}
 }
+
+func TestDescriptorEntryPointsAndUses(t *testing.T) {
+	d, err := descriptor.Read(tree(map[string]string{".atlas.yaml": `
+units:
+  - path: svc
+    entry_points:
+      - {name: svc run, path: svc/cmd/run.go, line: 7}
+      - {name: svc gc, path: svc/cmd/gc.go}
+    uses: [svc/vendor/openapi.yaml]
+`}))
+	if err != nil || len(d.Facts) != 1 {
+		t.Fatal(err, d)
+	}
+	f := d.Facts[0]
+	e := f.EntryPoints
+	if len(e) != 2 || e[0].Kind != domain.CommandEntry || e[0].Name != "svc run" || e[0].Interface != nil ||
+		e[0].Source.Location != "svc/cmd/run.go" || e[0].Source.Line != 7 || e[1].Source.Line != 0 {
+		t.Fatalf("%+v", e)
+	}
+	if len(f.Uses) != 1 || f.Uses[0].Kind != domain.ContractUse || f.Uses[0].Name != "svc/vendor/openapi.yaml" {
+		t.Fatalf("%+v", f.Uses)
+	}
+	for _, bad := range []string{"units: [{path: a, entry_points: [{name: x}]}]", "units: [{path: a, entry_points: [{path: p}]}]",
+		"units: [{path: a, entry_points: [{name: x, path: ../p}]}]", "units: [{path: a, uses: [../p]}]"} {
+		if _, err := descriptor.Read(tree(map[string]string{".atlas.yaml": bad})); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
