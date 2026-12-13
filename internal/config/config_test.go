@@ -114,3 +114,20 @@ func TestEnrichmentBlockIsOptionalAndOverridesOnlyWhatItSets(t *testing.T) {
 		t.Errorf("an unsupported provider must still be refused, got %v", err)
 	}
 }
+
+func TestRequirementsURLTemplateIsValidated(t *testing.T) {
+	base := "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  url: "
+	w, err := load(t, base+"https://tracker.example/browse/{id}\n")
+	if err != nil || w.RequirementURL != "https://tracker.example/browse/{id}" {
+		t.Fatal(w.RequirementURL, err)
+	}
+	if w, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\n"); err != nil || w.RequirementURL != "" {
+		t.Fatal(w.RequirementURL, err)
+	}
+	for _, bad := range []string{"ftp://tracker.example/{id}", "javascript:alert({id})", "//tracker.example/{id}", "https://tracker.example/browse", "https://tracker.example/{id}/{id}"} {
+		_, err = load(t, base+"\""+bad+"\"\n")
+		if err == nil || !strings.Contains(err.Error(), "requirements.url") {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,6 +44,7 @@ func Load(dir string) (Workspace, error) {
 		} `yaml:"internal"`
 		Requirements struct {
 			Pattern string `yaml:"pattern"`
+			URL     string `yaml:"url"`
 		} `yaml:"requirements"`
 		Enrichment struct {
 			Provider  string `yaml:"provider"`
@@ -73,6 +75,13 @@ func Load(dir string) (Workspace, error) {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.pattern: %w", err)
 		}
 		w.RequirementPattern = re
+	}
+	if u := strings.TrimSpace(doc.Requirements.URL); u != "" {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || strings.Count(u, "{id}") != 1 {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: requirements.url: %q must be an http(s) URL with exactly one {id}", u)
+		}
+		w.RequirementURL = u
 	}
 	// Every key is optional: Enrichment.Effective fills in the provider, model and key variable.
 	if e := doc.Enrichment; e.Provider != "" && e.Provider != "anthropic" {

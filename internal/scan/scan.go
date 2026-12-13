@@ -194,6 +194,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	var hist *core.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
+		core.LinkRequirements(units, cfg.RequirementURL)
 		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
