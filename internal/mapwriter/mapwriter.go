@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/core"
@@ -126,14 +127,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 				b.WriteString("- " + s + "\n")
 			}
 		}
-		section("Entry points", len(u.EntryPoints), func(i int) string {
-			e := u.EntryPoints[i]
-			s := fmt.Sprintf("%s `%s`", e.Kind, e.Name)
-			if e.Component != "" {
-				s = fmt.Sprintf("`%s` %s", e.Component, s)
-			}
-			return s + fmt.Sprintf(" (%s)", e.Source.Location)
-		})
+		writeEntryPoints(&b, u.EntryPoints)
 		if len(u.Requirements) > 0 {
 			b.WriteString("\n## Requirement history\n\n")
 			if hist != nil && hist.Partial {
@@ -254,7 +248,16 @@ func reqList(rs []domain.RequirementEntry) string {
 		for _, n := range r.PullRequests {
 			refs = fmt.Sprintf("#%d ", n) + refs
 		}
-		parts = append(parts, fmt.Sprintf("%s (%s %s)", r.ID, r.Source, refs))
+		id := string(r.ID)
+		if r.URL != "" {
+			id = fmt.Sprintf("[%s](%s)", id, r.URL)
+		}
+		part := fmt.Sprintf("%s (%s %s)", id, r.Source, refs)
+		if r.Hint != "" {
+			// The title is untrusted text: a double-backtick code span keeps it from reading as markdown.
+			part += " — `` " + strings.Join(strings.Fields(r.Hint), " ") + " ``"
+		}
+		parts = append(parts, part)
 	}
 	if len(parts) == 0 {
 		return ""
@@ -389,4 +392,77 @@ func writeProfile(b *strings.Builder, u core.MapUnit) {
 			fmt.Fprintf(b, "\n### Component %s\n\n%s\n", c.DisplayName, s)
 		}
 	}
+}
+
+// writeEntryPoints lists every Entry point, one line each, grouped under its Interface in order of first
+// appearance; entries with no Interface follow, commands in their own group.
+func writeEntryPoints(b *strings.Builder, eps []domain.EntryPoint) {
+	if len(eps) == 0 {
+		return
+	}
+	b.WriteString("\n## Entry points\n")
+	var titles []string
+	groups := map[string][]domain.EntryPoint{}
+	add := func(title string, e domain.EntryPoint) {
+		if _, ok := groups[title]; !ok {
+			titles = append(titles, title)
+		}
+		groups[title] = append(groups[title], e)
+	}
+	var commands, other []domain.EntryPoint
+	for _, e := range eps {
+		switch {
+		case e.Interface != nil:
+			add(fmt.Sprintf("%s %s", e.Interface.Kind, codeSpan(e.Interface.Name)), e)
+		case e.Kind == domain.CommandEntry:
+			commands = append(commands, e)
+		default:
+			other = append(other, e)
+		}
+	}
+	for _, e := range commands {
+		add("Commands", e)
+	}
+	for _, e := range other {
+		add("Other", e)
+	}
+	for _, t := range titles {
+		fmt.Fprintf(b, "\n### %s\n\n", t)
+		for _, e := range groups[t] {
+			name := codeSpan(e.Name)
+			if t == "Other" {
+				name = string(e.Kind) + " " + name
+			}
+			loc := e.Source.Location
+			if e.Source.Line > 0 {
+				loc += ":" + strconv.Itoa(e.Source.Line)
+			}
+			if e.URL != "" {
+				fmt.Fprintf(b, "- %s ([%s](%s))\n", name, strings.NewReplacer("[", "\\[", "]", "\\]").Replace(loc), e.URL)
+			} else {
+				fmt.Fprintf(b, "- %s (%s)\n", name, codeSpan(loc))
+			}
+		}
+	}
+}
+
+// codeSpan wraps s in a Markdown code span whose fence is longer than any backtick run inside, so a crafted
+// name cannot end the span.
+func codeSpan(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	fence, run := "`", 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			for len(fence) <= run {
+				fence += "`"
+			}
+		} else {
+			run = 0
+		}
+	}
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
 }

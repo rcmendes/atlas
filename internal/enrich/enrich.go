@@ -94,10 +94,43 @@ func pendingUnits(m mapwriter.Map, sel Selection) ([]pendingUnit, error) {
 			reason = "requested"
 		}
 		if reason != "" {
-			units = append(units, pendingUnit{MapUnit: u, Reason: reason})
+			units = append(units, pendingUnit{MapUnit: withoutLinks(u), Reason: reason})
 		}
 	}
 	return units, nil
+}
+
+// withoutLinks drops every link and line from a copy of the Unit, so Enrichment sees names only (ADR 0013).
+// The slices are copied: the Map itself is written back after Run.
+func withoutLinks(u core.MapUnit) core.MapUnit {
+	u.EntryPoints = unlinkedEntryPoints(u.EntryPoints)
+	u.Requirements = unlinkedRequirements(u.Requirements)
+	u.Facts = slices.Clone(u.Facts)
+	for i := range u.Facts {
+		u.Facts[i].EntryPoints = unlinkedEntryPoints(u.Facts[i].EntryPoints)
+	}
+	u.Components = slices.Clone(u.Components)
+	for i := range u.Components {
+		u.Components[i].Requirements = unlinkedRequirements(u.Components[i].Requirements)
+	}
+	return u
+}
+
+func unlinkedEntryPoints(in []domain.EntryPoint) []domain.EntryPoint {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].URL = ""
+		out[i].Source.Line = 0
+	}
+	return out
+}
+
+func unlinkedRequirements(in []domain.RequirementEntry) []domain.RequirementEntry {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].URL, out[i].Hint = "", ""
+	}
+	return out
 }
 
 // Apply validates a Unit profile read as JSON and stores it on the Unit.

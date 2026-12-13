@@ -41,3 +41,24 @@ func TestCarryProfilesGlossaryHash(t *testing.T) {
 		t.Fatal("legacy profile went stale")
 	}
 }
+
+// An Atlas upgrade changes the fingerprint form while the tree is unchanged: the profile (no FingerprintVersion)
+// goes stale once; after a rewrite (current version) the same tree and fingerprint stay fresh.
+func TestFingerprintVersionUpgradeMakesProfileStaleOnce(t *testing.T) {
+	prev := []core.MapUnit{{Key: "a/b", Fingerprint: "old", TreeHash: "t", Profile: &core.StoredProfile{Provenance: domain.Inferred, Fingerprint: "old", TreeHash: "t"}}}
+	us := []core.MapUnit{{Key: "a/b", Fingerprint: "new", TreeHash: "t"}}
+	core.CarryProfiles(prev, us, "")
+	if !us[0].Profile.Stale {
+		t.Fatal("upgrade with a changed fingerprint must stale the profile despite an unchanged tree")
+	}
+	u := us[0]
+	u.Profile = nil
+	if err := core.ApplyProfile(&u, domain.UnitProfile{Purpose: "p", Capabilities: []string{"c"}, Stack: []string{"go"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	next := []core.MapUnit{{Key: "a/b", Fingerprint: "new", TreeHash: "t"}}
+	core.CarryProfiles([]core.MapUnit{u}, next, "")
+	if next[0].Profile.Stale {
+		t.Fatal("rewritten profile must be fresh")
+	}
+}

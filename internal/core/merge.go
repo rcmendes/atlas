@@ -344,13 +344,18 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			component domain.ComponentKey
 			kind      domain.EntryPointKind
 			name      string
+			iface     domain.InterfaceRef
+			file      string // set for contract operations only
 		}
 		eps := map[epID]domain.EntryPoint{}
 		for _, f := range u.Facts {
 			u.Interfaces = append(u.Interfaces, f.Provides...)
 			for _, e := range f.EntryPoints {
 				// Facts are sorted by precedence, so the first claim of an entry point wins.
-				id := epID{e.Component, e.Kind, e.Name}
+				id := epID{component: e.Component, kind: e.Kind, name: e.Name}
+				if e.Interface != nil {
+					id.iface, id.file = *e.Interface, e.Source.Location
+				}
 				if _, ok := eps[id]; !ok {
 					eps[id] = e
 				}
@@ -417,7 +422,21 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		}
 		sort.Slice(u.EntryPoints, func(i, j int) bool {
 			a, b := u.EntryPoints[i], u.EntryPoints[j]
-			return string(a.Component)+"/"+string(a.Kind)+"/"+a.Name < string(b.Component)+"/"+string(b.Kind)+"/"+b.Name
+			if ka, kb := string(a.Component)+"/"+string(a.Kind), string(b.Component)+"/"+string(b.Kind); ka != kb {
+				return ka < kb
+			}
+			if a.Interface != nil && b.Interface != nil { // contract operations: Interface, file, line
+				if ia, ib := string(a.Interface.Kind)+"/"+a.Interface.Name, string(b.Interface.Kind)+"/"+b.Interface.Name; ia != ib {
+					return ia < ib
+				}
+				if a.Source.Location != b.Source.Location {
+					return a.Source.Location < b.Source.Location
+				}
+				if a.Source.Line != b.Source.Line {
+					return a.Source.Line < b.Source.Line
+				}
+			}
+			return a.Name < b.Name
 		})
 		sort.Slice(u.Calls, func(i, j int) bool {
 			return u.Calls[i].To+"/"+domain.UnitKey(u.Calls[i].Via) < u.Calls[j].To+"/"+domain.UnitKey(u.Calls[j].Via)

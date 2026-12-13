@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -46,6 +47,8 @@ type RepositorySummary struct {
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
+	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
+	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
 	Enrichment core.Enrichment
 }
@@ -102,6 +105,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		views[name] = view
 		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
 		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
+		if rm, ok := view.(ports.Remoter); ok {
+			repo.WebBase = core.WebBase(rm.Remote())
+		}
 		if knowledge {
 			repo.Glossary = deps.ReadGlossary(view)
 			areas = append(areas, deps.ReadProductAreas(view)...)
@@ -116,7 +122,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 					if pr.FilesTruncated {
 						truncated++
 					}
-					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number}}, ex)...)
+					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
 				}
 				viaPR++
 			} else {
@@ -137,6 +143,14 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		filtered := ports.Filtered(view, ex)
 		for _, x := range xs {
 			fx, err := x.Extract(filtered, facts)
+			var warns ports.Warnings
+			if errors.As(err, &warns) {
+				for _, w := range warns {
+					log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
+				}
+				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, warns...)
+				err = nil
+			}
 			if err != nil {
 				return Summary{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 			}
@@ -158,7 +172,27 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		terms = append(terms, r.Glossary...)
 	}
 	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
+	core.LinkEntryPoints(units, repos)
 	summary.Repositories = rows
+	summary.EntryPoints = map[domain.InterfaceKind]int{}
+	unlinked := map[domain.RepositoryName]bool{}
+	for _, u := range units {
+		for _, e := range u.EntryPoints {
+			if e.Interface != nil {
+				summary.EntryPoints[e.Interface.Kind]++
+			} else if e.Kind == domain.CommandEntry {
+				summary.EntryPoints["command"]++
+			}
+			if e.URL == "" {
+				unlinked[u.Repository] = true
+			}
+		}
+	}
+	for name := range unlinked {
+		const note = "no links (unknown host or no remote)"
+		log.Info("entry points have no links", "repository", name, "problem", note)
+		rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, note)
+	}
 	summary.Enrichment = cfg.Enrichment
 	for _, u := range units {
 		i, ok := rowOf[u.Repository]
@@ -186,6 +220,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	var hist *core.History
 	if cfg.RequirementPattern != nil {
 		core.AttachRequirements(units, commits, cfg.RequirementPattern)
+		core.LinkRequirements(units, cfg.RequirementURL)
 		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
 	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {

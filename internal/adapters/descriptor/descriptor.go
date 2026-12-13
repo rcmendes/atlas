@@ -48,6 +48,15 @@ type yamlUnit struct {
 	Components  []yamlComponent  `yaml:"components"`
 	Deployments []yamlDeployment `yaml:"deployments"`
 	Profile     *yamlProfile     `yaml:"profile"`
+	EntryPoints []yamlEntryPoint `yaml:"entry_points"`
+	Uses        []string         `yaml:"uses"`
+}
+
+// yamlEntryPoint is a command Entry point that only code holds; Path is a Repository-relative file.
+type yamlEntryPoint struct {
+	Name string `yaml:"name"`
+	Path string `yaml:"path"`
+	Line int    `yaml:"line"`
 }
 
 // yamlProfile is a Unit profile stated by people; it is never overwritten by Enrichment.
@@ -161,6 +170,28 @@ func unitFact(v ports.RepositoryView, u yamlUnit) (domain.UnitFact, error) {
 			return domain.UnitFact{}, fmt.Errorf("deployments[%d]: tool, topics or data_stores is required", i)
 		}
 		f.Deployments = append(f.Deployments, dep)
+	}
+	for i, e := range u.EntryPoints {
+		ep, err := cleanPath(e.Path)
+		if err == nil && (e.Name == "" || ep == "" || e.Line < 0) {
+			err = errors.New("name and path are required, and line cannot be negative")
+		}
+		if err != nil {
+			return domain.UnitFact{}, fmt.Errorf("entry_points[%d]: %w", i, err)
+		}
+		s := ports.Source(v, "descriptor", ep)
+		s.Line = e.Line
+		f.EntryPoints = append(f.EntryPoints, domain.EntryPoint{Kind: domain.CommandEntry, Name: e.Name, Source: s})
+	}
+	for i, c := range u.Uses {
+		cp, err := cleanPath(c)
+		if err == nil && cp == "" {
+			err = errors.New("path is required")
+		}
+		if err != nil {
+			return domain.UnitFact{}, fmt.Errorf("uses[%d]: %w", i, err)
+		}
+		f.Uses = append(f.Uses, domain.InterfaceUse{Kind: domain.ContractUse, Name: cp, Provider: v.Name(), Source: src})
 	}
 	return f, nil
 }
