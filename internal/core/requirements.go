@@ -1,6 +1,7 @@
 package core
 
 import (
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -97,6 +98,27 @@ func AttachRequirements(units []MapUnit, commits map[domain.RepositoryName][]dom
 		u.Requirements = entries(u.Repository, u.Path)
 		for j := range u.Components {
 			u.Components[j].Requirements = entries(u.Repository, path.Join(u.Path, u.Components[j].Path))
+		}
+	}
+}
+
+// LinkRequirements sets each Requirement entry's URL from the template, with the ID URL-escaped; an empty template
+// leaves plain IDs. The template is validated at config load.
+func LinkRequirements(units []MapUnit, template string) {
+	if template == "" {
+		return
+	}
+	link := func(rs []domain.RequirementEntry) {
+		for i := range rs {
+			// QueryEscape encodes every reserved character; its "+" for a space would read as a literal plus in a path.
+			id := strings.ReplaceAll(url.QueryEscape(string(rs[i].ID)), "+", "%20")
+			rs[i].URL = strings.Replace(template, "{id}", id, 1)
+		}
+	}
+	for i := range units {
+		link(units[i].Requirements)
+		for j := range units[i].Components {
+			link(units[i].Components[j].Requirements)
 		}
 	}
 }
