@@ -281,6 +281,28 @@
     return box;
   }
 
+  // Entry points sit under their Interface; those with none (CLI commands) go in a Commands group. Long groups start collapsed.
+  const GROUP_OPEN_MAX = 8;
+  const isWeb = (url) => /^https?:\/\//i.test(url || '');
+  function entryRow(e) {
+    const name = h('code', {}, e.name);
+    // Anchors only for http(s): a crafted URL such as javascript: never becomes a link.
+    return h('li', { class: 'ep' }, isWeb(e.url) ? h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, name) : name);
+  }
+  function entryPointGroups(u) {
+    const groups = new Map();
+    for (const e of u.entryPoints || []) {
+      const i = e.interface, key = i ? `${i.kind}\u0000${i.name}` : 'commands';
+      if (!groups.has(key)) groups.set(key, { kind: i ? i.kind : '', name: i ? i.name : 'Commands', rows: [] });
+      groups.get(key).rows.push(e);
+    }
+    if (!groups.size) return [];
+    return [h('h3', {}, 'Entry points'), ...[...groups.values()].map((g) =>
+      h('details', { class: 'eps', open: g.rows.length <= GROUP_OPEN_MAX },
+        h('summary', {}, g.kind ? h('span', { class: 'chip' }, g.kind) : null, h('span', { class: 'ep-name' }, g.name), h('span', { class: 'ep-count' }, String(g.rows.length))),
+        h('ul', {}, g.rows.map(entryRow))))];
+  }
+
   function renderDrawer() {
     const d = $('drawer'), s = state.snap, u = s && s.byKey.get(state.selected);
     const changed = d.hidden === !!u;
@@ -318,7 +340,7 @@
       ...section('Impact: a change here reaches', affects.map(([k, direct]) => [unitLink(k), direct ? '' : h('span', { class: 'chip inferred' }, 'indirect')]), 'No other Unit uses this one.'),
       ...section('Components', (u.components || []).map((c) => [c.displayName, h('span', { class: 'sub' }, '  ' + c.path)])),
       ...section('Interfaces', (u.interfaces || []).map((i) => [`${i.kind}: ${i.name}`, prov(i.provenance)])),
-      ...section('Entry points', (u.entryPoints || []).map((e) => `${e.kind}: ${e.name}`)),
+      ...entryPointGroups(u),
       ...section('Deployments', (u.deployments || []).map((x) => x.tool || JSON.stringify(x))),
       ...section('Data stores', (u.dataStores || []).map((x) => [x.name, prov(x.provenance)])),
       ...section('Shares a data store', (u.sharesDataStore || []).map((x) => [x.name + ' with ', ...(x.with || []).map((k) => [unitLink(k), ' '])])),

@@ -1,0 +1,535 @@
+{
+ "repositories": [
+  {
+   "name": "acme-co/ledger",
+   "defaultBranch": "main",
+   "sha": "0123abc",
+   "webBase": "https://github.com/acme-co/ledger"
+  },
+  {
+   "name": "acme-co/geo",
+   "defaultBranch": "main",
+   "sha": "0123abc"
+  },
+  {
+   "name": "acme-co/apps",
+   "defaultBranch": "main",
+   "sha": "0123abc"
+  },
+  {
+   "name": "acme-co/clients",
+   "defaultBranch": "main",
+   "sha": "0123abc"
+  },
+  {
+   "name": "acme-co/handbook",
+   "defaultBranch": "main",
+   "sha": "0123abc",
+   "knowledge": true
+  },
+  {
+   "name": "odd-co/legacy",
+   "defaultBranch": "main",
+   "sha": "0123abc"
+  }
+ ],
+ "units": [
+  {
+   "key": "acme-co/ledger::crates/api",
+   "displayName": "Ledger API",
+   "kind": "Service",
+   "repository": "acme-co/ledger",
+   "path": "crates/api",
+   "conflicts": [],
+   "facts": [],
+   "components": [
+    {
+     "key": "acme-co/ledger::crates/accounts",
+     "path": "crates/accounts",
+     "displayName": "Accounts"
+    },
+    {
+     "key": "acme-co/ledger::crates/invoices",
+     "path": "crates/invoices",
+     "displayName": "Invoices"
+    },
+    {
+     "key": "acme-co/ledger::crates/payments",
+     "path": "crates/payments",
+     "displayName": "Payments"
+    }
+   ],
+   "dependsOn": [],
+   "interfaces": [
+    {
+     "kind": "HTTP",
+     "name": "ledger-api",
+     "provenance": "Extracted",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     }
+    }
+   ],
+   "entryPoints": [
+    {
+     "kind": "operation",
+     "name": "GET /accounts",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/accounts",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L4"
+    },
+    {
+     "kind": "operation",
+     "name": "POST /accounts",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/accounts",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L8"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /accounts/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/accounts",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L12"
+    },
+    {
+     "kind": "operation",
+     "name": "DELETE /accounts/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/accounts",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L16"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /invoices",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/invoices",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L20"
+    },
+    {
+     "kind": "operation",
+     "name": "POST /invoices",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/invoices",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L24"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /invoices/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/invoices",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L28"
+    },
+    {
+     "kind": "operation",
+     "name": "DELETE /invoices/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/invoices",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L32"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /payments",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/payments",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L36"
+    },
+    {
+     "kind": "operation",
+     "name": "POST /payments",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/payments",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L40"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /payments/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/payments",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L44"
+    },
+    {
+     "kind": "operation",
+     "name": "DELETE /payments/{id}",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/payments",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L48"
+    },
+    {
+     "kind": "operation",
+     "name": "<img src=x onerror=alert(1)>",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "component": "acme-co/ledger::crates/accounts",
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/openapi.yaml#L60"
+    },
+    {
+     "kind": "operation",
+     "name": "GET /health",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     }
+    },
+    {
+     "kind": "operation",
+     "name": "GET /unsafe",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "HTTP",
+      "name": "ledger-api"
+     },
+     "url": "javascript:alert(1)"
+    },
+    {
+     "kind": "operation",
+     "name": "ledger.v1.Audit/List",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "gRPC",
+      "name": "ledger.v1.Audit"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/audit.proto#L9"
+    },
+    {
+     "kind": "operation",
+     "name": "ledger.v1.Audit/Get",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "gRPC",
+      "name": "ledger.v1.Audit"
+     }
+    },
+    {
+     "kind": "command",
+     "name": "ledger migrate",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "url": "https://github.com/acme-co/ledger/blob/0123abc/src/main.rs#L5"
+    },
+    {
+     "kind": "command",
+     "name": "ledger serve",
+     "source": {
+      "repository": "acme-co/ledger",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     }
+    }
+   ],
+   "requirements": [
+    {
+     "id": "LED-1",
+     "source": "pull_request",
+     "commits": [
+      "a1"
+     ],
+     "pullRequests": [
+      7
+     ],
+     "url": "https://tracker.example/browse/LED-1",
+     "hint": "Add invoice export"
+    },
+    {
+     "id": "LED-2",
+     "source": "commit",
+     "commits": [
+      "b2"
+     ]
+    }
+   ],
+   "calls": [],
+   "affectedBy": []
+  },
+  {
+   "key": "acme-co/geo",
+   "displayName": "Geo Service",
+   "kind": "Service",
+   "repository": "acme-co/geo",
+   "path": "",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [
+    {
+     "kind": "HTTP",
+     "name": "geo-api",
+     "provenance": "Extracted",
+     "source": {
+      "repository": "acme-co/geo",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "geo.json"
+     }
+    }
+   ],
+   "entryPoints": [
+    {
+     "kind": "operation",
+     "name": "GET /places",
+     "source": {
+      "repository": "acme-co/geo",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "HTTP",
+      "name": "geo-api"
+     },
+     "url": "https://github.com/acme-co/geo/blob/0123abc/geo.json#L3"
+    }
+   ],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": []
+  },
+  {
+   "key": "acme-co/desktop",
+   "displayName": "Desk App",
+   "kind": "App",
+   "repository": "acme-co/apps",
+   "path": "desktop",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [],
+   "entryPoints": [],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": []
+  },
+  {
+   "key": "acme-co/mobile",
+   "displayName": "Pocket App",
+   "kind": "App",
+   "repository": "acme-co/apps",
+   "path": "mobile",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [],
+   "entryPoints": [],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": []
+  },
+  {
+   "key": "acme-co/web",
+   "displayName": "Web App",
+   "kind": "App",
+   "repository": "acme-co/apps",
+   "path": "web",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [],
+   "entryPoints": [],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": []
+  },
+  {
+   "key": "acme-co/ledger-client",
+   "displayName": "Ledger Client",
+   "kind": "Library",
+   "repository": "acme-co/clients",
+   "path": "ledger",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [],
+   "entryPoints": [],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": [],
+   "wraps": [
+    {
+     "to": "acme-co/ledger::crates/api",
+     "provenance": "Inferred"
+    }
+   ]
+  },
+  {
+   "key": "odd-co/legacy",
+   "displayName": "Legacy Service",
+   "kind": "Service",
+   "repository": "odd-co/legacy",
+   "path": "",
+   "conflicts": [],
+   "facts": [],
+   "components": [],
+   "dependsOn": [],
+   "interfaces": [],
+   "entryPoints": [
+    {
+     "kind": "operation",
+     "name": "GET /ping",
+     "source": {
+      "repository": "odd-co/legacy",
+      "sha": "0123abc",
+      "extractor": "fixture",
+      "location": "openapi.yaml"
+     },
+     "interface": {
+      "kind": "HTTP",
+      "name": "legacy"
+     }
+    }
+   ],
+   "requirements": [],
+   "calls": [],
+   "affectedBy": []
+  }
+ ]
+}
