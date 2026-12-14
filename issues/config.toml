@@ -1,0 +1,27 @@
+contract = "1.1.0"
+
+[board]
+branch = "orbit"
+lease_minutes = 30
+default_priority = "medium"
+priorities = [
+    "highest",
+    "high",
+    "medium",
+    "low",
+]
+non_ready_labels = [
+    "needs-triage",
+    "needs-info",
+    "ready-for-human",
+]
+auto_commit = true
+lock_timeout_ms = 2000
+
+[id]
+length = 6
+prefix = "atlas-"
+
+[[repositories]]
+name = "atlas"
+path = "/Users/rodrigomendes/workspace/lab/atlas"
