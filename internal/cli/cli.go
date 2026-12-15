@@ -71,7 +71,7 @@ var (
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>]\n" +
-		"       atlas enrich [<workspace>] [--all] [--unit <key>]...\n" +
+		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>]\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich claim [<workspace>] [--lease <duration>]\n" +
 		"       atlas enrich apply <unit> [<workspace>] [--token <token>] < profile.json\n" +
@@ -290,6 +290,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			agent.register(fs)
 			fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished run from its Run journal, trying again only the Units that did not finish")
 			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again")
+			fs.IntVar(&opts.Jobs, "jobs", 0, "Units enriched at once (default: 4)")
 			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
 			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
 				sel.Units = append(sel.Units, domain.UnitKey(k))
@@ -301,6 +302,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		}
 		if err == nil && sub != "run" && (opts.Resume || opts.Fresh) {
 			return errUsage
+		}
+		if err == nil {
+			fs.Visit(func(f *flag.Flag) {
+				switch {
+				case f.Name != "jobs":
+				case sub != "run":
+					err = errUsage
+				case opts.Jobs < 1:
+					err = fmt.Errorf("--jobs must be at least 1, got %d", opts.Jobs)
+				}
+			})
 		}
 		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "claim") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)

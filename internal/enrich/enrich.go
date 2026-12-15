@@ -2,7 +2,6 @@
 package enrich
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -252,6 +251,9 @@ type Options struct {
 	// Retry is the policy for a Unit whose Enrichment fails with a Retryable failure; the zero value is the
 	// shared policy of a real run (3 attempts with backoff). Tests replace its Wait so none sleeps.
 	Retry retry.Policy
+	// Jobs is how many Units are enriched at once; 0 means DefaultJobs. The pool does not adapt to rate limits:
+	// a rate limit is a Retryable failure with backoff.
+	Jobs int
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
@@ -284,65 +286,38 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err != nil {
 		return err
 	}
-	var failed []string
-	wrote := 0
+	jobs, err := poolSize(opts.Jobs)
+	if err != nil {
+		return err
+	}
+	r := &runState{ws: ws, j: j, stdout: stdout, log: log}
+	var todo []int
 	for i := range j.Items {
-		if j.Items[i].Status != runjournal.Pending {
-			continue
-		}
-		pu, ok := queuedUnit(m, j.Items[i].Name)
-		if !ok {
-			continue
-		}
-		j.Items[i].Status = runjournal.InProgress
-		if err := saveJournal(ws, j); err != nil {
-			return err
-		}
-		in, err := json.Marshal(struct {
-			pendingUnit
-			Glossary []domain.GlossaryTerm `json:"glossary"`
-		}{pu, glossary})
-		if err != nil {
-			return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
-		}
-		// A Retryable failure, a reply that fails the Unit profile schema included, asks the provider again.
-		retries, err := opts.Retry.Do(ctx, func() error {
-			raw, err := provider.Profile(ctx, in)
-			if err != nil {
-				return err
-			}
-			err = applyUnit(ws, pu.Key, bytes.NewReader(raw))
-			var invalid *invalidProfileError
-			if errors.As(err, &invalid) {
-				return retry.Retryable(err)
-			}
-			return err
-		})
-		if err != nil && ctx.Err() != nil {
-			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
-			j.ReturnInFlightToPending()
-			j.Release()
-			if err := saveJournal(ws, j); err != nil {
-				return err
-			}
-			return ctx.Err()
-		}
-		j.Items[i].Attempts += retries + 1
-		if err != nil {
-			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
-			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
-			j.Items[i].Status, j.Items[i].Reason = runjournal.Failed, err.Error()
-		} else {
-			j.Items[i].Status = runjournal.Done
-			wrote++
-			fmt.Fprintln(stdout, "enriched", pu.Key)
-			log.Info("unit enriched", "unit", pu.Key)
-		}
-		if err := saveJournal(ws, j); err != nil {
-			return err
+		if j.Items[i].Status == runjournal.Pending {
+			todo = append(todo, i)
 		}
 	}
+	r.enrichAll(ctx, todo, jobs, func(i int) error {
+		return r.enrichOne(ctx, i, m, glossary, provider, opts.Retry)
+	})
+	if r.panicked != nil {
+		panic(r.panicked)
+	}
+	if r.err != nil {
+		return r.err
+	}
+	if ctx.Err() != nil && r.unfinished() {
+		// An interrupt is not a failure of a Unit: the Units in flight go back to the queue for --resume.
+		j.ReturnInFlightToPending()
+		j.Release()
+		if err := saveJournal(ws, j); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+	failed, wrote := r.failed, r.wrote
 	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
+	slices.SortFunc(failed, func(a, b failure) int { return a.index - b.index })
 	if len(failed) == 0 {
 		return updateJournal(ws, j, j.Remove)
 	}
@@ -350,5 +325,9 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err := saveJournal(ws, j); err != nil {
 		return err
 	}
-	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
+	lines := make([]string, len(failed))
+	for i, f := range failed {
+		lines[i] = f.line
+	}
+	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(lines, "\n"))
 }

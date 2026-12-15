@@ -81,8 +81,10 @@ func TestAPIRunDoesNotOverwriteAJournalAnAgentTookOver(t *testing.T) {
 		taken.Agent = true
 		taken.Items[1].Status = runjournal.InProgress
 		taken.Items[1].Lease = &runjournal.Lease{Token: "agent-token", Until: time.Now().Add(time.Hour)}
-		if err := taken.Save(); err != nil {
-			t.Fatal(err)
+		// Written under the journal lock, as a real Claim does: with 2 workers an unlocked write races
+		// the run's own check-then-save.
+		if err := enrich.WithJournalLock(ws, taken.Save); err != nil {
+			t.Error(err)
 		}
 		return []byte(profileReply), nil
 	})

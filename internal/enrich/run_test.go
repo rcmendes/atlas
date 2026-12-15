@@ -93,7 +93,7 @@ func TestEnrichmentQueuesOneWorkItemPerPendingUnitAndNoneForCurrentOrDescriptorP
 		}
 		return []byte(profileReply), nil
 	})
-	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
 	if err != nil {
 		t.Fatalf("enrich.Run: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestACrashOnTheThirdUnitKeepsTheFirstTwoProfilesInTheMap(t *testing.T) {
 	ownHome(t)
 	ws := workspaceWith(t, "acme/a", "acme/b", "acme/c")
 	var calls []string
-	runCrashing(t, ws, enrich.Selection{}, crashOn(3, &calls), enrich.Options{})
+	runCrashing(t, ws, enrich.Selection{}, crashOn(3, &calls), enrich.Options{Jobs: 1})
 	if got, want := profiled(t, ws), []string{"acme/a", "acme/b"}; !slices.Equal(got, want) {
 		t.Errorf("Units with a profile after the crash = %v, want %v", got, want)
 	}
@@ -191,7 +191,7 @@ func TestResumeAfterACrashCallsTheProviderOnlyForTheUnfinishedUnit(t *testing.T)
 	var calls []string
 	// --all queues every Unit, so only the journal can tell which ones are still to do.
 	all := enrich.Selection{All: true}
-	runCrashing(t, ws, all, crashOn(3, &calls), enrich.Options{})
+	runCrashing(t, ws, all, crashOn(3, &calls), enrich.Options{Jobs: 1})
 	ownerGone(t, ws)
 
 	var resumed []string
@@ -199,7 +199,7 @@ func TestResumeAfterACrashCallsTheProviderOnlyForTheUnfinishedUnit(t *testing.T)
 		resumed = append(resumed, unitOf(in))
 		return []byte(profileReply), nil
 	})
-	if err := enrich.Run(context.Background(), ws, all, provide(p), enrich.Options{Resume: true}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); err != nil {
+	if err := enrich.Run(context.Background(), ws, all, provide(p), enrich.Options{Resume: true, Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); err != nil {
 		t.Fatalf("enrich.Run with Resume: %v", err)
 	}
 	if want := []string{"acme/c"}; !slices.Equal(resumed, want) {
@@ -239,7 +239,7 @@ func TestResumeDropsAPendingUnitThatGainedADescriptorProfileSinceTheCrash(t *tes
 	ws := workspaceWith(t, "acme/a", "acme/b", "acme/c")
 	var calls []string
 	all := enrich.Selection{All: true}
-	runCrashing(t, ws, all, crashOn(3, &calls), enrich.Options{})
+	runCrashing(t, ws, all, crashOn(3, &calls), enrich.Options{Jobs: 1})
 	ownerGone(t, ws)
 
 	// Between the crash and the resume, a Descriptor starts stating the profile of acme/c.
@@ -261,7 +261,7 @@ func TestResumeDropsAPendingUnitThatGainedADescriptorProfileSinceTheCrash(t *tes
 		resumed = append(resumed, unitOf(in))
 		return []byte(profileReply), nil
 	})
-	if err := enrich.Run(context.Background(), ws, all, provide(p), enrich.Options{Resume: true}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); err != nil {
+	if err := enrich.Run(context.Background(), ws, all, provide(p), enrich.Options{Resume: true, Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); err != nil {
 		t.Fatalf("enrich.Run with Resume: %v", err)
 	}
 	if len(resumed) != 0 {
@@ -367,7 +367,7 @@ func TestEnrichmentRecordsAUnitThatFailsThreeTimesAsFailedWithItsReason(t *testi
 		return []byte(profileReply), nil
 	})
 	var waits []time.Duration
-	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits), Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
 	if err == nil {
 		t.Fatal("enrich.Run succeeded, want a failure")
 	}
@@ -392,7 +392,7 @@ func TestEnrichmentKeepsAUnitDoneWhenTheRunIsInterruptedDuringItsSuccessfulAttem
 		cancel()
 		return []byte(profileReply), nil
 	})
-	if err := enrich.Run(ctx, ws, enrich.Selection{All: true}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); !errors.Is(err, context.Canceled) {
+	if err := enrich.Run(ctx, ws, enrich.Selection{All: true}, provide(p), enrich.Options{Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); !errors.Is(err, context.Canceled) {
 		t.Fatalf("enrich.Run = %v, want the interrupt", err)
 	}
 	if got := profiled(t, ws); !slices.Equal(got, []string{"acme/a"}) {
