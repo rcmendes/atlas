@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Status is where a Work item stands.
@@ -35,6 +36,11 @@ type Item struct {
 	Result   json.RawMessage `json:"result,omitempty"`
 }
 
+// Owner is the process that is running a Run journal's run.
+type Owner struct {
+	PID int `json:"pid"`
+}
+
 // Journal is the Run journal of one run. It holds no API key, only Work items and their results.
 type Journal struct {
 	Kind      string `json:"kind"`
@@ -43,6 +49,9 @@ type Journal struct {
 	// resumed run can tell that its saved results no longer apply.
 	Basis string `json:"basis,omitempty"`
 	Items []Item `json:"items"`
+	// Owner is the process running the journal's run, and is nil once that run has ended; a journal
+	// whose Owner is gone or dead was left by a run that failed, was interrupted or crashed.
+	Owner *Owner `json:"owner,omitempty"`
 
 	path string
 }
@@ -54,6 +63,27 @@ func New(path, kind, workspace string, names []string) *Journal {
 		j.Items = append(j.Items, Item{Name: n, Status: Pending})
 	}
 	return j
+}
+
+// Claim records the calling process as the one running this journal's run.
+func (j *Journal) Claim() { j.Owner = &Owner{PID: os.Getpid()} }
+
+// Release clears the owner, as when the run has ended and the journal is kept for --resume.
+func (j *Journal) Release() { j.Owner = nil }
+
+// Active reports whether a running process owns the journal. A process that has exited, or no owner,
+// means the run is over, so the journal can be resumed or discarded. A process id reused by an
+// unrelated process reads as active, which refuses a run rather than letting two overlap.
+func (j *Journal) Active() bool {
+	if j.Owner == nil || j.Owner.PID <= 0 {
+		return false
+	}
+	proc, err := os.FindProcess(j.Owner.PID)
+	if err != nil {
+		return false
+	}
+	err = proc.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ReturnInFlightToPending puts every in-progress Work item back to pending, as after an interrupt.

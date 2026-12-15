@@ -103,6 +103,11 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	if err != nil {
 		return Summary{}, err
 	}
+	defer func() {
+		if ferr := journal.finish(); ferr != nil {
+			err = errors.Join(err, ferr)
+		}
+	}()
 	for _, name := range cfg.Repositories {
 		if cerr := ctx.Err(); cerr != nil {
 			return Summary{}, interrupted(journal, cerr)
