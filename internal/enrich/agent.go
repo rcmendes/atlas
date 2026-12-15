@@ -17,9 +17,33 @@ import (
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
-// journalLock names the lock that makes every read-modify-write of the Enrichment Run journal by an agent
-// take turns across processes. It is always taken before the Map lock, never after.
+// journalLock names the lock that makes every read-modify-write of the Enrichment Run journal take turns
+// across processes: agent claim, apply and fail, the API run's journal updates, and a scan's start (its
+// Lease check and its own journal save). Lock order: enrich-journal first, then enrich-map (the Map lock,
+// taken inside by apply), never the reverse; nothing takes enrich-journal while holding enrich-map.
 const journalLock = "enrich-journal"
+
+// WithJournalLock runs fn holding the Enrichment journal lock of the Workspace in ws. A scan uses it to
+// make its Lease check and its journal save one step against a concurrent claim.
+func WithJournalLock(ws string, fn func() error) error {
+	return runjournal.WithLock(ws, journalLock, fn)
+}
+
+// scanActive reports whether a scan of the Workspace is running (its Run journal is owned by a live process).
+func scanActive(ws string) (*runjournal.Journal, bool, error) {
+	path, err := runjournal.Path(ws, "scan")
+	if err != nil {
+		return nil, false, err
+	}
+	j, err := runjournal.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return j, j.Active(), nil
+}
 
 // defaultLease is how long a claim holds a Unit when the caller names no length.
 const defaultLease = 30 * time.Minute
@@ -57,6 +81,11 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return ErrNoMap
+	}
+	if sj, active, err := scanActive(ws); err != nil {
+		return err
+	} else if active {
+		return fmt.Errorf("a scan of this Workspace is running (%s, %s): wait for it to finish before claiming a Unit", sj.Holder(), sj.Summary())
 	}
 	now := opts.now()
 	lease := opts.Lease

@@ -181,7 +181,10 @@ func TestLastApplyWithNothingFailedRemovesTheJournal(t *testing.T) {
 	if err := enrich.ApplyClaimed(ws, domainKey(a.Unit.Key), a.Lease.Token, clk.Now, strings.NewReader(profileReply), quiet); err != nil {
 		t.Fatal(err)
 	}
-	path, _ := runjournal.Path(ws, "enrich")
+	path, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatalf("runjournal.Path: %v", err)
+	}
 	if _, err := runjournal.Read(path); err == nil {
 		t.Errorf("Run journal still exists after the run finished with no failures")
 	}

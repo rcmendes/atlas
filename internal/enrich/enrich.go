@@ -295,8 +295,8 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			continue
 		}
 		j.Items[i].Status = runjournal.InProgress
-		if err := j.Save(); err != nil {
-			return fmt.Errorf("save Run journal: %w", err)
+		if err := saveJournal(ws, j); err != nil {
+			return err
 		}
 		in, err := json.Marshal(struct {
 			pendingUnit
@@ -322,8 +322,8 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
 			j.ReturnInFlightToPending()
 			j.Release()
-			if err := j.Save(); err != nil {
-				return fmt.Errorf("save Run journal: %w", err)
+			if err := saveJournal(ws, j); err != nil {
+				return err
 			}
 			return ctx.Err()
 		}
@@ -338,17 +338,17 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			fmt.Fprintln(stdout, "enriched", pu.Key)
 			log.Info("unit enriched", "unit", pu.Key)
 		}
-		if err := j.Save(); err != nil {
-			return fmt.Errorf("save Run journal: %w", err)
+		if err := saveJournal(ws, j); err != nil {
+			return err
 		}
 	}
 	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
 	if len(failed) == 0 {
-		return j.Remove()
+		return updateJournal(ws, j, j.Remove)
 	}
 	j.Release()
-	if err := j.Save(); err != nil {
-		return fmt.Errorf("save Run journal: %w", err)
+	if err := saveJournal(ws, j); err != nil {
+		return err
 	}
 	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 }

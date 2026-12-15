@@ -38,6 +38,9 @@ type Deps struct {
 	// LeaseHeld says whether an agent holds an unexpired Lease on a Unit of an Enrichment run of the
 	// Workspace in dir; a scan is refused while one does. Nil means no check.
 	LeaseHeld func(dir string) (bool, error)
+	// WithJournalLock runs fn holding the lock every Enrichment claim takes, so the Lease check and the
+	// scan's own journal save are one step no claim can land inside. Nil means no lock.
+	WithJournalLock func(dir string, fn func() error) error
 	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
 	// 3 attempts with backoff.
 	Retry retry.Policy
