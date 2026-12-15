@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/core"
@@ -139,12 +140,10 @@ func unlinkedRequirements(in []domain.RequirementEntry) []domain.RequirementEntr
 }
 
 // Apply validates a Unit profile read as JSON and stores it on the Unit.
+// A Unit that an Agent mode run holds as a Work item is refused here: only the holder of its Lease may
+// apply it (ApplyClaimed).
 func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
-	if err := applyUnit(ws, key, stdin); err != nil {
-		return err
-	}
-	log.Info("unit profile applied", "unit", key, "workspace", ws)
-	return nil
+	return ApplyClaimed(ws, key, "", time.Now, stdin, log)
 }
 
 // applyUnit reads the Map, stores the validated Unit profile on the Unit and writes the Map back, as the
@@ -296,8 +295,8 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			continue
 		}
 		j.Items[i].Status = runjournal.InProgress
-		if err := j.Save(); err != nil {
-			return fmt.Errorf("save Run journal: %w", err)
+		if err := saveJournal(ws, j); err != nil {
+			return err
 		}
 		in, err := json.Marshal(struct {
 			pendingUnit
@@ -323,8 +322,8 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
 			j.ReturnInFlightToPending()
 			j.Release()
-			if err := j.Save(); err != nil {
-				return fmt.Errorf("save Run journal: %w", err)
+			if err := saveJournal(ws, j); err != nil {
+				return err
 			}
 			return ctx.Err()
 		}
@@ -339,17 +338,17 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			fmt.Fprintln(stdout, "enriched", pu.Key)
 			log.Info("unit enriched", "unit", pu.Key)
 		}
-		if err := j.Save(); err != nil {
-			return fmt.Errorf("save Run journal: %w", err)
+		if err := saveJournal(ws, j); err != nil {
+			return err
 		}
 	}
 	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
 	if len(failed) == 0 {
-		return j.Remove()
+		return updateJournal(ws, j, j.Remove)
 	}
 	j.Release()
-	if err := j.Save(); err != nil {
-		return fmt.Errorf("save Run journal: %w", err)
+	if err := saveJournal(ws, j); err != nil {
+		return err
 	}
 	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 }

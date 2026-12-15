@@ -23,14 +23,47 @@ type scanJournal struct {
 	removed bool
 }
 
+// afterLeaseCheck is a test seam: startJournal calls it between the agent Lease check and the journal save,
+// the window a competing claim must not be able to use.
+var afterLeaseCheck = func() {}
+
 // startJournal opens the Run journal of a scan and queues every Repository of the Workspace as a Work item.
 // An unfinished journal is refused unless opts says to resume or discard it. A resumed journal keeps the
 // results of finished Work items only when the Workspace settings are unchanged; failed and in-flight
 // items go back to pending either way.
+//
+// Lock order: the Lease check and the journal save run under the enrich-journal lock (deps.WithJournalLock),
+// the lock Enrichment's claim also takes, so a claim and a starting scan cannot both proceed: whichever
+// takes the lock second sees the other's journal. The scan takes no other lock inside it.
 func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*scanJournal, error) {
 	if opts.Resume && opts.Fresh {
 		return nil, errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished scan, --fresh discards it")
 	}
+	if deps.WithJournalLock == nil {
+		return startJournalLocked(wsDir, cfg, deps, opts)
+	}
+	var sj *scanJournal
+	err := deps.WithJournalLock(wsDir, func() (err error) {
+		sj, err = startJournalLocked(wsDir, cfg, deps, opts)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sj, nil
+}
+
+func startJournalLocked(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*scanJournal, error) {
+	if deps.LeaseHeld != nil {
+		held, err := deps.LeaseHeld(wsDir)
+		if err != nil {
+			return nil, fmt.Errorf("check for agent leases: %w", err)
+		}
+		if held {
+			return nil, errors.New("an agent holds an unexpired lease on a Unit of an Enrichment run of this Workspace: wait for the agents to finish, or for the lease to expire, before scanning")
+		}
+	}
+	afterLeaseCheck()
 	if deps.JournalPath == nil {
 		return &scanJournal{}, nil
 	}
@@ -52,7 +85,7 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 	j.Basis = basis
 	old, readErr := runjournal.Read(path)
 	if readErr == nil && old.Active() {
-		return nil, fmt.Errorf("another scan of this Workspace is running (process %d, %s): wait for it to finish", old.Owner.PID, old.Summary())
+		return nil, fmt.Errorf("another scan of this Workspace is running (%s, %s): wait for it to finish", old.Holder(), old.Summary())
 	}
 	if opts.Fresh {
 		if err := j.Remove(); err != nil {

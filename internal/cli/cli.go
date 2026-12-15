@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
@@ -72,7 +73,9 @@ var (
 		"       atlas repos [<workspace>]\n" +
 		"       atlas enrich [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
-		"       atlas enrich apply <unit> [<workspace>] < profile.json\n" +
+		"       atlas enrich claim [<workspace>] [--lease <duration>]\n" +
+		"       atlas enrich apply <unit> [<workspace>] [--token <token>] < profile.json\n" +
+		"       atlas enrich fail <unit> [<workspace>] --token <token> --reason <text> [--retryable]\n" +
 		"       atlas install [--harness claude|codex|devin]\n" +
 		"       atlas view [<workspace>] [--port <n>] [--no-open]\n" +
 		"       atlas version\n" +
@@ -261,11 +264,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "enrich":
 		// Bare enrich is API mode; run stays an alias for workflows already copied into Map repositories.
 		sub, rest := "run", args[1:]
-		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run") {
+		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run" || rest[0] == "claim" || rest[0] == "fail") {
 			sub, rest = rest[0], rest[1:]
 		}
 		unit := ""
-		if sub == "apply" {
+		if sub == "apply" || sub == "fail" {
 			switch {
 			case len(rest) != 0 && !strings.HasPrefix(rest[0], "-"):
 				unit, rest = rest[0], rest[1:]
@@ -275,7 +278,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		}
 		var sel enrich.Selection
 		var opts enrich.Options
+		var agent agentFlags
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
+			agent.register(fs)
 			fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished run from its Run journal, trying again only the Units that did not finish")
 			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again")
 			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
@@ -290,10 +295,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if err == nil && sub != "run" && (opts.Resume || opts.Fresh) {
 			return errUsage
 		}
-		if err != nil || fs.NArg() > 0 || (sub == "apply" && (sel.All || len(sel.Units) > 0)) {
+		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "claim") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
 		switch sub {
+		case "claim":
+			return enrich.Claim(wsAbs, agent.options(), stdout, stderr, log)
+		case "fail":
+			return enrich.Fail(wsAbs, domain.UnitKey(unit), agent.token, agent.reason, agent.retryable, agent.options(), stdout, log)
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
@@ -305,7 +314,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			}
 			return commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout)
 		}
-		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
+		return enrich.ApplyClaimed(wsAbs, domain.UnitKey(unit), agent.token, time.Now, stdin, log)
 	}
 	return errUsage
 }
