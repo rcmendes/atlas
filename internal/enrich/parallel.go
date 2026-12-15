@@ -1,0 +1,176 @@
+package enrich
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/mapwriter"
+	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
+	"github.com/rcmendes/atlas/internal/runjournal"
+)
+
+// DefaultJobs is how many Units API mode enriches at once without --jobs.
+const DefaultJobs = 4
+
+// poolSize resolves Options.Jobs: 0 is DefaultJobs, a negative number is refused.
+func poolSize(jobs int) (int, error) {
+	switch {
+	case jobs < 0:
+		return 0, fmt.Errorf("--jobs must be at least 1, got %d", jobs)
+	case jobs == 0:
+		return DefaultJobs, nil
+	}
+	return jobs, nil
+}
+
+// failure is a Unit whose Enrichment failed, kept with the Run journal index so the report keeps queue order.
+type failure struct {
+	index int
+	line  string
+}
+
+// runState is what the workers of one Enrichment run share. mu guards every field and the Run journal.
+type runState struct {
+	ws     string
+	j      *runjournal.Journal
+	stdout io.Writer
+	log    *slog.Logger
+
+	mu       sync.Mutex
+	failed   []failure
+	wrote    int
+	err      error
+	panicked any
+}
+
+// enrichAll hands the Run journal indexes in todo to a pool of jobs workers, in order. A worker takes no new
+// Unit once ctx is done or a Unit stopped the run; Units already started run to their end. A panic in a
+// worker (the tests' simulated crash) stops the run and is raised again on the caller's goroutine.
+func (r *runState) enrichAll(ctx context.Context, todo []int, jobs int, one func(i int) error) {
+	queue := make(chan int)
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	halt := func() { stopOnce.Do(func() { close(stop) }) }
+	var wg sync.WaitGroup
+	for range min(jobs, max(len(todo), 1)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if p := recover(); p != nil {
+					r.mu.Lock()
+					if r.panicked == nil {
+						r.panicked = p
+					}
+					r.mu.Unlock()
+					halt()
+				}
+			}()
+			for i := range queue {
+				if err := one(i); err != nil {
+					r.mu.Lock()
+					if r.err == nil {
+						r.err = err
+					}
+					r.mu.Unlock()
+					halt()
+				}
+			}
+		}()
+	}
+dispatch:
+	for _, i := range todo {
+		if ctx.Err() != nil {
+			break
+		}
+		// When stop is closed and a worker is idle, select would pick either case at random: look at stop first.
+		select {
+		case <-stop:
+			break dispatch
+		default:
+		}
+		select {
+		case queue <- i:
+		case <-stop:
+			break dispatch
+		case <-ctx.Done():
+			break dispatch
+		}
+	}
+	close(queue)
+	wg.Wait()
+}
+
+// enrichOne runs one Unit's Work item: it asks the provider with the retry policy, stores the profile on the
+// Map and records the outcome in the Run journal. It returns an error only for a failure that stops the whole run.
+func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossary []domain.GlossaryTerm, provider ports.ProfileProvider, policy retry.Policy) error {
+	r.mu.Lock()
+	name := r.j.Items[i].Name
+	pu, ok := queuedUnit(m, name)
+	if !ok {
+		r.mu.Unlock()
+		return nil
+	}
+	r.j.Items[i].Status = runjournal.InProgress
+	err := saveJournal(r.ws, r.j)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	in, err := json.Marshal(struct {
+		pendingUnit
+		Glossary []domain.GlossaryTerm `json:"glossary"`
+	}{pu, glossary})
+	if err != nil {
+		return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
+	}
+	// A Retryable failure, a reply that fails the Unit profile schema included, asks the provider again.
+	retries, err := policy.Do(ctx, func() error {
+		raw, err := provider.Profile(ctx, in)
+		if err != nil {
+			return err
+		}
+		err = applyUnit(r.ws, pu.Key, bytes.NewReader(raw))
+		var invalid *invalidProfileError
+		if errors.As(err, &invalid) {
+			return retry.Retryable(err)
+		}
+		return err
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil && ctx.Err() != nil {
+		// Left InProgress: the run returns it to the queue once every worker has stopped.
+		return nil
+	}
+	r.j.Items[i].Attempts += retries + 1
+	if err != nil {
+		r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
+		r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
+		r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
+	} else {
+		r.j.Items[i].Status = runjournal.Done
+		r.wrote++
+		fmt.Fprintln(r.stdout, "enriched", pu.Key)
+		r.log.Info("unit enriched", "unit", pu.Key)
+	}
+	return saveJournal(r.ws, r.j)
+}
+
+// unfinished is true when a Unit is still queued or was left in flight, as an interrupt does.
+func (r *runState) unfinished() bool {
+	for _, it := range r.j.Items {
+		if it.Status == runjournal.Pending || it.Status == runjournal.InProgress {
+			return true
+		}
+	}
+	return false
+}
