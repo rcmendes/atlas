@@ -2,13 +2,10 @@
 package scan
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -80,82 +77,29 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		rows[i].Name = name
 		rowOf[name] = i
 	}
+	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
 	for _, name := range cfg.Repositories {
-		dir := filepath.Join(root, name.Folder())
-		if _, err := os.Stat(dir); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
-			rows[rowOf[name]].ZeroUnitReason = "not cloned"
-			continue
-		}
-		ex := cfg.Exclude
-		mapFolder, _ := mapFolderIn(dir, wsDir)
-		if mapFolder != "" {
-			ex = append(slices.Clone(cfg.Exclude), mapFolder)
-		}
-		view, err := deps.OpenRepository(dir, name, ex)
-		if err != nil {
-			problems = append(problems, err.Error())
-			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, err.Error())
-			continue
-		}
-		desc, err := deps.ReadDescriptor(view)
+		res, err := ScanRepository(in, name)
 		if err != nil {
 			return Summary{}, err
 		}
-		views[name] = view
-		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
-		if rm, ok := view.(ports.Remoter); ok {
-			repo.WebBase = core.WebBase(rm.Remote())
+		rows[rowOf[name]] = res.Summary
+		if res.Problem != "" {
+			problems = append(problems, res.Problem)
 		}
-		if knowledge {
-			repo.Glossary = deps.ReadGlossary(view)
-			areas = append(areas, deps.ReadProductAreas(view)...)
+		if res.Repository == nil {
+			continue
 		}
-		repos = append(repos, repo)
-		facts = append(facts, desc.Facts...)
-		if cfg.RequirementPattern != nil {
-			// Pull request titles and bodies are read when GitHub access works; default-branch commit
-			// messages are always read too, so IDs cited only by direct pushes are not lost.
-			if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
-				for _, pr := range prs {
-					if pr.FilesTruncated {
-						truncated++
-					}
-					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
-				}
-				viaPR++
-			} else {
-				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
-				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, "pull request history unavailable; using commit messages")
-				viaCommit++
-			}
-			history, ok := view.(ports.CommitHistory)
-			if !ok {
-				return Summary{}, fmt.Errorf("%s: %s cannot list commits", name, dir)
-			}
-			cs, err := history.Commits()
-			if err != nil {
-				return Summary{}, err
-			}
-			commits[name] = append(commits[name], mappedCommits(cs, ex)...)
+		views[name] = res.View
+		repos = append(repos, *res.Repository)
+		areas = append(areas, res.Areas...)
+		facts = append(facts, res.Facts...)
+		if len(res.Commits) > 0 {
+			commits[name] = res.Commits
 		}
-		filtered := ports.Filtered(view, ex)
-		for _, x := range xs {
-			fx, err := x.Extract(filtered, facts)
-			var warns ports.Warnings
-			if errors.As(err, &warns) {
-				for _, w := range warns {
-					log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
-				}
-				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, warns...)
-				err = nil
-			}
-			if err != nil {
-				return Summary{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
-			}
-			facts = append(facts, fx...)
-		}
+		viaPR += res.ViaPR
+		viaCommit += res.ViaCommit
+		truncated += res.Truncated
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
