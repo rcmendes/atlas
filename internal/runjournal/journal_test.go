@@ -85,3 +85,50 @@ func TestSaveTightensAWiderJournalFolder(t *testing.T) {
 		t.Errorf("journal folder mode = %v, want no group or world access", di.Mode().Perm())
 	}
 }
+
+func TestPathIsTheSameThroughASymlinkToTheMapFolder(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatalf("os.Symlink(%s, %s): %v", real, link, err)
+	}
+	want, err := runjournal.Path(real, "scan")
+	if err != nil {
+		t.Fatalf("runjournal.Path(%s): %v", real, err)
+	}
+	got, err := runjournal.Path(link, "scan")
+	if err != nil {
+		t.Fatalf("runjournal.Path(%s): %v", link, err)
+	}
+	if got != want {
+		t.Errorf("Path(symlink) = %s, want %s, the path of the folder it points at", got, want)
+	}
+}
+
+func TestReturnInFlightToPendingKeepsFinishedAndFailedItems(t *testing.T) {
+	j := runjournal.New(filepath.Join(t.TempDir(), "scan.json"), "scan", "/maps/acme", []string{"acme/a", "acme/b", "acme/c"})
+	j.Items[0].Status = runjournal.Done
+	j.Items[1].Status = runjournal.InProgress
+	j.Items[2].Status = runjournal.Failed
+	j.ReturnInFlightToPending()
+	want := []runjournal.Status{runjournal.Done, runjournal.Pending, runjournal.Failed}
+	for i, it := range j.Items {
+		if it.Status != want[i] {
+			t.Errorf("item %s status = %s, want %s", it.Name, it.Status, want[i])
+		}
+	}
+}
+
+func TestBasisIsSavedWithTheJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scan.json")
+	j := runjournal.New(path, "scan", "/maps/acme", nil)
+	j.Basis = "abc123"
+	if err := j.Save(); err != nil {
+		t.Fatal(err)
+	}
+	back, err := runjournal.Read(path)
+	if err != nil || back.Basis != "abc123" {
+		t.Errorf("Read.Basis = %q, %v, want abc123", back.Basis, err)
+	}
+}

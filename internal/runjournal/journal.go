@@ -18,6 +18,8 @@ type Status string
 const (
 	// Pending is a Work item not yet processed.
 	Pending Status = "pending"
+	// InProgress is a Work item a worker has taken and not yet finished.
+	InProgress Status = "in_progress"
 	// Done is a Work item whose result is saved in the journal.
 	Done Status = "done"
 	// Failed is a Work item that failed; Reason says why.
@@ -37,7 +39,10 @@ type Item struct {
 type Journal struct {
 	Kind      string `json:"kind"`
 	Workspace string `json:"workspace"`
-	Items     []Item `json:"items"`
+	// Basis fingerprints what the run was started from (for a scan, the Workspace settings), so a
+	// resumed run can tell that its saved results no longer apply.
+	Basis string `json:"basis,omitempty"`
+	Items []Item `json:"items"`
 
 	path string
 }
@@ -49,6 +54,35 @@ func New(path, kind, workspace string, names []string) *Journal {
 		j.Items = append(j.Items, Item{Name: n, Status: Pending})
 	}
 	return j
+}
+
+// ReturnInFlightToPending puts every in-progress Work item back to pending, as after an interrupt.
+func (j *Journal) ReturnInFlightToPending() {
+	for i := range j.Items {
+		if j.Items[i].Status == InProgress {
+			j.Items[i].Status = Pending
+		}
+	}
+}
+
+// RetryFailed puts every failed Work item back to pending, clearing its reason, so a resumed run tries it again.
+func (j *Journal) RetryFailed() {
+	for i := range j.Items {
+		if j.Items[i].Status == Failed {
+			j.Items[i].Status, j.Items[i].Reason = Pending, ""
+		}
+	}
+}
+
+// Summary says in a few words how far the run got, for a message to a person.
+func (j *Journal) Summary() string {
+	done := 0
+	for _, it := range j.Items {
+		if it.Status == Done {
+			done++
+		}
+	}
+	return fmt.Sprintf("%d of %d done", done, len(j.Items))
 }
 
 // Root is the folder holding the Run journals of this machine's user: runs/ in the folder that holds
@@ -70,6 +104,12 @@ func Path(wsDir, kind string) (string, error) {
 	abs, err := filepath.Abs(wsDir)
 	if err != nil {
 		return "", err
+	}
+	// Symlinks are resolved so every spelling of the Map folder finds the same journal on --resume.
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("resolve the Map folder %s for the Run journal: %w", wsDir, err)
 	}
 	sum := sha256.Sum256([]byte(abs))
 	return filepath.Join(root, hex.EncodeToString(sum[:8]), kind+".json"), nil

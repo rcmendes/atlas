@@ -2,6 +2,8 @@
 package scan
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -59,8 +61,24 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	return err
 }
 
+// Options says what a scan does with an unfinished Run journal; the zero value refuses to run over one.
+type Options struct {
+	// Resume continues from the journal, reusing finished Repositories whose SHA and Workspace settings are unchanged.
+	Resume bool
+	// Fresh discards an unfinished journal and scans every Repository.
+	Fresh bool
+}
+
+// ErrInterrupted is returned when a scan was stopped before it finished; its Run journal is kept for --resume.
+var ErrInterrupted = errors.New("scan interrupted")
+
 // RunWithSummary is Run plus the per-Repository outcome a terminal UI renders.
 func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err error) {
+	return RunWithOptions(context.Background(), root, wsDir, log, deps, Options{})
+}
+
+// RunWithOptions is RunWithSummary that can be interrupted through ctx and can resume or discard a Run journal.
+func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, deps Deps, opts Options) (summary Summary, err error) {
 	cfg, err := deps.LoadWorkspace(wsDir)
 	if err != nil {
 		return Summary{}, err
@@ -81,20 +99,35 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		rowOf[name] = i
 	}
 	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
-	journal, err := startJournal(wsDir, cfg.Repositories, deps)
+	journal, err := startJournal(wsDir, cfg, deps, opts)
 	if err != nil {
 		return Summary{}, err
 	}
 	for _, name := range cfg.Repositories {
-		res, err := ScanRepository(in, name)
-		if err != nil {
-			if jerr := journal.record(name, res, err); jerr != nil {
-				log.Warn("Run journal not updated", "repository", name, "error", jerr)
+		if cerr := ctx.Err(); cerr != nil {
+			if jerr := journal.interrupt(); jerr != nil {
+				return Summary{}, errors.Join(fmt.Errorf("%w: %w", ErrInterrupted, cerr), jerr)
 			}
-			return Summary{}, err
+			return Summary{}, fmt.Errorf("%w: run atlas scan --resume to continue: %w", ErrInterrupted, cerr)
 		}
-		if err := journal.record(name, res, nil); err != nil {
-			return Summary{}, err
+		res, reused := journal.saved(in, name)
+		if reused {
+			log.Info("reusing the saved result of a finished repository", "repository", name)
+		} else {
+			if err := journal.begin(name); err != nil {
+				return Summary{}, err
+			}
+			var scanErr error
+			res, scanErr = ScanRepository(in, name)
+			if scanErr != nil {
+				if jerr := journal.record(name, res, scanErr); jerr != nil {
+					log.Warn("Run journal not updated", "repository", name, "error", jerr)
+				}
+				return Summary{}, scanErr
+			}
+			if err := journal.record(name, res, nil); err != nil {
+				return Summary{}, err
+			}
 		}
 		rows[rowOf[name]] = res.Summary
 		if res.Problem != "" {
