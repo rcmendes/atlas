@@ -76,6 +76,7 @@ var (
 		"       atlas enrich claim [<workspace>] [--lease <duration>]\n" +
 		"       atlas enrich apply <unit> [<workspace>] [--token <token>] < profile.json\n" +
 		"       atlas enrich fail <unit> [<workspace>] --token <token> --reason <text> [--retryable]\n" +
+		"       atlas enrich status [<workspace>]\n" +
 		"       atlas install [--harness claude|codex|devin]\n" +
 		"       atlas view [<workspace>] [--port <n>] [--no-open]\n" +
 		"       atlas version\n" +
@@ -271,7 +272,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "enrich":
 		// Bare enrich is API mode; run stays an alias for workflows already copied into Map repositories.
 		sub, rest := "run", args[1:]
-		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run" || rest[0] == "claim" || rest[0] == "fail") {
+		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run" || rest[0] == "claim" || rest[0] == "fail" || rest[0] == "status") {
 			sub, rest = rest[0], rest[1:]
 		}
 		unit := ""
@@ -314,7 +315,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 				}
 			})
 		}
-		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "claim") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
+		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "claim" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
 		switch sub {
@@ -322,6 +323,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			return enrich.Claim(wsAbs, agent.options(), stdout, stderr, log)
 		case "fail":
 			return enrich.Fail(wsAbs, domain.UnitKey(unit), agent.token, agent.reason, agent.retryable, agent.options(), stdout, log)
+		case "status":
+			return enrich.Status(wsAbs, stdout)
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
