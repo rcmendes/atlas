@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,9 @@ var errSetupPublishFlags = errors.New("setup no longer takes --map or --local: i
 // setup shows one plan for a folder of clones (or one Repository), asks once, then writes
 // workspace.yaml, lists the Workspace, installs the skill, scans, and makes the Map folder a
 // local git repository. Re-running converges on the same result.
+// setupScan makes setup's scan start over, as it always has: setup has no --resume to offer.
+var setupScan = scan.Options{Fresh: true}
+
 func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) error {
 	for _, a := range args {
 		for _, f := range []string{"map", "local"} {
@@ -133,7 +137,7 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		return err
 	}
 
-	summary, scanErr := scan.RunWithSummary(rootAbs, ws, log, scanDeps())
+	summary, scanErr := scan.RunWithOptions(context.Background(), rootAbs, ws, log, scanDeps(), setupScan)
 	if scanErr != nil {
 		return scanFailureError{err: scanErr, summary: summary}
 	}
@@ -242,7 +246,7 @@ func setupInRepository(home string, reg registry, top string, name domain.Worksp
 	if err := listAndInstall(home, entry, ws, harnessArg, stdout, log); err != nil {
 		return err
 	}
-	summary, scanErr := scan.RunWithSummary(scanRoot, ws, log, scanDeps())
+	summary, scanErr := scan.RunWithOptions(context.Background(), scanRoot, ws, log, scanDeps(), setupScan)
 	if scanErr != nil {
 		return scanFailureError{err: scanErr, summary: summary}
 	}

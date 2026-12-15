@@ -8,8 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
@@ -63,7 +65,7 @@ func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
-		"       atlas scan [<workspace>] [--root <dir>]\n" +
+		"       atlas scan [<workspace>] [--root <dir>] [--resume | --fresh]\n" +
 		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
@@ -156,27 +158,32 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 // parseScanFlags parses scan's flags around an optional Workspace name. The Map folder comes
 // from resolveWorkspace; the folder of clones from --root, else from the scan root this
 // machine recorded (scanRootFor).
-func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
+func parseScanFlags(args []string) (rootAbs, wsAbs string, opts scan.Options, err error) {
 	for _, a := range args {
 		if a == "--commit" || a == "-commit" {
-			return "", "", errScanCommitFlag
+			return "", "", opts, errScanCommitFlag
 		}
 	}
 	fs := newFlagSet("scan")
 	root := fs.String("root", "", "folder holding a clone of each Repository (default: the recorded scan root)")
+	fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished scan from its Run journal, scanning again only Repositories that changed or did not finish")
+	fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished scan's Run journal and scan every Repository")
 	name, err := parseNamed(fs, args)
 	if err != nil {
-		return "", "", err
+		return "", "", opts, err
+	}
+	if opts.Resume && opts.Fresh {
+		return "", "", opts, errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished scan, --fresh discards it")
 	}
 	if wsAbs, err = resolveWorkspace(name); err != nil {
-		return "", "", err
+		return "", "", opts, err
 	}
 	if *root != "" {
 		rootAbs, err = filepath.Abs(*root)
 	} else {
 		rootAbs, err = scanRootFor(wsAbs)
 	}
-	return rootAbs, wsAbs, err
+	return rootAbs, wsAbs, opts, err
 }
 
 var errScanCommitFlag = errors.New("scan no longer takes --commit: it commits by itself in a dedicated Map repository, and never in an In-Repository Map's host Repository")
@@ -216,11 +223,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		rootAbs, wsAbs, err := parseScanFlags(args[1:])
+		rootAbs, wsAbs, opts, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
-		summary, scanErr := scan.RunWithSummary(rootAbs, wsAbs, log, scanDeps())
+		// Ctrl-C stops the scan between Repositories and keeps its Run journal for --resume.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		summary, scanErr := scan.RunWithOptions(ctx, rootAbs, wsAbs, log, scanDeps(), opts)
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}
@@ -255,13 +265,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			}
 		}
 		var sel enrich.Selection
+		var resume, fresh bool
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
+			fs.BoolVar(&resume, "resume", false, "not supported yet: Enrichment cannot resume")
+			fs.BoolVar(&fresh, "fresh", false, "not supported yet: Enrichment cannot resume")
 			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
 			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
 				sel.Units = append(sel.Units, domain.UnitKey(k))
 				return nil
 			})
 		})
+		if err == nil && (resume || fresh) {
+			flagName := "--resume"
+			if fresh {
+				flagName = "--fresh"
+			}
+			return fmt.Errorf("enrich does not support %s yet: Enrichment runs do not keep a Run journal", flagName)
+		}
 		if err != nil || fs.NArg() > 0 || (sub == "apply" && (sel.All || len(sel.Units) > 0)) {
 			return orUsage(err)
 		}

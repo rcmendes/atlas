@@ -39,21 +39,38 @@ type RepositoryScan struct {
 	ViaPR, ViaCommit, Truncated int
 }
 
+// locate returns where a Repository is cloned, the paths to leave out of it (the Workspace's exclusions
+// plus the Map folder when it lives inside the clone), and that Map folder's path in the clone.
+func locate(in RepositoryInput, name domain.RepositoryName) (dir string, exclude []string, mapFolder string) {
+	dir = filepath.Join(in.Root, name.Folder())
+	exclude = in.Config.Exclude
+	mapFolder, _ = mapFolderIn(dir, in.WorkspaceDir)
+	if mapFolder != "" {
+		exclude = append(slices.Clone(in.Config.Exclude), mapFolder)
+	}
+	return dir, exclude, mapFolder
+}
+
+// openView opens a cloned Repository; ok is false when it has no clone or cannot be opened.
+func openView(in RepositoryInput, name domain.RepositoryName) (view ports.RepositoryView, ok bool) {
+	dir, ex, _ := locate(in, name)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, false
+	}
+	view, err := in.Deps.OpenRepository(dir, name, ex)
+	return view, err == nil
+}
+
 // ScanRepository extracts the facts of one Repository. It never reads another Repository's facts:
 // each Extractor receives only the facts of this Repository.
 func ScanRepository(in RepositoryInput, name domain.RepositoryName) (RepositoryScan, error) {
 	cfg, deps, log := in.Config, in.Deps, in.Log
 	res := RepositoryScan{Summary: RepositorySummary{Name: name}}
-	dir := filepath.Join(in.Root, name.Folder())
+	dir, ex, mapFolder := locate(in, name)
 	if _, err := os.Stat(dir); err != nil {
 		res.Problem = fmt.Sprintf("%s: no clone found under %s", name, in.Root)
 		res.Summary.ZeroUnitReason = "not cloned"
 		return res, nil
-	}
-	ex := cfg.Exclude
-	mapFolder, _ := mapFolderIn(dir, in.WorkspaceDir)
-	if mapFolder != "" {
-		ex = append(slices.Clone(cfg.Exclude), mapFolder)
 	}
 	view, err := deps.OpenRepository(dir, name, ex)
 	if err != nil {
