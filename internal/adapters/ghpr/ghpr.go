@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 type Reader struct{}
@@ -23,7 +27,7 @@ var run = func(args ...string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("gh: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("gh: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -50,7 +54,7 @@ func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]por
 		}
 		out, err := run(args...)
 		if err != nil {
-			return nil, err
+			return nil, classify(err)
 		}
 		page, err := parsePage(out)
 		if err != nil {
@@ -62,6 +66,31 @@ func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]por
 		}
 		cursor = page.endCursor
 	}
+}
+
+var retryAfterRe = regexp.MustCompile(`(?i)retry-after:?\s*(\d+)`)
+
+// classify marks a gh failure as a Retryable failure when it is a rate limit (primary or secondary), a
+// 429 or a 5xx, and keeps the Retry-After seconds when the message carries them. gh prints response
+// headers only when asked, so the delay is often absent and the policy's backoff applies instead.
+func classify(err error) error {
+	if marked := retry.TransientIO(err); marked != err {
+		return marked
+	}
+	msg := strings.ToLower(err.Error())
+	retryable := strings.Contains(msg, "rate limit") || strings.Contains(msg, "http 429")
+	for _, code := range []string{"http 500", "http 502", "http 503", "http 504"} {
+		retryable = retryable || strings.Contains(msg, code)
+	}
+	if !retryable {
+		return err
+	}
+	if m := retryAfterRe.FindStringSubmatch(err.Error()); m != nil {
+		if secs, perr := strconv.Atoi(m[1]); perr == nil && secs > 0 {
+			return retry.RetryableAfter(err, time.Duration(secs)*time.Second)
+		}
+	}
+	return retry.Retryable(err)
 }
 
 type prPage struct {
@@ -92,13 +121,17 @@ func parsePage(raw []byte) (prPage, error) {
 				} `json:"pullRequests"`
 			} `json:"repository"`
 		} `json:"data"`
-		Errors []struct{ Message string }
+		Errors []struct{ Type, Message string }
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return prPage{}, err
 	}
 	if len(in.Errors) > 0 {
-		return prPage{}, fmt.Errorf("gh: %s", in.Errors[0].Message)
+		err := fmt.Errorf("gh: %s", in.Errors[0].Message)
+		if in.Errors[0].Type == "RATE_LIMITED" {
+			return prPage{}, retry.Retryable(err)
+		}
+		return prPage{}, err
 	}
 	if in.Data.Repository == nil {
 		return prPage{}, fmt.Errorf("gh: repository not found or not visible")

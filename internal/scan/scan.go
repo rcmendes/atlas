@@ -14,6 +14,7 @@ import (
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 // Deps are the adapters the use case needs, wired by the composition root.
@@ -34,6 +35,9 @@ type Deps struct {
 	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
 	// Map folder; nil means the scan keeps no Run journal.
 	JournalPath func(dir string) (string, error)
+	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
+	// 3 attempts with backoff.
+	Retry retry.Policy
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -43,12 +47,16 @@ type RepositorySummary struct {
 	Components     int
 	Warnings       []string
 	ZeroUnitReason string
+	// Retries counts the times this Repository's work was tried again after a Retryable failure in this run.
+	Retries int
 }
 
 // Summary is the scan outcome rendered for people; structured logs remain the machine interface.
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
+	// Retries is the sum of the Repositories' retries in this run.
+	Retries int
 	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
@@ -98,6 +106,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		rows[i].Name = name
 		rowOf[name] = i
 	}
+	var failed []string
 	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
 	journal, err := startJournal(wsDir, cfg, deps, opts)
 	if err != nil {
@@ -115,19 +124,41 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		res, reused := journal.saved(in, name)
 		if reused {
 			log.Info("reusing the saved result of a finished repository", "repository", name)
+			// Retries made by the run that saved this result are not this run's.
+			res.Summary.Retries = 0
 		} else {
 			if err := journal.begin(name); err != nil {
 				return Summary{}, err
 			}
-			var scanErr error
-			res, scanErr = ScanRepository(in, name)
+			retries, scanErr := deps.Retry.Do(ctx, func() error {
+				var err error
+				res, err = ScanRepository(ctx, in, name)
+				return err
+			})
+			res.Summary.Retries += retries
+			attempts := retries + 1
+			if cerr := ctx.Err(); cerr != nil && scanErr != nil {
+				return Summary{}, interrupted(journal, cerr)
+			}
+			if scanErr != nil && retry.IsRetryable(scanErr) {
+				// A Retryable failure that outlasted its attempts fails this Work item only; the other
+				// Repositories are still scanned, so a --resume redoes just this one.
+				if jerr := journal.record(name, RepositoryScan{}, attempts, scanErr); jerr != nil {
+					return Summary{}, jerr
+				}
+				log.Warn("repository failed after its retries", "repository", name, "attempts", attempts, "error", scanErr)
+				failed = append(failed, fmt.Sprintf("%s: failed after %d attempts: %v", name, attempts, scanErr))
+				rows[rowOf[name]].Retries = retries
+				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, fmt.Sprintf("failed after %d attempts: %v", attempts, scanErr))
+				continue
+			}
 			if scanErr != nil {
-				if jerr := journal.record(name, res, scanErr); jerr != nil {
+				if jerr := journal.record(name, res, attempts, scanErr); jerr != nil {
 					log.Warn("Run journal not updated", "repository", name, "error", jerr)
 				}
 				return Summary{}, scanErr
 			}
-			if err := journal.record(name, res, nil); err != nil {
+			if err := journal.record(name, res, attempts, nil); err != nil {
 				return Summary{}, err
 			}
 		}
@@ -170,6 +201,9 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
 	core.LinkEntryPoints(units, repos)
 	summary.Repositories = rows
+	for _, r := range rows {
+		summary.Retries += r.Retries
+	}
 	summary.EntryPoints = map[domain.InterfaceKind]int{}
 	unlinked := map[domain.RepositoryName]bool{}
 	for _, u := range units {
@@ -211,7 +245,16 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		for _, p := range problems {
 			log.Warn("repository could not be opened", "problem", p)
 		}
-		return summary, fmt.Errorf("%d repositories could not be opened; Map left unchanged: %s", len(problems), strings.Join(problems, "; "))
+		err = fmt.Errorf("%d repositories could not be opened; Map left unchanged: %s", len(problems), strings.Join(problems, "; "))
+	}
+	if len(failed) > 0 {
+		for _, f := range failed {
+			log.Warn("repository failed", "problem", f)
+		}
+		err = errors.Join(err, fmt.Errorf("%d repositories failed after their retries; Map left unchanged: %s", len(failed), strings.Join(failed, "; ")))
+	}
+	if err != nil {
+		return summary, err
 	}
 	var hist *core.History
 	if cfg.RequirementPattern != nil {

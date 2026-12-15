@@ -1,6 +1,7 @@
 package scan_test
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,10 +65,10 @@ func TestScanRepositoryReturnsOneRepositorysFactsWithoutOthers(t *testing.T) {
 	in := scan.RepositoryInput{Root: root, WorkspaceDir: t.TempDir(), Config: cfg, Extractors: deps.Extractors(nil), Deps: deps, Log: slog.Default()}
 
 	// Scan beta first, then alpha: alpha must not see beta's facts.
-	if _, err := scan.ScanRepository(in, b); err != nil {
+	if _, err := scan.ScanRepository(context.Background(), in, b); err != nil {
 		t.Fatal(err)
 	}
-	got, err := scan.ScanRepository(in, a)
+	got, err := scan.ScanRepository(context.Background(), in, a)
 	if err != nil {
 		t.Fatal(err)
 	}

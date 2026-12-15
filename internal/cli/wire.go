@@ -29,6 +29,7 @@ import (
 	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/runjournal"
 	"github.com/rcmendes/atlas/internal/scan"
 )
@@ -42,6 +43,9 @@ var extractors = func() []ports.Extractor {
 var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRequest, error) {
 	return ghpr.Reader{}.MergedPullRequests(name, base)
 }
+
+// retryPolicy is a variable so tests can replace the waits between attempts; the zero value is the real policy.
+var retryPolicy retry.Policy
 
 // newProvider is a variable so tests can supply a fake provider; the API key comes from the
 // environment, and workspace.yaml's enrichment block only overrides the defaults.
@@ -73,6 +77,7 @@ func scanDeps() scan.Deps {
 		ReadPrevious:  mapwriter.ReadPrevious,
 		WriteMap:      mapwriter.Write,
 		WriteScanTime: maprepo.WriteLocalScanTime,
+		Retry:         retryPolicy,
 		JournalPath:   func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
 	}
 }
