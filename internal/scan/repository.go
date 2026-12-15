@@ -15,7 +15,7 @@ import (
 
 // RepositoryInput is what extracting one Repository needs: where it lives, the Workspace settings and the adapters.
 type RepositoryInput struct {
-	// Root is the folder holding the clones; WorkspaceDir is the Workspace folder, which may sit inside a clone.
+	// Root is the folder holding the clones; WorkspaceDir is the Map folder, which may sit inside a clone.
 	Root, WorkspaceDir string
 	Config             core.Workspace
 	Extractors         []ports.Extractor
