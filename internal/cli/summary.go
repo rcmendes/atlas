@@ -12,7 +12,13 @@ import (
 )
 
 // stderrIsTerminal keeps the human scan summary off pipes and files, where scripts expect structured logs only.
-var stderrIsTerminal = func(w io.Writer) bool {
+var stderrIsTerminal = isCharDevice
+
+// stdoutIsTerminal tells whether stdout is a live terminal; a variable so tests can stand in for one.
+var stdoutIsTerminal = isCharDevice
+
+// isCharDevice reports whether w is a terminal file.
+func isCharDevice(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false

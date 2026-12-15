@@ -245,6 +245,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		defer stop()
 		deps := scanDeps()
 		view := newProgress(stderr, stderrIsTerminal(stderr), "scan")
+		// A panic must not leave the region on screen; Close is safe to call twice.
+		defer view.Close()
 		deps.Progress = scanProgress(view)
 		// Log lines go through the display, so they do not tear the redrawn region, and one lock guards
 		// the writer whether or not it is a terminal.
@@ -331,7 +333,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			// Ctrl-C stops Enrichment between Units and keeps its Run journal for --resume.
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			if err := enrich.Run(ctx, wsAbs, sel, newProvider, opts, stdout, stderr, log); err != nil {
+			view := newProgress(stderr, stderrIsTerminal(stderr), "enrich")
+			// A panic that Run raises again must not leave the region on screen; Close is safe to call twice.
+			defer view.Close()
+			opts.Progress = enrichProgress(view)
+			opts.Retry = retryPolicy
+			// Log lines go through the display, so they do not tear the redrawn region.
+			log = slog.New(slog.NewTextHandler(view, nil))
+			out := stdout
+			if stdoutIsTerminal(stdout) && stderrIsTerminal(stderr) {
+				// The enriched lines always go to stdout; when both streams are terminals they share the screen with
+				// the region, so each line is written between a clear and a redraw of it.
+				out = view.Through(stdout)
+			}
+			runErr := enrich.Run(ctx, wsAbs, sel, newProvider, opts, out, view, log)
+			view.Close()
+			if err := runErr; err != nil {
 				var partial *enrich.UnitsFailedError
 				if !errors.As(err, &partial) {
 					return err
