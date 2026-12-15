@@ -27,7 +27,8 @@ type RepositoryInput struct {
 type RepositoryScan struct {
 	// Repository is nil when the Repository could not be opened; Problem then says why.
 	Repository *core.Repository
-	View       ports.RepositoryView
+	// View is not saved in the Run journal: a resumed scan opens the Repository again.
+	View ports.RepositoryView `json:"-"`
 	// Facts holds the Descriptor's facts, then the Extractors' facts, of this Repository only.
 	Facts   []domain.UnitFact
 	Areas   []domain.ProductArea

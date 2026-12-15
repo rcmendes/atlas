@@ -29,6 +29,9 @@ type Deps struct {
 	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
 	// WriteScanTime records scan freshness for a local-only Map; nil means freshness is not recorded.
 	WriteScanTime func(dir, root string) error
+	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
+	// Map folder; nil means the scan keeps no Run journal.
+	JournalPath func(dir string) (string, error)
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -78,9 +81,19 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		rowOf[name] = i
 	}
 	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
+	journal, err := startJournal(wsDir, cfg.Repositories, deps)
+	if err != nil {
+		return Summary{}, err
+	}
 	for _, name := range cfg.Repositories {
 		res, err := ScanRepository(in, name)
 		if err != nil {
+			if jerr := journal.record(name, res, err); jerr != nil {
+				log.Warn("Run journal not updated", "repository", name, "error", jerr)
+			}
+			return Summary{}, err
+		}
+		if err := journal.record(name, res, nil); err != nil {
 			return Summary{}, err
 		}
 		rows[rowOf[name]] = res.Summary
@@ -159,7 +172,7 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		for _, p := range problems {
 			log.Warn("repository could not be opened", "problem", p)
 		}
-		return summary, fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
+		return summary, fmt.Errorf("%d repositories could not be opened; Map left unchanged: %s", len(problems), strings.Join(problems, "; "))
 	}
 	var hist *core.History
 	if cfg.RequirementPattern != nil {
@@ -174,6 +187,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		if err := deps.WriteScanTime(wsDir, root); err != nil {
 			return summary, err
 		}
+	}
+	if err := journal.remove(); err != nil {
+		return summary, err
 	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil

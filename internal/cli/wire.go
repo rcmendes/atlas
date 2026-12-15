@@ -29,6 +29,7 @@ import (
 	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/runjournal"
 	"github.com/rcmendes/atlas/internal/scan"
 )
 
@@ -72,5 +73,6 @@ func scanDeps() scan.Deps {
 		ReadPrevious:  mapwriter.ReadPrevious,
 		WriteMap:      mapwriter.Write,
 		WriteScanTime: maprepo.WriteLocalScanTime,
+		JournalPath:   func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
 	}
 }
