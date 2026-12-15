@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,16 +18,25 @@ import (
 )
 
 // noSleep makes every retry wait instant for the test, so none sleeps, and restores the policy afterwards.
-func noSleep(t *testing.T) *[]time.Duration {
+// It returns a function giving the waits asked for so far; workers may retry in parallel, so it is safe for
+// concurrent use.
+func noSleep(t *testing.T) func() []time.Duration {
 	t.Helper()
+	var mu sync.Mutex
 	var delays []time.Duration
 	old := retryPolicy
 	retryPolicy = retry.Policy{Wait: func(ctx context.Context, d time.Duration) error {
+		mu.Lock()
+		defer mu.Unlock()
 		delays = append(delays, d)
 		return ctx.Err()
 	}}
 	t.Cleanup(func() { retryPolicy = old })
-	return &delays
+	return func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]time.Duration(nil), delays...)
+	}
 }
 
 // busyExtractor is an Extractor whose Repository is busy for its first failures calls.
@@ -113,7 +123,7 @@ func TestScanWithARepositoryFailingThreeTimesLeavesTheMapAndNamesTheAttempts(t *
 func TestScanRetriesARateLimitedPullRequestCallBeforeFallingBackToCommitMessages(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	withTerminalStderr(t)
-	delays := noSleep(t)
+	waits := noSleep(t)
 	calls := 0
 	old := pullRequests
 	pullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) {
@@ -127,8 +137,8 @@ func TestScanRetriesARateLimitedPullRequestCallBeforeFallingBackToCommitMessages
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatalf("exit %d, want the fallback to succeed:\n%s", code, stderr.String())
 	}
-	if calls != 3 || len(*delays) != 2 || (*delays)[0] != 3*time.Second {
-		t.Errorf("PullRequests called %d times with waits %v, want 3 calls and the 3s Retry-After honoured", calls, *delays)
+	if delays := waits(); calls != 3 || len(delays) != 2 || delays[0] != 3*time.Second {
+		t.Errorf("PullRequests called %d times with waits %v, want 3 calls and the 3s Retry-After honoured", calls, delays)
 	}
 	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
 	if err != nil {

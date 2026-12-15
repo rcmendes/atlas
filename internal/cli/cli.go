@@ -245,10 +245,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		deps := scanDeps()
 		view := newProgress(stderr, stderrIsTerminal(stderr), "scan")
 		deps.Progress = scanProgress(view)
-		if view.tty {
-			// Log lines go through the display, so they do not tear the redrawn region.
-			log = slog.New(slog.NewTextHandler(view, nil))
-		}
+		// Log lines go through the display, so they do not tear the redrawn region, and one lock guards
+		// the writer whether or not it is a terminal.
+		log = slog.New(slog.NewTextHandler(view, nil))
 		summary, scanErr := scan.RunWithOptions(ctx, rootAbs, wsAbs, log, deps, opts)
 		view.Close()
 		if scanErr != nil {

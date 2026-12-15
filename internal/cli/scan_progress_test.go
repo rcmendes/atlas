@@ -155,6 +155,24 @@ func TestScanOffATerminalWritesOnePlainLinePerWorkItemEventAndNoEscapeSequences(
 	}
 }
 
+func TestScanOffATerminalWithSeveralJobsWritesLogAndEventLinesUnderOneLock(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	withPlainStderr(t)
+	noSleep(t)
+	withPerRepositoryExtractor(t)
+	root, ws := progressFixture(t)
+	// A bytes.Buffer is not safe for concurrent use: the race detector flags a logger and a display
+	// that write to it under different locks.
+	var stderr bytes.Buffer
+	code := RunIO([]string{"-C", ws, "scan", "--root", root, "--jobs", "3"}, strings.NewReader(""), io.Discard, &stderr)
+	if code == 0 {
+		t.Fatalf("exit 0, want non-zero because acme/orders failed after its retries:\n%s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "repository failed after its retries") {
+		t.Errorf("log line missing:\n%s", stderr.String())
+	}
+}
+
 func TestScanProgressCountsMatchTheRunJournal(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	withTerminalStderr(t)
