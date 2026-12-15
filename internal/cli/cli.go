@@ -242,7 +242,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		// Ctrl-C stops the scan between Repositories and keeps its Run journal for --resume.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		summary, scanErr := scan.RunWithOptions(ctx, rootAbs, wsAbs, log, scanDeps(), opts)
+		deps := scanDeps()
+		view := newProgress(stderr, stderrIsTerminal(stderr), "scan")
+		deps.Progress = scanProgress(view)
+		if view.tty {
+			// Log lines go through the display, so they do not tear the redrawn region.
+			log = slog.New(slog.NewTextHandler(view, nil))
+		}
+		summary, scanErr := scan.RunWithOptions(ctx, rootAbs, wsAbs, log, deps, opts)
+		view.Close()
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}

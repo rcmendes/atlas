@@ -44,6 +44,45 @@ type Deps struct {
 	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
 	// 3 attempts with backoff.
 	Retry retry.Policy
+	// Progress receives one Event per Work item step of a scan, for a live display; nil means none. Workers
+	// call it from several goroutines at once, so it must be safe for concurrent use.
+	Progress func(Event)
+}
+
+// EventKind says what happened to a Work item.
+type EventKind int
+
+const (
+	// Queued is sent once, when the run's Work items are queued; Event.Total is how many.
+	Queued EventKind = iota
+	// Started is a worker taking a Work item.
+	Started
+	// Retried is a worker trying a Work item again after a Retryable failure; Event.Attempt is the new attempt
+	// number (2 for the first retry) and Event.Reason the failure that caused it.
+	Retried
+	// Reused is a Work item whose finished result from an earlier run was kept.
+	Reused
+	// Finished is a Work item that succeeded.
+	Finished
+	// Failed is a Work item recorded as failed in the Run journal; Event.Attempt is how many times it was
+	// tried in this run and Event.Reason says why.
+	Failed
+)
+
+// Event is one step of a Work item, or the queueing of all of them, as seen by Deps.Progress.
+type Event struct {
+	Kind       EventKind
+	Repository domain.RepositoryName
+	Total      int
+	Attempt    int
+	Reason     string
+}
+
+// emit sends e to the progress callback, if there is one.
+func (d Deps) emit(e Event) {
+	if d.Progress != nil {
+		d.Progress(e)
+	}
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -129,6 +168,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	if err != nil {
 		return Summary{}, err
 	}
+	deps.emit(Event{Kind: Queued, Total: len(cfg.Repositories)})
 	outs := scanRepositories(ctx, in, journal, jobs)
 	// Merge in workspace.yaml order, whatever order the Repositories finished in, so the Map is
 	// byte-identical to a serial scan.
