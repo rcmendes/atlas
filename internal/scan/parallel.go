@@ -64,11 +64,25 @@ func scanRepositories(ctx context.Context, in RepositoryInput, journal *scanJour
 			}
 		}()
 	}
-	// Only this goroutine sends on queue, and it closes it once every item is handed out or the run stops.
+	handOut(ctx, stop, len(names), queue)
+	close(queue)
+	wg.Wait()
+	return outs
+}
+
+// handOut sends the indexes 0..count-1 on queue in order, and returns early once ctx is done or stop is
+// closed. Only the caller's goroutine sends on queue, and it closes it after handOut returns.
+func handOut(ctx context.Context, stop <-chan struct{}, count int, queue chan<- int) {
 dispatch:
-	for i := range names {
+	for i := range count {
 		if ctx.Err() != nil {
 			break
+		}
+		// When stop is closed and a worker is idle, select would pick either case at random: look at stop first.
+		select {
+		case <-stop:
+			break dispatch
+		default:
 		}
 		select {
 		case queue <- i:
@@ -78,9 +92,6 @@ dispatch:
 			break dispatch
 		}
 	}
-	close(queue)
-	wg.Wait()
-	return outs
 }
 
 // scanOne runs one Repository's Work item: it reuses a saved result when one still applies, else it

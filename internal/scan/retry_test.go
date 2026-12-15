@@ -272,7 +272,7 @@ func TestScanCancelledDuringABackoffIsInterruptedAndKeepsTheJournal(t *testing.T
 	deps.Retry = retry.Policy{Wait: waits.wait}
 	calls := 0
 	flakyOpen(&deps, "acme/a", 99, &calls)
-	_, err := scan.RunWithOptions(ctx, root, ws, slog.Default(), deps, scan.Options{})
+	_, err := scan.RunWithOptions(ctx, root, ws, slog.Default(), deps, scan.Options{Jobs: 1})
 	if !errors.Is(err, scan.ErrInterrupted) {
 		t.Fatalf("RunWithOptions error = %v, want scan.ErrInterrupted", err)
 	}
@@ -329,7 +329,10 @@ func TestScanAttemptsARepositoryWhoseOpenFailsWithAPermanentIOErrorOnce(t *testi
 		calls++
 		return nil, &os.PathError{Op: "open", Path: dir, Err: syscall.EACCES}
 	}
-	summary, _ := runSerial(root, ws, deps)
+	summary, err := runSerial(root, ws, deps)
+	if err == nil {
+		t.Fatal("RunWithSummary error = nil, want the permanent open failure reported")
+	}
 	if calls != 1 || summary.Retries != 0 {
 		t.Errorf("OpenRepository(acme/b) called %d times with %d retries, want 1 and 0", calls, summary.Retries)
 	}
