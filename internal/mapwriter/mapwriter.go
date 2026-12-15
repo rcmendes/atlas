@@ -47,7 +47,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "map.json"), append(js, '\n'), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "map.json"), append(js, '\n')); err != nil {
 		return err
 	}
 	var idx strings.Builder
@@ -70,7 +70,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			fmt.Fprintf(&idx, "- %s: used by %s\n", e.Name, keyList(e.Units))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "INDEX.md"), []byte(idx.String()), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "INDEX.md"), []byte(idx.String())); err != nil {
 		return err
 	}
 	for _, u := range units {
@@ -181,7 +181,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return fmt.Sprintf("%s via %s (%s)", e.Name, strings.Join(e.Via, ", "), e.Provenance)
 		})
 		writeComponents(&b, u)
-		if err := os.WriteFile(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String()), 0o644); err != nil {
+		if err := writeFileAtomic(filepath.Join(dir, "units", UnitFile(u.Key)), []byte(b.String())); err != nil {
 			return err
 		}
 	}
@@ -465,4 +465,31 @@ func codeSpan(s string) string {
 		s = " " + s + " "
 	}
 	return fence + s + fence
+}
+
+// writeFileAtomic writes data to a temporary file in path's folder and renames it over path, so a crash
+// leaves either the old file or the new one whole, never a truncated one.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp, 0o644)
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
+		os.Remove(tmp)
+	}
+	return werr
 }
