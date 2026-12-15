@@ -432,3 +432,29 @@ func TestEnrichmentDoesNotRetryAUnitProfileStatedInADescriptorSinceTheRunStarted
 		t.Errorf("stored profile = %+v, want the Descriptor's kept", m.Units[0].Profile)
 	}
 }
+
+// The end summary says, for each failed Unit, why it failed and whether it was retried.
+func TestEnrichmentFailureLinesSayWhetherEachFailedUnitWasRetried(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	p := providerFunc(func(_ context.Context, in []byte) ([]byte, error) {
+		if unitOf(in) == "acme/a" {
+			return nil, retry.Retryable(errors.New("provider returned 503 Service Unavailable"))
+		}
+		return nil, errors.New("provider returned 401 Unauthorized")
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits), Jobs: 1}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	var partial *enrich.UnitsFailedError
+	if !errors.As(err, &partial) {
+		t.Fatalf("enrich.Run = %v, want an *enrich.UnitsFailedError", err)
+	}
+	lines := strings.Split(err.Error(), "\n")[1:]
+	want := []string{
+		"acme/a: failed after 3 attempts, retried 2 times: provider returned 503 Service Unavailable",
+		"acme/b: failed on its first attempt, not retried (permanent failure): provider returned 401 Unauthorized",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("failure lines = %q, want %q", lines, want)
+	}
+}

@@ -88,7 +88,7 @@ func TestPartialEnrichmentCommitsTheSuccessesAndExitsNonZero(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1:\n%s%s", code, out, errs)
 	}
-	if !strings.Contains(errs, "acme/billing: model refused the Unit") {
+	if !strings.Contains(errs, "acme/billing: failed on its first attempt, not retried (permanent failure): model refused the Unit") {
 		t.Errorf("stderr does not name the failed Unit with its reason:\n%s", errs)
 	}
 	if !strings.Contains(out, `committed "atlas enrich: refresh Unit profiles"`) {

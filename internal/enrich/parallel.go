@@ -161,7 +161,7 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		r.j.Items[i].Attempts += retries + 1
 		if err != nil {
 			r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
-			r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
+			r.failed = append(r.failed, failure{index: i, line: failureLine(pu.Key, err, retries)})
 			r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
 			opts.emit(Event{Kind: Failed, Unit: pu.Key, Attempt: retries + 1, Reason: err.Error(), Prior: prior})
 		} else {
@@ -173,6 +173,18 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		}
 		return saveJournal(r.ws, r.j)
 	})
+}
+
+// failureLine is a failed Unit's line in the end summary: its reason and whether it was tried again. retries
+// is how many times the Unit was asked again after its first attempt.
+func failureLine(key domain.UnitKey, err error, retries int) string {
+	switch {
+	case retries > 0:
+		return fmt.Sprintf("%s: failed after %d attempts, retried %d times: %v", key, retries+1, retries, err)
+	case retry.IsRetryable(err):
+		return fmt.Sprintf("%s: failed on its first attempt, not retried: %v", key, err)
+	}
+	return fmt.Sprintf("%s: failed on its first attempt, not retried (permanent failure): %v", key, err)
 }
 
 // profile asks the provider for one Unit's profile and stores it; a reply that fails the Unit profile schema
