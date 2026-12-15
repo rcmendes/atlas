@@ -15,7 +15,10 @@ import (
 )
 
 // scanJournal is the Run journal of one scan; the zero value (a nil pointer) keeps nothing.
-type scanJournal struct{ j *runjournal.Journal }
+type scanJournal struct {
+	j       *runjournal.Journal
+	removed bool
+}
 
 // startJournal opens the Run journal of a scan and queues every Repository of the Workspace as a Work item.
 // An unfinished journal is refused unless opts says to resume or discard it. A resumed journal keeps the
@@ -44,16 +47,19 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 	}
 	j := runjournal.New(path, "scan", wsDir, names)
 	j.Basis = basis
+	old, readErr := runjournal.Read(path)
+	if readErr == nil && old.Active() {
+		return nil, fmt.Errorf("another scan of this Workspace is running (process %d, %s): wait for it to finish", old.Owner.PID, old.Summary())
+	}
 	if opts.Fresh {
 		if err := j.Remove(); err != nil {
 			return nil, fmt.Errorf("discard the Run journal: %w", err)
 		}
 	} else {
-		old, err := runjournal.Read(path)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			return nil, fmt.Errorf("%w; run atlas scan --fresh to discard it", err)
+		case errors.Is(readErr, os.ErrNotExist):
+		case readErr != nil:
+			return nil, fmt.Errorf("%w; run atlas scan --fresh to discard it", readErr)
 		case !opts.Resume:
 			return nil, fmt.Errorf("an unfinished Run journal exists for this Workspace (%s): run atlas scan --resume to continue it or atlas scan --fresh to discard it", old.Summary())
 		case old.Basis == basis && slices.Equal(itemNames(old), names):
@@ -62,6 +68,7 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 			j = old
 		}
 	}
+	j.Claim()
 	if err := j.Save(); err != nil {
 		return nil, fmt.Errorf("save Run journal: %w", err)
 	}
@@ -116,6 +123,19 @@ func (s *scanJournal) begin(name domain.RepositoryName) error {
 	return nil
 }
 
+// finish ends the run's ownership of a journal that is kept: it clears the owner so the next run may
+// resume or discard it. A journal already removed stays removed.
+func (s *scanJournal) finish() error {
+	if s.j == nil || s.removed {
+		return nil
+	}
+	s.j.Release()
+	if err := s.j.Save(); err != nil {
+		return fmt.Errorf("save Run journal: %w", err)
+	}
+	return nil
+}
+
 // interrupt returns in-flight Work items to pending and keeps the journal for --resume.
 func (s *scanJournal) interrupt() error {
 	if s.j == nil {
@@ -164,5 +184,9 @@ func (s *scanJournal) remove() error {
 	if s.j == nil {
 		return nil
 	}
-	return s.j.Remove()
+	if err := s.j.Remove(); err != nil {
+		return err
+	}
+	s.removed = true
+	return nil
 }

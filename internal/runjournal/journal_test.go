@@ -2,6 +2,7 @@ package runjournal_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -133,5 +134,28 @@ func TestBasisIsSavedWithTheJournal(t *testing.T) {
 	}
 	if back.Basis != "abc123" {
 		t.Errorf("Read.Basis = %q, want abc123", back.Basis)
+	}
+}
+
+func TestActiveIsTrueOnlyWhileTheOwningProcessLives(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run a short-lived process to get a dead process id: %v", err)
+	}
+	cases := []struct {
+		name  string
+		owner *runjournal.Owner
+		want  bool
+	}{
+		{"no owner", nil, false},
+		{"this process", &runjournal.Owner{PID: os.Getpid()}, true},
+		{"a process that exited", &runjournal.Owner{PID: cmd.Process.Pid}, false},
+	}
+	for _, c := range cases {
+		j := runjournal.New(filepath.Join(t.TempDir(), "scan.json"), "scan", "/maps/acme", nil)
+		j.Owner = c.owner
+		if got := j.Active(); got != c.want {
+			t.Errorf("Active() with %s as owner = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
