@@ -275,6 +275,9 @@ const (
 	// Failed is a Unit recorded as failed in the Run journal; Event.Attempt is how many times it was tried in
 	// this run and Event.Reason says why.
 	Failed
+	// Reused is a Unit whose Work item an earlier run of a resumed Enrichment already finished (or that no
+	// longer needs a profile): it counts as done without being asked again.
+	Reused
 )
 
 // Event is one step of a Unit's Work item, or the queueing of all of them, as seen by Options.Progress.
@@ -284,6 +287,9 @@ type Event struct {
 	Total   int
 	Attempt int
 	Reason  string
+	// Prior is how many attempts the Run journal already held for the Unit from earlier runs of a resumed
+	// Enrichment; it is sent on Started, Retried, Reused and Failed so a display can match the journal's totals.
+	Prior int
 }
 
 func (o Options) emit(e Event) {
@@ -333,7 +339,13 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			todo = append(todo, i)
 		}
 	}
-	opts.emit(Event{Kind: Queued, Total: len(todo)})
+	// Like a scan, the display counts every Work item of the run, those a resume found already done included.
+	opts.emit(Event{Kind: Queued, Total: len(j.Items)})
+	for i := range j.Items {
+		if j.Items[i].Status == runjournal.Done {
+			opts.emit(Event{Kind: Reused, Unit: domain.UnitKey(j.Items[i].Name), Prior: j.Items[i].Attempts})
+		}
+	}
 	r.enrichAll(ctx, todo, jobs, func(i int) error {
 		return r.enrichOne(ctx, i, m, glossary, provider, opts)
 	})

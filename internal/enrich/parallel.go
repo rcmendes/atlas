@@ -116,7 +116,9 @@ dispatch:
 func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossary []domain.GlossaryTerm, provider ports.ProfileProvider, opts Options) error {
 	var pu pendingUnit
 	var queued bool
+	var prior int
 	err := r.locked(func() error {
+		prior = r.j.Items[i].Attempts
 		var ok bool
 		pu, ok = queuedUnit(m, r.j.Items[i].Name)
 		if !ok {
@@ -130,6 +132,8 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		return err
 	}
 	if !queued {
+		// Nothing to ask the provider for any more: count the Work item as done so the display's total is reached.
+		opts.emit(Event{Kind: Reused, Unit: domain.UnitKey(r.j.Items[i].Name), Prior: prior})
 		return nil
 	}
 	in, err := json.Marshal(struct {
@@ -140,13 +144,13 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
 	}
 	// A Retryable failure, a reply that fails the Unit profile schema included, asks the provider again.
-	opts.emit(Event{Kind: Started, Unit: pu.Key})
+	opts.emit(Event{Kind: Started, Unit: pu.Key, Prior: prior})
 	attempt := 0
 	var lastErr error
 	retries, err := opts.Retry.Do(ctx, func() error {
 		attempt++
 		if attempt > 1 {
-			opts.emit(Event{Kind: Retried, Unit: pu.Key, Attempt: attempt, Reason: lastErr.Error()})
+			opts.emit(Event{Kind: Retried, Unit: pu.Key, Attempt: attempt, Reason: lastErr.Error(), Prior: prior})
 		}
 		lastErr = r.profile(ctx, in, pu, provider)
 		return lastErr
@@ -161,7 +165,7 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 			r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
 			r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
-			opts.emit(Event{Kind: Failed, Unit: pu.Key, Attempt: retries + 1, Reason: err.Error()})
+			opts.emit(Event{Kind: Failed, Unit: pu.Key, Attempt: retries + 1, Reason: err.Error(), Prior: prior})
 		} else {
 			r.j.Items[i].Status = runjournal.Done
 			r.wrote++

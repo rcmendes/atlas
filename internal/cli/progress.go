@@ -115,6 +115,25 @@ func (p *progress) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Through returns a writer for another stream that shares the terminal with the region (stdout, when
+// both are the same screen). Each write clears the region, goes to w and draws the region again, all under
+// the display's lock, so the region is not torn and the text stays on w.
+func (p *progress) Through(w io.Writer) io.Writer { return throughWriter{p: p, w: w} }
+
+type throughWriter struct {
+	p *progress
+	w io.Writer
+}
+
+func (t throughWriter) Write(b []byte) (int, error) {
+	t.p.mu.Lock()
+	defer t.p.mu.Unlock()
+	t.p.clear()
+	n, err := t.w.Write(b)
+	t.p.draw()
+	return n, err
+}
+
 func (p *progress) deactivate(item string) {
 	for i, a := range p.active {
 		if a == item {
