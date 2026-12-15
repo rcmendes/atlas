@@ -265,3 +265,25 @@ func TestResumeAndFreshTogetherAreRefused(t *testing.T) {
 		t.Errorf("error = %v, want it to say --resume and --fresh cannot be combined", err)
 	}
 }
+
+func TestInterruptDuringTheLastRepositoryReturnsInterruptedWritesNoMapAndKeepsTheJournal(t *testing.T) {
+	for name, repos := range map[string]int{"last of several": 3, "only": 1} {
+		t.Run(name, func(t *testing.T) {
+			r := newResumeRig(t)
+			r.cfg.Repositories = r.cfg.Repositories[:repos]
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.interruptAfter(repos, cancel)
+			err := r.run(ctx, scan.Options{})
+			if !errors.Is(err, scan.ErrInterrupted) {
+				t.Fatalf("scan interrupted during its last Repository: error = %v, want scan.ErrInterrupted", err)
+			}
+			if len(r.maps) != 0 {
+				t.Errorf("Map written %d times after an interrupt, want 0", len(r.maps))
+			}
+			if _, statErr := os.Stat(r.journal); statErr != nil {
+				t.Errorf("Run journal after an interrupt: %v, want it kept", statErr)
+			}
+		})
+	}
+}

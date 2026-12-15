@@ -120,6 +120,7 @@ func TestResumeAndFreshTogetherAreRefused(t *testing.T) {
 }
 
 func TestEnrichRejectsResumeAndFreshUntilItSupportsThem(t *testing.T) {
+	ownJournals(t)
 	for _, flag := range []string{"--resume", "--fresh"} {
 		_, ws, _ := fixture(t)
 		code, _, errOut := runCLI([]string{"-C", ws, "enrich", flag}, "")

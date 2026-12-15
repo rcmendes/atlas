@@ -128,7 +128,10 @@ func TestBasisIsSavedWithTheJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	back, err := runjournal.Read(path)
-	if err != nil || back.Basis != "abc123" {
-		t.Errorf("Read.Basis = %q, %v, want abc123", back.Basis, err)
+	if err != nil {
+		t.Fatalf("runjournal.Read(%s): %v", path, err)
+	}
+	if back.Basis != "abc123" {
+		t.Errorf("Read.Basis = %q, want abc123", back.Basis)
 	}
 }

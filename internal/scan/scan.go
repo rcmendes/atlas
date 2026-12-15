@@ -105,10 +105,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	}
 	for _, name := range cfg.Repositories {
 		if cerr := ctx.Err(); cerr != nil {
-			if jerr := journal.interrupt(); jerr != nil {
-				return Summary{}, errors.Join(fmt.Errorf("%w: %w", ErrInterrupted, cerr), jerr)
-			}
-			return Summary{}, fmt.Errorf("%w: run atlas scan --resume to continue: %w", ErrInterrupted, cerr)
+			return Summary{}, interrupted(journal, cerr)
 		}
 		res, reused := journal.saved(in, name)
 		if reused {
@@ -146,6 +143,10 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		viaPR += res.ViaPR
 		viaCommit += res.ViaCommit
 		truncated += res.Truncated
+	}
+	// An interrupt during the last Repository must not write the Map either.
+	if cerr := ctx.Err(); cerr != nil {
+		return Summary{}, interrupted(journal, cerr)
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
@@ -226,6 +227,14 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil
+}
+
+// interrupted keeps the Run journal (in-flight Work items back to pending) and builds the interrupted outcome.
+func interrupted(journal *scanJournal, cause error) error {
+	if jerr := journal.interrupt(); jerr != nil {
+		return errors.Join(fmt.Errorf("%w: %w", ErrInterrupted, cause), jerr)
+	}
+	return fmt.Errorf("%w: run atlas scan --resume to continue: %w", ErrInterrupted, cause)
 }
 
 // skippedGroups lists, sorted, each folder or exclude entry that hid at least one of files, with its rule.
