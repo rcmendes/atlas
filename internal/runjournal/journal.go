@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,13 +51,14 @@ func New(path, kind, workspace string, names []string) *Journal {
 	return j
 }
 
-// Root is the folder holding the Run journals of this machine's user, under the user cache folder.
+// Root is the folder holding the Run journals of this machine's user: runs/ in the folder that holds
+// the Workspace list (workspaces.yaml), so a cache cleaner never deletes a journal a --resume needs.
 func Root() (string, error) {
-	cache, err := os.UserCacheDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("find the user cache folder for the Run journal: %w", err)
+		return "", fmt.Errorf("find the home folder for the Run journal: %w", err)
 	}
-	return filepath.Join(cache, "atlas", "runs"), nil
+	return filepath.Join(home, ".atlas", "runs"), nil
 }
 
 // Path is where the Run journal of a kind of run on the Workspace in wsDir is kept.
@@ -88,7 +90,7 @@ func Read(path string) (*Journal, error) {
 }
 
 // Save replaces the journal file atomically; the folder and file are readable by their owner only.
-func (j *Journal) Save() error {
+func (j *Journal) Save() (err error) {
 	raw, err := json.Marshal(j)
 	if err != nil {
 		return err
@@ -97,28 +99,43 @@ func (j *Journal) Save() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".journal-*")
 	if err != nil {
 		return err
 	}
+	committed, closed := false, false
+	defer func() {
+		if committed {
+			return
+		}
+		var cleanup []error
+		if !closed {
+			if cerr := tmp.Close(); cerr != nil {
+				cleanup = append(cleanup, fmt.Errorf("close temp journal: %w", cerr))
+			}
+		}
+		if rerr := os.Remove(tmp.Name()); rerr != nil && !os.IsNotExist(rerr) {
+			cleanup = append(cleanup, fmt.Errorf("remove temp journal: %w", rerr))
+		}
+		err = errors.Join(append([]error{err}, cleanup...)...)
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
 		return err
 	}
 	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
 		return err
 	}
+	closed = true
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
 		return err
 	}
 	if err := os.Rename(tmp.Name(), j.path); err != nil {
-		os.Remove(tmp.Name())
 		return err
 	}
+	committed = true
 	return nil
 }
 

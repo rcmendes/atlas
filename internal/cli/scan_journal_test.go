@@ -14,7 +14,6 @@ func ownJournals(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 }
 
 // journals lists the Run journals the machine holds for scans.
@@ -57,7 +56,10 @@ func TestScanWithAMissingCloneLeavesTheMapAndKeepsAPrivateJournalOutsideIt(t *te
 	if code == 0 || !strings.Contains(errOut, "acme/ghost: no clone found") {
 		t.Fatalf("exit %d, want non-zero naming acme/ghost and its reason:\n%s", code, errOut)
 	}
-	after, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	after, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatalf("os.ReadFile(map.json) after the scan: %v", err)
+	}
 	if string(after) != string(before) {
 		t.Error("map.json changed although a Repository failed")
 	}

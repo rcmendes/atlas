@@ -33,7 +33,10 @@ func TestSavedJournalIsOwnerOnlyAndReplacedAtomically(t *testing.T) {
 	if di.Mode().Perm()&0o077 != 0 {
 		t.Errorf("journal folder mode = %v, want no group or world access", di.Mode().Perm())
 	}
-	entries, _ := os.ReadDir(filepath.Dir(path))
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("os.ReadDir(journal folder): %v", err)
+	}
 	if len(entries) != 1 {
 		t.Errorf("journal folder holds %d files, want only the journal (no temp file left)", len(entries))
 	}
@@ -43,7 +46,9 @@ func TestSavedJournalIsOwnerOnlyAndReplacedAtomically(t *testing.T) {
 	}
 }
 
-func TestPathLivesUnderTheUserCacheNotUnderTheWorkspace(t *testing.T) {
+func TestPathLivesBesideTheWorkspaceListNotUnderTheWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	ws := t.TempDir()
 	p, err := runjournal.Path(ws, "scan")
 	if err != nil {
@@ -52,8 +57,31 @@ func TestPathLivesUnderTheUserCacheNotUnderTheWorkspace(t *testing.T) {
 	if strings.HasPrefix(p, ws) {
 		t.Errorf("Path(%s) = %s, want it outside the Map folder", ws, p)
 	}
-	p2, _ := runjournal.Path(t.TempDir(), "scan")
+	if want := filepath.Join(home, ".atlas", "runs") + string(filepath.Separator); !strings.HasPrefix(p, want) {
+		t.Errorf("Path = %s, want it under %s, the folder holding workspaces.yaml", p, want)
+	}
+	p2, err := runjournal.Path(t.TempDir(), "scan")
+	if err != nil {
+		t.Fatalf("runjournal.Path(second Workspace): %v", err)
+	}
 	if p == p2 {
 		t.Errorf("two Workspaces share the journal path %s", p)
+	}
+}
+
+func TestSaveTightensAWiderJournalFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "runs", "abc")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("os.MkdirAll: %v", err)
+	}
+	if err := runjournal.New(filepath.Join(dir, "scan.json"), "scan", "/maps/acme", nil).Save(); err != nil {
+		t.Fatal(err)
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("os.Stat(journal folder): %v", err)
+	}
+	if di.Mode().Perm()&0o077 != 0 {
+		t.Errorf("journal folder mode = %v, want no group or world access", di.Mode().Perm())
 	}
 }
