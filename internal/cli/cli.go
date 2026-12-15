@@ -329,6 +329,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			if err := enrich.Run(ctx, wsAbs, sel, newProvider, opts, stdout, stderr, log); err != nil {
+				var partial *enrich.UnitsFailedError
+				if !errors.As(err, &partial) {
+					return err
+				}
+				// The Units that succeeded are still committed; the failed ones stay in the Run journal.
+				if cerr := commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout); cerr != nil {
+					return errors.Join(err, cerr)
+				}
 				return err
 			}
 			return commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout)
