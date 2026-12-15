@@ -5,7 +5,6 @@ import (
 
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/mapwriter"
-	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
@@ -19,7 +18,7 @@ func EnrichOneWithBrokenJournal(jobs int) (raised any) {
 	defer func() { raised = recover() }()
 	r := &runState{j: runjournal.New("", "enrich", "", nil)}
 	r.enrichAll(context.Background(), []int{0}, jobs, func(i int) error {
-		return r.enrichOne(context.Background(), i, mapwriter.Map{}, []domain.GlossaryTerm(nil), nil, retry.Policy{})
+		return r.enrichOne(context.Background(), i, mapwriter.Map{}, []domain.GlossaryTerm(nil), nil, Options{})
 	})
 	if r.panicked != nil {
 		panic(r.panicked)

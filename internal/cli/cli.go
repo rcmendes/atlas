@@ -331,7 +331,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			// Ctrl-C stops Enrichment between Units and keeps its Run journal for --resume.
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			if err := enrich.Run(ctx, wsAbs, sel, newProvider, opts, stdout, stderr, log); err != nil {
+			view := newProgress(stderr, stderrIsTerminal(stderr), "enrich")
+			opts.Progress = enrichProgress(view)
+			// Log lines go through the display, so they do not tear the redrawn region.
+			log = slog.New(slog.NewTextHandler(view, nil))
+			out := stdout
+			if isCharDevice(stdout) {
+				// The enriched lines share the terminal with the region, so they go above it too.
+				out = view
+			}
+			runErr := enrich.Run(ctx, wsAbs, sel, newProvider, opts, out, view, log)
+			view.Close()
+			if err := runErr; err != nil {
 				var partial *enrich.UnitsFailedError
 				if !errors.As(err, &partial) {
 					return err

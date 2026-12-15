@@ -254,6 +254,42 @@ type Options struct {
 	// Jobs is how many Units are enriched at once; 0 means DefaultJobs. The pool does not adapt to rate limits:
 	// a rate limit is a Retryable failure with backoff.
 	Jobs int
+	// Progress receives one Event per Work item step of the run, for a live display; nil means none. Workers
+	// call it concurrently, so it must be safe for concurrent use.
+	Progress func(Event)
+}
+
+// EventKind says what happened to a Unit's Work item.
+type EventKind int
+
+const (
+	// Queued is sent once, when the run's Work items are queued; Event.Total is how many.
+	Queued EventKind = iota
+	// Started is a worker taking a Unit.
+	Started
+	// Retried is a worker asking the provider again after a Retryable failure; Event.Attempt is the new
+	// attempt number (2 for the first retry) and Event.Reason the failure that caused it.
+	Retried
+	// Finished is a Unit whose profile was written.
+	Finished
+	// Failed is a Unit recorded as failed in the Run journal; Event.Attempt is how many times it was tried in
+	// this run and Event.Reason says why.
+	Failed
+)
+
+// Event is one step of a Unit's Work item, or the queueing of all of them, as seen by Options.Progress.
+type Event struct {
+	Kind    EventKind
+	Unit    domain.UnitKey
+	Total   int
+	Attempt int
+	Reason  string
+}
+
+func (o Options) emit(e Event) {
+	if o.Progress != nil {
+		o.Progress(e)
+	}
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
@@ -297,8 +333,9 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			todo = append(todo, i)
 		}
 	}
+	opts.emit(Event{Kind: Queued, Total: len(todo)})
 	r.enrichAll(ctx, todo, jobs, func(i int) error {
-		return r.enrichOne(ctx, i, m, glossary, provider, opts.Retry)
+		return r.enrichOne(ctx, i, m, glossary, provider, opts)
 	})
 	if r.panicked != nil {
 		panic(r.panicked)

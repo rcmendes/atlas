@@ -113,7 +113,7 @@ dispatch:
 
 // enrichOne runs one Unit's Work item: it asks the provider with the retry policy, stores the profile on the
 // Map and records the outcome in the Run journal. It returns an error only for a failure that stops the whole run.
-func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossary []domain.GlossaryTerm, provider ports.ProfileProvider, policy retry.Policy) error {
+func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossary []domain.GlossaryTerm, provider ports.ProfileProvider, opts Options) error {
 	var pu pendingUnit
 	var queued bool
 	err := r.locked(func() error {
@@ -140,17 +140,16 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
 	}
 	// A Retryable failure, a reply that fails the Unit profile schema included, asks the provider again.
-	retries, err := policy.Do(ctx, func() error {
-		raw, err := provider.Profile(ctx, in)
-		if err != nil {
-			return err
+	opts.emit(Event{Kind: Started, Unit: pu.Key})
+	attempt := 0
+	var lastErr error
+	retries, err := opts.Retry.Do(ctx, func() error {
+		attempt++
+		if attempt > 1 {
+			opts.emit(Event{Kind: Retried, Unit: pu.Key, Attempt: attempt, Reason: lastErr.Error()})
 		}
-		err = applyUnit(r.ws, pu.Key, bytes.NewReader(raw))
-		var invalid *invalidProfileError
-		if errors.As(err, &invalid) {
-			return retry.Retryable(err)
-		}
-		return err
+		lastErr = r.profile(ctx, in, pu, provider)
+		return lastErr
 	})
 	return r.locked(func() error {
 		if err != nil && ctx.Err() != nil {
@@ -162,14 +161,31 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 			r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
 			r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
+			opts.emit(Event{Kind: Failed, Unit: pu.Key, Attempt: retries + 1, Reason: err.Error()})
 		} else {
 			r.j.Items[i].Status = runjournal.Done
 			r.wrote++
+			opts.emit(Event{Kind: Finished, Unit: pu.Key})
 			fmt.Fprintln(r.stdout, "enriched", pu.Key)
 			r.log.Info("unit enriched", "unit", pu.Key)
 		}
 		return saveJournal(r.ws, r.j)
 	})
+}
+
+// profile asks the provider for one Unit's profile and stores it; a reply that fails the Unit profile schema
+// is a Retryable failure.
+func (r *runState) profile(ctx context.Context, in []byte, pu pendingUnit, provider ports.ProfileProvider) error {
+	raw, err := provider.Profile(ctx, in)
+	if err != nil {
+		return err
+	}
+	err = applyUnit(r.ws, pu.Key, bytes.NewReader(raw))
+	var invalid *invalidProfileError
+	if errors.As(err, &invalid) {
+		return retry.Retryable(err)
+	}
+	return err
 }
 
 // locked runs fn holding mu and releases it even when fn panics, so the worker's recovery can take mu.
