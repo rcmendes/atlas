@@ -265,22 +265,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			}
 		}
 		var sel enrich.Selection
-		var resume, fresh bool
+		var opts enrich.Options
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
-			fs.BoolVar(&resume, "resume", false, "not supported yet: Enrichment cannot resume")
-			fs.BoolVar(&fresh, "fresh", false, "not supported yet: Enrichment cannot resume")
+			fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished run from its Run journal, trying again only the Units that did not finish")
+			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again")
 			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
 			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
 				sel.Units = append(sel.Units, domain.UnitKey(k))
 				return nil
 			})
 		})
-		if err == nil && (resume || fresh) {
-			flagName := "--resume"
-			if fresh {
-				flagName = "--fresh"
-			}
-			return fmt.Errorf("enrich does not support %s yet: Enrichment runs do not keep a Run journal", flagName)
+		if err == nil && opts.Resume && opts.Fresh {
+			return errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished run, --fresh discards it")
+		}
+		if err == nil && sub != "run" && (opts.Resume || opts.Fresh) {
+			return errUsage
 		}
 		if err != nil || fs.NArg() > 0 || (sub == "apply" && (sel.All || len(sel.Units) > 0)) {
 			return orUsage(err)
@@ -289,7 +288,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
-			if err := enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, stderr, log); err != nil {
+			// Ctrl-C stops Enrichment between Units and keeps its Run journal for --resume.
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if err := enrich.Run(ctx, wsAbs, sel, newProvider, opts, stdout, stderr, log); err != nil {
 				return err
 			}
 			return commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout)

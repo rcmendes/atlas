@@ -18,7 +18,11 @@ import (
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/runjournal"
 )
+
+// journalKind names the Run journal of an Enrichment run.
+const journalKind = "enrich"
 
 // ErrNoMap is returned when the Workspace has no Map yet.
 var ErrNoMap = errors.New("no Map found: run atlas scan first")
@@ -135,6 +139,20 @@ func unlinkedRequirements(in []domain.RequirementEntry) []domain.RequirementEntr
 
 // Apply validates a Unit profile read as JSON and stores it on the Unit.
 func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
+	if err := applyUnit(ws, key, stdin); err != nil {
+		return err
+	}
+	log.Info("unit profile applied", "unit", key, "workspace", ws)
+	return nil
+}
+
+// applyUnit reads the Map, stores the validated Unit profile on the Unit and writes the Map back, as the
+// only writer: the lock makes concurrent applies take turns, so none overwrites another's profile.
+func applyUnit(ws string, key domain.UnitKey, in io.Reader) error {
+	return runjournal.WithLock(ws, "enrich-map", func() error { return applyUnitLocked(ws, key, in) })
+}
+
+func applyUnitLocked(ws string, key domain.UnitKey, in io.Reader) error {
 	m, ok := mapwriter.Read(ws)
 	if !ok {
 		return ErrNoMap
@@ -148,14 +166,10 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 	if i < 0 {
 		return fmt.Errorf("unknown unit %q: not in the Map", key)
 	}
-	if err := applyProfileJSON(&m.Units[i], stdin, core.GlossaryHash(m.Glossary()), docHashesOf(m, m.Units[i])); err != nil {
+	if err := applyProfileJSON(&m.Units[i], in, core.GlossaryHash(m.Glossary()), docHashesOf(m, m.Units[i])); err != nil {
 		return err
 	}
-	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
-		return err
-	}
-	log.Info("unit profile applied", "unit", key, "workspace", ws)
-	return nil
+	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
 }
 
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
@@ -218,8 +232,16 @@ func docsDrifts(m mapwriter.Map) []docsDrift {
 	return out
 }
 
+// Options says what to do with the Run journal of an earlier, unfinished run.
+type Options struct {
+	// Resume continues the unfinished run, trying again only its unfinished and failed Units.
+	Resume bool
+	// Fresh discards the unfinished run's Run journal and queues every pending Unit again.
+	Fresh bool
+}
+
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), stdout, stderr io.Writer, log *slog.Logger) error {
+func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), opts Options, stdout, stderr io.Writer, log *slog.Logger) error {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -240,38 +262,67 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		return err
 	}
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
+	names := make([]string, len(pending))
+	for i, pu := range pending {
+		names[i] = string(pu.Key)
+	}
+	j, err := startJournal(ws, m, names, opts)
+	if err != nil {
+		return err
+	}
 	var failed []string
 	wrote := 0
-	for _, pu := range pending {
+	for i := range j.Items {
+		if j.Items[i].Status != runjournal.Pending {
+			continue
+		}
+		pu, ok := queuedUnit(m, j.Items[i].Name)
+		if !ok {
+			continue
+		}
+		j.Items[i].Status = runjournal.InProgress
+		if err := j.Save(); err != nil {
+			return fmt.Errorf("save Run journal: %w", err)
+		}
 		in, _ := json.Marshal(struct {
 			pendingUnit
 			Glossary []domain.GlossaryTerm `json:"glossary"`
 		}{pu, glossary})
 		raw, err := provider.Profile(ctx, in)
-		if err == nil {
-			for i := range m.Units {
-				if m.Units[i].Key == pu.Key {
-					err = applyProfileJSON(&m.Units[i], bytes.NewReader(raw), core.GlossaryHash(glossary), docHashesOf(m, m.Units[i]))
-				}
+		if ctx.Err() != nil {
+			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
+			j.ReturnInFlightToPending()
+			j.Release()
+			if err := j.Save(); err != nil {
+				return fmt.Errorf("save Run journal: %w", err)
 			}
+			return ctx.Err()
 		}
+		if err == nil {
+			err = applyUnit(ws, pu.Key, bytes.NewReader(raw))
+		}
+		j.Items[i].Attempts++
 		if err != nil {
 			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))
-			continue
+			j.Items[i].Status, j.Items[i].Reason = runjournal.Failed, err.Error()
+		} else {
+			j.Items[i].Status = runjournal.Done
+			wrote++
+			fmt.Fprintln(stdout, "enriched", pu.Key)
+			log.Info("unit enriched", "unit", pu.Key)
 		}
-		wrote++
-		fmt.Fprintln(stdout, "enriched", pu.Key)
-		log.Info("unit enriched", "unit", pu.Key)
-	}
-	if wrote > 0 {
-		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
-			return err
+		if err := j.Save(); err != nil {
+			return fmt.Errorf("save Run journal: %w", err)
 		}
 	}
 	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
-	if len(failed) > 0 {
-		return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
+	if len(failed) == 0 {
+		return j.Remove()
 	}
-	return nil
+	j.Release()
+	if err := j.Save(); err != nil {
+		return fmt.Errorf("save Run journal: %w", err)
+	}
+	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(failed, "\n"))
 }

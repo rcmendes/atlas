@@ -118,14 +118,3 @@ func TestResumeAndFreshTogetherAreRefused(t *testing.T) {
 		t.Errorf("exit %d, want the combination refused:\n%s", code, errOut)
 	}
 }
-
-func TestEnrichRejectsResumeAndFreshUntilItSupportsThem(t *testing.T) {
-	ownJournals(t)
-	for _, flag := range []string{"--resume", "--fresh"} {
-		_, ws, _ := fixture(t)
-		code, _, errOut := runCLI([]string{"-C", ws, "enrich", flag}, "")
-		if code == 0 || !strings.Contains(errOut, "enrich does not support "+flag+" yet") {
-			t.Errorf("atlas enrich %s: exit %d, want it rejected with a clear message:\n%s", flag, code, errOut)
-		}
-	}
-}

@@ -40,6 +40,7 @@ func runEnrich(t *testing.T, ws string) (int, string, string) {
 
 func scannedWS(t *testing.T) string {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "orders")
 	for _, c := range [][]string{{"init", "-q", "-b", "main", repo}} {
@@ -109,7 +110,8 @@ func TestEnrichRunAppliesSchemaAndSecretChecks(t *testing.T) {
 		"garbage": `nope`,
 	} {
 		withProvider(t, &fakeProvider{reply: reply})
-		if code, _, errs := runEnrich(t, ws); code != 1 || errs == "" {
+		// Each failed run keeps its Run journal, so the next one discards it.
+		if code, _, errs := runEnrichWith(t, ws, "--fresh"); code != 1 || errs == "" {
 			t.Errorf("%s: %d %q", name, code, errs)
 		}
 	}
@@ -118,7 +120,7 @@ func TestEnrichRunAppliesSchemaAndSecretChecks(t *testing.T) {
 		t.Fatal("rejected profile was stored")
 	}
 	withProvider(t, &fakeProvider{err: errors.New("boom")})
-	if code, _, errs := runEnrich(t, ws); code != 1 || !strings.Contains(errs, "boom") {
+	if code, _, errs := runEnrichWith(t, ws, "--fresh"); code != 1 || !strings.Contains(errs, "boom") {
 		t.Fatal(code, errs)
 	}
 }
