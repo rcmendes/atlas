@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
@@ -16,6 +17,8 @@ import (
 
 // scanJournal is the Run journal of one scan; the zero value (a nil pointer) keeps nothing.
 type scanJournal struct {
+	// mu serialises the workers that read and save the journal.
+	mu      sync.Mutex
 	j       *runjournal.Journal
 	removed bool
 }
@@ -86,6 +89,8 @@ func itemNames(j *runjournal.Journal) []string {
 // saved returns the result a finished Work item kept, when it still applies: the Repository is still at the
 // SHA it was scanned at. The Repository is opened again so the merge has its view, as after a scan.
 func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (RepositoryScan, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil {
 		return RepositoryScan{}, false
 	}
@@ -109,6 +114,8 @@ func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (Rep
 
 // begin marks a Work item as taken, so an interrupted run can tell it from one never started.
 func (s *scanJournal) begin(name domain.RepositoryName) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil {
 		return nil
 	}
@@ -126,6 +133,8 @@ func (s *scanJournal) begin(name domain.RepositoryName) error {
 // finish ends the run's ownership of a journal that is kept: it clears the owner so the next run may
 // resume or discard it. A journal already removed stays removed.
 func (s *scanJournal) finish() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil || s.removed {
 		return nil
 	}
@@ -138,6 +147,8 @@ func (s *scanJournal) finish() error {
 
 // interrupt returns in-flight Work items to pending and keeps the journal for --resume.
 func (s *scanJournal) interrupt() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil {
 		return nil
 	}
@@ -156,6 +167,8 @@ func (s *scanJournal) interrupt() error {
 // extractErr is a permanent extraction error: the item is Failed and the caller stops the run.
 // attempts is how many times the Repository was tried in this run.
 func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, attempts int, extractErr error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil {
 		return nil
 	}
@@ -186,6 +199,8 @@ func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, att
 
 // remove deletes the journal after a run with no failures.
 func (s *scanJournal) remove() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.j == nil {
 		return nil
 	}

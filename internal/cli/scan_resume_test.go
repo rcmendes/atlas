@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/cli"
@@ -11,12 +12,16 @@ import (
 	"github.com/rcmendes/atlas/internal/ports"
 )
 
-// scannedExtractor records the Repositories it extracts.
+// scannedExtractor records the Repositories it extracts; scans run Repositories in parallel, so it locks.
 type scannedExtractor struct{ seen *[]string }
+
+var scannedMu sync.Mutex
 
 func (scannedExtractor) Name() string       { return "scanned" }
 func (scannedExtractor) Stage() ports.Stage { return ports.Structure }
 func (x scannedExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	scannedMu.Lock()
+	defer scannedMu.Unlock()
 	*x.seen = append(*x.seen, string(v.Name()))
 	return nil, nil
 }

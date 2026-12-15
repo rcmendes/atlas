@@ -93,6 +93,7 @@ func (r *resumeRig) deps() scan.Deps {
 func (r *resumeRig) run(ctx context.Context, opts scan.Options) error {
 	r.t.Helper()
 	r.scanned = nil
+	opts.Jobs = 1 // these tests count on one Repository at a time
 	_, err := scan.RunWithOptions(ctx, r.root, r.ws, slog.Default(), r.deps(), opts)
 	return err
 }

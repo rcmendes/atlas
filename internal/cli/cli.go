@@ -65,7 +65,7 @@ func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
-		"       atlas scan [<workspace>] [--root <dir>] [--resume | --fresh]\n" +
+		"       atlas scan [<workspace>] [--root <dir>] [--resume | --fresh] [--jobs <n>]\n" +
 		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
@@ -168,12 +168,21 @@ func parseScanFlags(args []string) (rootAbs, wsAbs string, opts scan.Options, er
 	root := fs.String("root", "", "folder holding a clone of each Repository (default: the recorded scan root)")
 	fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished scan from its Run journal, scanning again only Repositories that changed or did not finish")
 	fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished scan's Run journal and scan every Repository")
+	fs.IntVar(&opts.Jobs, "jobs", 0, "Repositories scanned at once (default: the smaller of the CPU count and 4)")
 	name, err := parseNamed(fs, args)
 	if err != nil {
 		return "", "", opts, err
 	}
 	if opts.Resume && opts.Fresh {
 		return "", "", opts, errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished scan, --fresh discards it")
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "jobs" && opts.Jobs < 1 {
+			err = fmt.Errorf("--jobs must be at least 1, got %d", opts.Jobs)
+		}
+	})
+	if err != nil {
+		return "", "", opts, err
 	}
 	if wsAbs, err = resolveWorkspace(name); err != nil {
 		return "", "", opts, err
