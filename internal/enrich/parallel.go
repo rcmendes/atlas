@@ -66,21 +66,23 @@ func (r *runState) enrichAll(ctx context.Context, todo []int, jobs int, one func
 			defer wg.Done()
 			defer func() {
 				if p := recover(); p != nil {
-					r.mu.Lock()
-					if r.panicked == nil {
-						r.panicked = p
-					}
-					r.mu.Unlock()
+					_ = r.locked(func() error {
+						if r.panicked == nil {
+							r.panicked = p
+						}
+						return nil
+					})
 					halt()
 				}
 			}()
 			for i := range queue {
 				if err := one(i); err != nil {
-					r.mu.Lock()
-					if r.err == nil {
-						r.err = err
-					}
-					r.mu.Unlock()
+					_ = r.locked(func() error {
+						if r.err == nil {
+							r.err = err
+						}
+						return nil
+					})
 					halt()
 				}
 			}
@@ -112,18 +114,23 @@ dispatch:
 // enrichOne runs one Unit's Work item: it asks the provider with the retry policy, stores the profile on the
 // Map and records the outcome in the Run journal. It returns an error only for a failure that stops the whole run.
 func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossary []domain.GlossaryTerm, provider ports.ProfileProvider, policy retry.Policy) error {
-	r.mu.Lock()
-	name := r.j.Items[i].Name
-	pu, ok := queuedUnit(m, name)
-	if !ok {
-		r.mu.Unlock()
-		return nil
-	}
-	r.j.Items[i].Status = runjournal.InProgress
-	err := saveJournal(r.ws, r.j)
-	r.mu.Unlock()
+	var pu pendingUnit
+	var queued bool
+	err := r.locked(func() error {
+		var ok bool
+		pu, ok = queuedUnit(m, r.j.Items[i].Name)
+		if !ok {
+			return nil
+		}
+		queued = true
+		r.j.Items[i].Status = runjournal.InProgress
+		return saveJournal(r.ws, r.j)
+	})
 	if err != nil {
 		return err
+	}
+	if !queued {
+		return nil
 	}
 	in, err := json.Marshal(struct {
 		pendingUnit
@@ -145,24 +152,31 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 		}
 		return err
 	})
+	return r.locked(func() error {
+		if err != nil && ctx.Err() != nil {
+			// Left InProgress: the run returns it to the queue once every worker has stopped.
+			return nil
+		}
+		r.j.Items[i].Attempts += retries + 1
+		if err != nil {
+			r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
+			r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
+			r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
+		} else {
+			r.j.Items[i].Status = runjournal.Done
+			r.wrote++
+			fmt.Fprintln(r.stdout, "enriched", pu.Key)
+			r.log.Info("unit enriched", "unit", pu.Key)
+		}
+		return saveJournal(r.ws, r.j)
+	})
+}
+
+// locked runs fn holding mu and releases it even when fn panics, so the worker's recovery can take mu.
+func (r *runState) locked(fn func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err != nil && ctx.Err() != nil {
-		// Left InProgress: the run returns it to the queue once every worker has stopped.
-		return nil
-	}
-	r.j.Items[i].Attempts += retries + 1
-	if err != nil {
-		r.log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
-		r.failed = append(r.failed, failure{index: i, line: fmt.Sprintf("%s: %v", pu.Key, err)})
-		r.j.Items[i].Status, r.j.Items[i].Reason = runjournal.Failed, err.Error()
-	} else {
-		r.j.Items[i].Status = runjournal.Done
-		r.wrote++
-		fmt.Fprintln(r.stdout, "enriched", pu.Key)
-		r.log.Info("unit enriched", "unit", pu.Key)
-	}
-	return saveJournal(r.ws, r.j)
+	return fn()
 }
 
 // unfinished is true when a Unit is still queued or was left in flight, as an interrupt does.
