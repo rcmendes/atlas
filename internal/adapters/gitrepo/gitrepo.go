@@ -3,6 +3,8 @@ package gitrepo
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 type Repository struct {
@@ -26,7 +29,21 @@ type Repository struct {
 
 func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+	return strings.TrimSpace(string(out)), busy(err)
+}
+
+// busy marks a git failure caused by another git process holding a lock as a Retryable failure; any
+// other git failure stays as it is.
+func busy(err error) error {
+	var exit *exec.ExitError
+	if err == nil || !errors.As(err, &exit) {
+		return err
+	}
+	stderr := string(exit.Stderr)
+	if strings.Contains(stderr, ".lock': File exists") || strings.Contains(stderr, "Another git process") {
+		return retry.Retryable(err)
+	}
+	return err
 }
 
 var envRe = regexp.MustCompile(`(^|/)\.env(\.|rc$|$)`)
@@ -97,7 +114,7 @@ func (r *Repository) Read(p string) ([]byte, bool) {
 func (r *Repository) Commits() ([]domain.Commit, error) {
 	out, err := exec.Command("git", "-C", r.dir, "log", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H%x1f%B%x1f", r.head).Output()
 	if err != nil {
-		return nil, fmt.Errorf("%s: git log: %w", r.dir, err)
+		return nil, fmt.Errorf("%s: git log: %w", r.dir, busy(err))
 	}
 	var cs []domain.Commit
 	for _, rec := range strings.Split(string(out), "\x1e")[1:] {
@@ -124,6 +141,8 @@ func (r *Repository) Commits() ([]domain.Commit, error) {
 func scannedSHA(dir, head string, exclude []string) (string, error) {
 	skip := func(f string) bool { return envRe.MatchString(f) || ports.Skipped(f, exclude) }
 	cmd := exec.Command("git", "-C", dir, "log", "--first-parent", "--diff-merges=first-parent", "--name-only", "--format=%x1e%H", head)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
@@ -161,7 +180,12 @@ func scannedSHA(dir, head string, exclude []string) (string, error) {
 		}
 	}
 	if err := cmd.Wait(); err != nil {
-		return "", fmt.Errorf("git log: %w", err)
+		// Wait does not fill ExitError.Stderr as Output does, so busy needs it set.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			exit.Stderr = stderr.Bytes()
+		}
+		return "", fmt.Errorf("git log: %w", busy(err))
 	}
 	return last, nil
 }

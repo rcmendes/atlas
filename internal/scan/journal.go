@@ -150,7 +150,8 @@ func (s *scanJournal) interrupt() error {
 
 // record saves one Repository's outcome. A Repository that could not be opened is a failed Work item,
 // recorded at once and not retried; an extraction error fails it too and is passed on by the caller.
-func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, extractErr error) error {
+// attempts is how many times the Repository was tried in this run.
+func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, attempts int, extractErr error) error {
 	if s.j == nil {
 		return nil
 	}
@@ -159,7 +160,7 @@ func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, ext
 		if it.Name != string(name) {
 			continue
 		}
-		it.Attempts++
+		it.Attempts += attempts
 		switch {
 		case extractErr != nil:
 			it.Status, it.Reason = runjournal.Failed, extractErr.Error()

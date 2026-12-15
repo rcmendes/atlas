@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 // RepositoryInput is what extracting one Repository needs: where it lives, the Workspace settings and the adapters.
@@ -62,8 +64,11 @@ func openView(in RepositoryInput, name domain.RepositoryName) (view ports.Reposi
 }
 
 // ScanRepository extracts the facts of one Repository. It never reads another Repository's facts:
-// each Extractor receives only the facts of this Repository.
-func ScanRepository(in RepositoryInput, name domain.RepositoryName) (RepositoryScan, error) {
+// each Extractor receives only the facts of this Repository. A Retryable failure is returned as an
+// error for the caller to try again; a missing clone or a Repository that cannot be opened is a
+// permanent failure, reported in Problem. A rate-limited pull request history call is retried here,
+// and falls back to commit messages when it still fails.
+func ScanRepository(ctx context.Context, in RepositoryInput, name domain.RepositoryName) (RepositoryScan, error) {
 	cfg, deps, log := in.Config, in.Deps, in.Log
 	res := RepositoryScan{Summary: RepositorySummary{Name: name}}
 	dir, ex, mapFolder := locate(in, name)
@@ -74,6 +79,9 @@ func ScanRepository(in RepositoryInput, name domain.RepositoryName) (RepositoryS
 	}
 	view, err := deps.OpenRepository(dir, name, ex)
 	if err != nil {
+		if retry.IsRetryable(err) {
+			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
+		}
 		res.Problem = err.Error()
 		res.Summary.Warnings = append(res.Summary.Warnings, err.Error())
 		return res, nil
@@ -97,7 +105,17 @@ func ScanRepository(in RepositoryInput, name domain.RepositoryName) (RepositoryS
 	if cfg.RequirementPattern != nil {
 		// Pull request titles and bodies are read when GitHub access works; default-branch commit
 		// messages are always read too, so IDs cited only by direct pushes are not lost.
-		if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
+		var prs []ports.PullRequest
+		prRetries, prErr := deps.Retry.Do(ctx, func() error {
+			var err error
+			prs, err = deps.PullRequests(name, view.DefaultBranch())
+			return err
+		})
+		res.Summary.Retries += prRetries
+		if cerr := ctx.Err(); cerr != nil && prErr != nil {
+			return RepositoryScan{}, cerr
+		}
+		if prErr == nil {
 			for _, pr := range prs {
 				if pr.FilesTruncated {
 					res.Truncated++
@@ -106,7 +124,7 @@ func ScanRepository(in RepositoryInput, name domain.RepositoryName) (RepositoryS
 			}
 			res.ViaPR++
 		} else {
-			log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
+			log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "retries", prRetries, "error", prErr)
 			res.Summary.Warnings = append(res.Summary.Warnings, "pull request history unavailable; using commit messages")
 			res.ViaCommit++
 		}
