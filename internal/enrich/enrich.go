@@ -329,5 +329,17 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	for i, f := range failed {
 		lines[i] = f.line
 	}
-	return fmt.Errorf("%d unit(s) not enriched:\n%s", len(failed), strings.Join(lines, "\n"))
+	return &UnitsFailedError{count: len(failed), lines: lines}
+}
+
+// UnitsFailedError ends an Enrichment run in which some Units failed while the others were written: the caller
+// still has profiles to commit before it reports the failure.
+type UnitsFailedError struct {
+	count int
+	lines []string
+}
+
+// Error lists the failed Units, one per line, each with its reason.
+func (e *UnitsFailedError) Error() string {
+	return fmt.Sprintf("%d unit(s) not enriched:\n%s", e.count, strings.Join(e.lines, "\n"))
 }
