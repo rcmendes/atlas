@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -12,12 +13,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/enrich"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
@@ -269,5 +272,163 @@ func TestResumeDropsAPendingUnitThatGainedADescriptorProfileSinceTheCrash(t *tes
 		if u.Key == "acme/c" && (u.Profile == nil || u.Profile.Purpose != "stated") {
 			t.Errorf("acme/c profile = %+v, want the Descriptor's kept", u.Profile)
 		}
+	}
+}
+
+// noSleep is a retry policy of a real run whose waits are recorded instead of slept.
+func noSleep(waits *[]time.Duration) retry.Policy {
+	return retry.Policy{Wait: func(_ context.Context, d time.Duration) error {
+		*waits = append(*waits, d)
+		return nil
+	}}
+}
+
+func TestEnrichmentRetriesAfterARateLimitAndWaitsAtLeastTheRetryAfter(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	calls := 0
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return nil, retry.RetryableAfter(errors.New("provider returned 429 Too Many Requests"), 5*time.Second)
+		}
+		return []byte(profileReply), nil
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err != nil {
+		t.Fatalf("enrich.Run: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("provider calls = %d, want 2", calls)
+	}
+	if len(waits) != 1 || waits[0] < 5*time.Second {
+		t.Errorf("waits = %v, want one wait of at least 5s", waits)
+	}
+	if m, _ := mapwriter.Read(ws); m.Units[0].Profile == nil || m.Units[0].Profile.Purpose != "Does work" {
+		t.Errorf("stored profile = %+v, want the written one", m.Units[0].Profile)
+	}
+}
+
+func TestEnrichmentRetriesAReplyThatFailsTheUnitProfileSchema(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	replies := []string{`not json`, `{"purpose":"x","unknownField":1}`, profileReply}
+	calls := 0
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		calls++
+		return []byte(replies[calls-1]), nil
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err != nil {
+		t.Fatalf("enrich.Run: %v", err)
+	}
+	if calls != 3 {
+		t.Errorf("provider calls = %d, want 3", calls)
+	}
+	if m, _ := mapwriter.Read(ws); m.Units[0].Profile == nil || m.Units[0].Profile.Purpose != "Does work" {
+		t.Errorf("stored profile = %+v, want the written one", m.Units[0].Profile)
+	}
+}
+
+func TestEnrichmentDoesNotRetryAPermanentFailure(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	calls := 0
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		calls++
+		return nil, errors.New("provider returned 401 Unauthorized")
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil {
+		t.Fatal("enrich.Run succeeded, want a failure")
+	}
+	if calls != 1 || len(waits) != 0 {
+		t.Errorf("provider calls = %d, waits = %v, want 1 call and no wait", calls, waits)
+	}
+	items := journalItems(t, ws)
+	if items[0].Status != runjournal.Failed || items[0].Attempts != 1 || !strings.Contains(items[0].Reason, "401") {
+		t.Errorf("Work item = %+v, want failed after 1 attempt with the 401 reason", items[0])
+	}
+}
+
+func TestEnrichmentRecordsAUnitThatFailsThreeTimesAsFailedWithItsReason(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	calls := map[string]int{}
+	p := providerFunc(func(_ context.Context, in []byte) ([]byte, error) {
+		k := unitOf(in)
+		calls[k]++
+		if k == "acme/a" {
+			return nil, retry.Retryable(errors.New("provider returned 503 Service Unavailable"))
+		}
+		return []byte(profileReply), nil
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil {
+		t.Fatal("enrich.Run succeeded, want a failure")
+	}
+	if calls["acme/a"] != 3 || calls["acme/b"] != 1 {
+		t.Errorf("provider calls = %v, want 3 for acme/a and 1 for acme/b", calls)
+	}
+	items := journalItems(t, ws)
+	if items[0].Status != runjournal.Failed || items[0].Attempts != 3 || !strings.Contains(items[0].Reason, "503") {
+		t.Errorf("failed Work item = %+v, want failed after 3 attempts with the 503 reason", items[0])
+	}
+	if items[1].Status != runjournal.Done || items[1].Attempts != 1 {
+		t.Errorf("other Work item = %+v, want done after 1 attempt", items[1])
+	}
+}
+
+func TestEnrichmentKeepsAUnitDoneWhenTheRunIsInterruptedDuringItsSuccessfulAttempt(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		cancel()
+		return []byte(profileReply), nil
+	})
+	if err := enrich.Run(ctx, ws, enrich.Selection{All: true}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); !errors.Is(err, context.Canceled) {
+		t.Fatalf("enrich.Run = %v, want the interrupt", err)
+	}
+	if got := profiled(t, ws); !slices.Equal(got, []string{"acme/a"}) {
+		t.Fatalf("Units with a stored profile = %v, want [acme/a]", got)
+	}
+	items := journalItems(t, ws)
+	if items[0].Status != runjournal.Done || items[1].Status != runjournal.Pending {
+		t.Errorf("Work item statuses = %v, %v, want done (its profile is already in the Map) and pending", items[0].Status, items[1].Status)
+	}
+}
+
+func TestEnrichmentDoesNotRetryAUnitProfileStatedInADescriptorSinceTheRunStarted(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	calls := 0
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		calls++
+		m, _ := mapwriter.Read(ws)
+		m.Units[0].Profile = &core.StoredProfile{UnitProfile: domain.UnitProfile{Purpose: "stated"}, Provenance: domain.Descriptor}
+		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(profileReply), nil
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil {
+		t.Fatal("enrich.Run succeeded, want a failure")
+	}
+	if calls != 1 || len(waits) != 0 {
+		t.Errorf("provider calls = %d, waits = %v, want 1 call and no wait", calls, waits)
+	}
+	if items := journalItems(t, ws); items[0].Status != runjournal.Failed || items[0].Attempts != 1 {
+		t.Errorf("Work item = %+v, want failed after 1 attempt", items[0])
+	}
+	if m, _ := mapwriter.Read(ws); m.Units[0].Profile.Purpose != "stated" {
+		t.Errorf("stored profile = %+v, want the Descriptor's kept", m.Units[0].Profile)
 	}
 }
