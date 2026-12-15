@@ -299,7 +299,7 @@ func (o Options) emit(e Event) {
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
-func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), opts Options, stdout, stderr io.Writer, log *slog.Logger) error {
+func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.Enrichment) (ports.ProfileProvider, error), opts Options, stdout, stderr io.Writer, log *slog.Logger) (err error) {
 	cfg, err := config.Load(ws)
 	if err != nil {
 		return err
@@ -317,6 +317,14 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	summarize(stderr, pending, len(m.Units))
 	provider, err := newProvider(cfg.Enrichment)
 	if err != nil {
+		if opts.Fresh {
+			// No API key (Agent mode users have none) must not keep --fresh from discarding the Run journal.
+			return discardWithoutProvider(ws, err, stderr)
+		}
+		return err
+	}
+	jobs, err := poolSize(opts.Jobs)
+	if err != nil {
 		return err
 	}
 	log.Info("enrich run started", "workspace", ws, "pending", len(pending))
@@ -328,10 +336,26 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	if err != nil {
 		return err
 	}
-	jobs, err := poolSize(opts.Jobs)
-	if err != nil {
-		return err
-	}
+	// Whatever ends the run, a panic included, the journal must not stay owned by this process: a dead run
+	// would otherwise refuse the next one. Paths that settle the journal themselves set settled.
+	settled := false
+	defer func() {
+		if settled {
+			return
+		}
+		j.ReturnInFlightToPending()
+		j.Release()
+		rerr := saveJournal(ws, j)
+		switch {
+		case rerr == nil:
+		case errors.Is(rerr, errTakenOver):
+			// The journal on disk is an agent run's now: its Leases stay as they are.
+		default:
+			// During a panic the return value is moot, so the failure is logged as well.
+			log.Error("release the Run journal", "error", rerr)
+			err = errors.Join(err, rerr)
+		}
+	}()
 	r := &runState{ws: ws, j: j, stdout: stdout, log: log}
 	var todo []int
 	for i := range j.Items {
@@ -357,6 +381,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	}
 	if ctx.Err() != nil && r.unfinished() {
 		// An interrupt is not a failure of a Unit: the Units in flight go back to the queue for --resume.
+		settled = true
 		j.ReturnInFlightToPending()
 		j.Release()
 		if err := saveJournal(ws, j); err != nil {
@@ -367,6 +392,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 	failed, wrote := r.failed, r.wrote
 	log.Info("enrich run finished", "enriched", wrote, "failed", len(failed))
 	slices.SortFunc(failed, func(a, b failure) int { return a.index - b.index })
+	settled = true
 	if len(failed) == 0 {
 		return updateJournal(ws, j, j.Remove)
 	}
