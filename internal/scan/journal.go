@@ -145,6 +145,21 @@ func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (Rep
 	return RepositoryScan{}, false
 }
 
+// attempts is how many tries the Run journal holds for a Work item from earlier runs; 0 when it keeps none.
+func (s *scanJournal) attempts(name domain.RepositoryName) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.j == nil {
+		return 0
+	}
+	for _, it := range s.j.Items {
+		if it.Name == string(name) {
+			return it.Attempts
+		}
+	}
+	return 0
+}
+
 // begin marks a Work item as taken, so an interrupted run can tell it from one never started.
 func (s *scanJournal) begin(name domain.RepositoryName) error {
 	s.mu.Lock()

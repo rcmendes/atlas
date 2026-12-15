@@ -58,7 +58,7 @@ const (
 	// Started is a worker taking a Work item.
 	Started
 	// Retried is a worker trying a Work item again after a Retryable failure; Event.Attempt is the new attempt
-	// number (2 for the first retry) and Event.Reason the failure that caused it.
+	// number in this run (2 for the first retry) and Event.Reason the failure that caused it.
 	Retried
 	// Reused is a Work item whose finished result from an earlier run was kept.
 	Reused
@@ -76,6 +76,9 @@ type Event struct {
 	Total      int
 	Attempt    int
 	Reason     string
+	// Prior is how many attempts the Run journal already held for the Work item from earlier runs of a resumed
+	// scan; it is sent on Started, Reused, Retried and Failed so a display can match the journal's totals.
+	Prior int
 }
 
 // emit sends e to the progress callback, if there is one.

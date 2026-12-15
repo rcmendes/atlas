@@ -51,6 +51,15 @@ func (p *progress) Started(item string) {
 	p.event("%s started", item)
 }
 
+// Carry adds retries that earlier runs of a resumed Work item already made, so the count matches the Run
+// journal; it writes no line.
+func (p *progress) Carry(retries int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.retries += retries
+	p.redraw()
+}
+
 // Retried records a Work item being tried again; retry is the number of this retry, starting at 1.
 func (p *progress) Retried(item string, retry int, reason string) {
 	p.mu.Lock()

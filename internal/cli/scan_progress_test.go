@@ -218,3 +218,88 @@ func TestScanProgressCountsMatchTheRunJournal(t *testing.T) {
 		}
 	}
 }
+
+// keptScanJournal reads the one Run journal a failed scan left behind.
+func keptScanJournal(t *testing.T) *runjournal.Journal {
+	t.Helper()
+	dir, err := runjournal.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := filepath.Glob(filepath.Join(dir, "*", "scan.json"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("Run journals = %v, %v, want 1", found, err)
+	}
+	j, err := runjournal.Read(found[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func TestResumedScanProgressCountsMatchTheRunJournalAcrossRuns(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	withTerminalStderr(t)
+	noSleep(t)
+	withPerRepositoryExtractor(t)
+	root, ws := progressFixture(t)
+	var first bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root, "--jobs", "1"}, strings.NewReader(""), io.Discard, &first); code == 0 {
+		t.Fatalf("first run: exit 0, want a failed scan that keeps its Run journal:\n%s", first.String())
+	}
+	var stderr bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root, "--jobs", "1", "--resume"}, strings.NewReader(""), io.Discard, &stderr); code == 0 {
+		t.Fatalf("resumed run: exit 0, want acme/orders to fail again:\n%s", stderr.String())
+	}
+	j := keptScanJournal(t)
+	retries, failed, done := 0, 0, 0
+	for _, it := range j.Items {
+		retries += it.Attempts - 1
+		switch it.Status {
+		case runjournal.Failed:
+			failed++
+		case runjournal.Done:
+			done++
+		}
+	}
+	var last string
+	for _, f := range strings.Split(stderr.String(), "\x1b[J") {
+		if strings.Contains(f, "/3 done") {
+			last = f
+		}
+	}
+	for _, w := range []string{fmt.Sprintf("%d/3 done", done), fmt.Sprintf("retries %d", retries), fmt.Sprintf("failed %d", failed)} {
+		if !strings.Contains(last, w) {
+			t.Errorf("last frame of the resumed run lacks %q (journal: %d done, %d retries, %d failed):\n%q", w, done, retries, failed, last)
+		}
+	}
+}
+
+func TestResumedScanFailedLineNamesTheAttemptsTheRunJournalHolds(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	withPlainStderr(t)
+	noSleep(t)
+	withPerRepositoryExtractor(t)
+	root, ws := progressFixture(t)
+	var first bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root, "--jobs", "1"}, strings.NewReader(""), io.Discard, &first); code == 0 {
+		t.Fatalf("first run: exit 0, want a failed scan that keeps its Run journal:\n%s", first.String())
+	}
+	var stderr bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root, "--jobs", "1", "--resume"}, strings.NewReader(""), io.Discard, &stderr); code == 0 {
+		t.Fatalf("resumed run: exit 0, want acme/orders to fail again:\n%s", stderr.String())
+	}
+	attempts := 0
+	for _, it := range keptScanJournal(t).Items {
+		if it.Name == "acme/orders" {
+			attempts = it.Attempts
+		}
+	}
+	if attempts != 6 {
+		t.Fatalf("journal holds %d attempts for acme/orders, want 6 (3 + 3)", attempts)
+	}
+	want := fmt.Sprintf("scan: acme/orders failed after %d attempts", attempts)
+	if !strings.Contains(stderr.String(), want) {
+		t.Errorf("resumed run lacks %q:\n%s", want, stderr.String())
+	}
+}
