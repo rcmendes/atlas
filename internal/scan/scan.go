@@ -285,7 +285,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		for _, f := range failed {
 			log.Warn("repository failed", "problem", f)
 		}
-		err = errors.Join(err, fmt.Errorf("%d repositories failed after their retries; Map left unchanged: %s", len(failed), strings.Join(failed, "; ")))
+		err = errors.Join(err, fmt.Errorf("%d repositories failed; Map left unchanged: %s", len(failed), strings.Join(failed, "; ")))
 	}
 	if err != nil {
 		return summary, err

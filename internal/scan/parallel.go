@@ -35,9 +35,9 @@ type outcome struct {
 	done   bool
 	reused bool
 	res    RepositoryScan
-	// err stops the whole run: a permanent failure or a Run journal that could not be saved.
+	// err stops the whole run: a Run journal that could not be saved.
 	err error
-	// failure is set when a Retryable failure outlasted its attempts; the run goes on without this Repository.
+	// failure is set when the Repository failed, after its retries or for good; the run goes on without it.
 	failure, warning string
 	retries          int
 }
@@ -143,11 +143,20 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name
 		}
 	}
 	if scanErr != nil {
-		if jerr := journal.record(name, res, attempts, scanErr); jerr != nil {
-			log.Warn("Run journal not updated", "repository", name, "error", jerr)
+		// A permanent failure (an unreadable Descriptor, an Extractor error, no commit history) is recorded at
+		// once, as a missing clone is: it fails this Work item only, the other Repositories are still scanned,
+		// and the scan ends non-zero listing it. Fixing the cause and running --resume redoes just this one.
+		if jerr := journal.record(name, RepositoryScan{}, attempts, scanErr); jerr != nil {
+			return outcome{err: jerr}
 		}
+		log.Warn("repository failed", "repository", name, "attempts", attempts, "error", scanErr)
 		deps.emit(Event{Kind: Failed, Repository: name, Attempt: attempts, Reason: scanErr.Error(), Prior: prior})
-		return outcome{err: scanErr}
+		return outcome{
+			done:    true,
+			failure: scanErr.Error(),
+			warning: scanErr.Error(),
+			retries: retries,
+		}
 	}
 	if err := journal.record(name, res, attempts, nil); err != nil {
 		return outcome{err: err}
