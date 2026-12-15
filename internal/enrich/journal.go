@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
@@ -52,12 +53,16 @@ func startJournal(ws string, m mapwriter.Map, names []string, opts Options) (*ru
 	return j, nil
 }
 
-// unitsStillInMap keeps the Work items whose Unit is still in the Map.
+// unitsStillInMap keeps the Work items whose Unit is still in the Map and does not state its profile in a
+// Descriptor: a Descriptor-stated profile is never queued, even when it appeared after the run was queued.
 func unitsStillInMap(items []runjournal.Item, m mapwriter.Map) []runjournal.Item {
 	var kept []runjournal.Item
 	for _, it := range items {
 		for _, u := range m.Units {
 			if string(u.Key) == it.Name {
+				if u.Profile != nil && u.Profile.Provenance == domain.Descriptor {
+					break
+				}
 				kept = append(kept, it)
 				break
 			}
@@ -72,6 +77,9 @@ func queuedUnit(m mapwriter.Map, name string) (pendingUnit, bool) {
 	for _, u := range m.Units {
 		if string(u.Key) != name {
 			continue
+		}
+		if u.Profile != nil && u.Profile.Provenance == domain.Descriptor {
+			return pendingUnit{}, false
 		}
 		reason := core.ProfileProblem(u)
 		if reason == "" {

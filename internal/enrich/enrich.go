@@ -284,10 +284,13 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		if err := j.Save(); err != nil {
 			return fmt.Errorf("save Run journal: %w", err)
 		}
-		in, _ := json.Marshal(struct {
+		in, err := json.Marshal(struct {
 			pendingUnit
 			Glossary []domain.GlossaryTerm `json:"glossary"`
 		}{pu, glossary})
+		if err != nil {
+			return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
+		}
 		raw, err := provider.Profile(ctx, in)
 		if ctx.Err() != nil {
 			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.

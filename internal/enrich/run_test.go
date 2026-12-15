@@ -230,3 +230,44 @@ func TestTwoWritersApplyingAtOnceNeverLoseEitherProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeDropsAPendingUnitThatGainedADescriptorProfileSinceTheCrash(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b", "acme/c")
+	var calls []string
+	all := enrich.Selection{All: true}
+	runCrashing(t, ws, all, crashOn(3, &calls), enrich.Options{})
+	ownerGone(t, ws)
+
+	// Between the crash and the resume, a Descriptor starts stating the profile of acme/c.
+	m, ok := mapwriter.Read(ws)
+	if !ok {
+		t.Fatal("mapwriter.Read: no Map")
+	}
+	for i := range m.Units {
+		if m.Units[i].Key == "acme/c" {
+			m.Units[i].Profile = &core.StoredProfile{UnitProfile: domain.UnitProfile{Purpose: "stated"}, Provenance: domain.Descriptor}
+		}
+	}
+	if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+		t.Fatal(err)
+	}
+
+	var resumed []string
+	p := providerFunc(func(_ context.Context, in []byte) ([]byte, error) {
+		resumed = append(resumed, unitOf(in))
+		return []byte(profileReply), nil
+	})
+	if err := enrich.Run(context.Background(), ws, all, provide(p), enrich.Options{Resume: true}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); err != nil {
+		t.Fatalf("enrich.Run with Resume: %v", err)
+	}
+	if len(resumed) != 0 {
+		t.Errorf("Units the provider was called for after --resume = %v, want none", resumed)
+	}
+	m, _ = mapwriter.Read(ws)
+	for _, u := range m.Units {
+		if u.Key == "acme/c" && (u.Profile == nil || u.Profile.Purpose != "stated") {
+			t.Errorf("acme/c profile = %+v, want the Descriptor's kept", u.Profile)
+		}
+	}
+}
