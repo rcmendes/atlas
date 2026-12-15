@@ -94,6 +94,13 @@ jobs:
             done
             atlas -C "$home" scan
           fi
+      - name: Enrich the Workspace
+        # Its own step so a non-zero exit does not stop the Map push below; the last step fails the job after it.
+        id: enrich
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          home="$PWD/$MAP_HOME"
           if [ -n "$ANTHROPIC_API_KEY" ]; then atlas -C "$home" enrich; fi
       - name: Publish the Map
         if: github.ref_name == github.event.repository.default_branch
@@ -104,3 +111,9 @@ jobs:
             git diff --cached --quiet || git commit -m "Update Map [skip ci]"
           fi
           git push
+      - name: Fail the job when Enrichment failed
+        # The Map is already pushed; this keeps the Enrichment failure visible instead of leaving the job green.
+        if: steps.enrich.outcome == 'failure'
+        run: |
+          echo "Enrichment exited non-zero; the Map was still published" >&2
+          exit 1

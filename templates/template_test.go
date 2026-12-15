@@ -8,6 +8,60 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// TestWorkflowTemplateEnrichmentFailureStillPublishes checks that a non-zero Enrichment exit does not stop the
+// Map push and still ends the job as a failure.
+func TestWorkflowTemplateEnrichmentFailureStillPublishes(t *testing.T) {
+	raw, err := os.ReadFile("atlas-map.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type step struct {
+		Name            string `yaml:"name"`
+		ID              string `yaml:"id"`
+		If              string `yaml:"if"`
+		Run             string `yaml:"run"`
+		ContinueOnError bool   `yaml:"continue-on-error"`
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []step `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatal(err)
+	}
+	steps := wf.Jobs["scan"].Steps
+	enrich, publish, verdict := -1, -1, -1
+	for i, s := range steps {
+		switch {
+		case strings.Contains(s.Run, `atlas -C "$home" enrich`):
+			enrich = i
+		case strings.Contains(s.Run, "git push"):
+			publish = i
+		case strings.Contains(s.If, ".outcome"):
+			verdict = i
+		}
+	}
+	if enrich < 0 || publish < 0 || verdict < 0 {
+		t.Fatalf("steps: enrich=%d publish=%d verdict=%d, want all found", enrich, publish, verdict)
+	}
+	if strings.Contains(steps[enrich].Run, "git push") || strings.Contains(steps[enrich].Run, `scan --root`) {
+		t.Error("Enrichment must be a step of its own, apart from the scan and the push")
+	}
+	if !(enrich < publish && publish < verdict) {
+		t.Errorf("step order enrich=%d publish=%d verdict=%d, want enrich < publish < verdict", enrich, publish, verdict)
+	}
+	if !steps[enrich].ContinueOnError || steps[enrich].ID == "" {
+		t.Errorf("Enrichment step continue-on-error=%v id=%q, want true and a non-empty id", steps[enrich].ContinueOnError, steps[enrich].ID)
+	}
+	if want := "steps." + steps[enrich].ID + ".outcome == 'failure'"; !strings.Contains(steps[verdict].If, want) {
+		t.Errorf("final step if = %q, want it to contain %q", steps[verdict].If, want)
+	}
+	if !strings.Contains(steps[verdict].Run, "exit 1") {
+		t.Errorf("final step run = %q, want it to exit 1", steps[verdict].Run)
+	}
+}
+
 func TestWorkflowTemplate(t *testing.T) {
 	raw, err := os.ReadFile("atlas-map.yml")
 	if err != nil {
