@@ -44,3 +44,25 @@ func TestEnrichCommandForwardsArgumentsPerHarness(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrichTextRunsUpToFourSubAgentsThatClaimUnits(t *testing.T) {
+	home := t.TempDir()
+	for _, d := range []string{".claude", ".config/devin", ".codex"} {
+		os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	if code, out := runInstall(t, home); code != 0 {
+		t.Fatal(out)
+	}
+	for harness, p := range enrichPaths {
+		body := read(t, filepath.Join(home, p))
+		for _, w := range []string{
+			`enrich claim`, `enrich apply`, `enrich fail`, `enrich status`,
+			"up to 4 sub-agents", "no Unit pending",
+			"does not support sub-agents", "one agent",
+		} {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s /atlas-enrich lacks %q:\n%s", harness, w, body)
+			}
+		}
+	}
+}
