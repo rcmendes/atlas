@@ -43,6 +43,9 @@ func startJournalLocked(ws string, m mapwriter.Map, names []string, opts Options
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseDuringScan(ws, "starting an Enrichment run"); err != nil {
+		return nil, err
+	}
 	j := runjournal.New(path, journalKind, ws, names)
 	old, readErr := runjournal.Read(path)
 	afterJournalRead()

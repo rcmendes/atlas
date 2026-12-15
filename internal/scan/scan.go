@@ -35,12 +35,15 @@ type Deps struct {
 	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
 	// Map folder; nil means the scan keeps no Run journal.
 	JournalPath func(dir string) (string, error)
-	// LeaseHeld says whether an agent holds an unexpired Lease on a Unit of an Enrichment run of the
-	// Workspace in dir; a scan is refused while one does. Nil means no check.
-	LeaseHeld func(dir string) (bool, error)
-	// WithJournalLock runs fn holding the lock every Enrichment claim takes, so the Lease check and the
-	// scan's own journal save are one step no claim can land inside. Nil means no lock.
+	// EnrichmentActive says who keeps an Enrichment run of the Workspace in dir active (a running process or
+	// an agent's unexpired Lease), or "" when none does; a scan is refused while one is. Nil means no check.
+	EnrichmentActive func(dir string) (string, error)
+	// WithJournalLock runs fn holding the lock every Enrichment claim takes, so the activity check and the
+	// scan's own journal save are one step no claim or run can land inside. Nil means no lock.
 	WithJournalLock func(dir string, fn func() error) error
+	// WithMapLock runs fn holding the lock every Enrichment apply takes around its Map write; the scan writes
+	// the Map inside it, so the two never interleave. Nil means no lock.
+	WithMapLock func(dir string, fn func() error) error
 	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
 	// 3 attempts with backoff.
 	Retry retry.Policy
@@ -296,7 +299,13 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		core.LinkRequirements(units, cfg.RequirementURL)
 		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
-	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
+	write := func() error { return deps.WriteMap(wsDir, repos, units, hist) }
+	if deps.WithMapLock != nil {
+		err = deps.WithMapLock(wsDir, write)
+	} else {
+		err = write()
+	}
+	if err != nil {
 		return summary, err
 	}
 	if deps.WriteScanTime != nil {

@@ -148,7 +148,7 @@ func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) err
 // applyUnit reads the Map, stores the validated Unit profile on the Unit and writes the Map back, as the
 // only writer: the lock makes concurrent applies take turns, so none overwrites another's profile.
 func applyUnit(ws string, key domain.UnitKey, in io.Reader) error {
-	return runjournal.WithLock(ws, "enrich-map", func() error { return applyUnitLocked(ws, key, in) })
+	return WithMapLock(ws, func() error { return applyUnitLocked(ws, key, in) })
 }
 
 func applyUnitLocked(ws string, key domain.UnitKey, in io.Reader) error {

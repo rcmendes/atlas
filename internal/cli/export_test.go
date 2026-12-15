@@ -38,3 +38,6 @@ func WriteWorkspaceYAML(root, ws, repo string, stdout io.Writer) error {
 	r, err := bootstrap.Update(root, ws)
 	return reportWrite(stdout, r, err)
 }
+
+// ScanDeps is the wiring of the scan use case, for tests of what the composition root connects.
+var ScanDeps = scanDeps

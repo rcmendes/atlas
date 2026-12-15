@@ -19,9 +19,22 @@ import (
 
 // journalLock names the lock that makes every read-modify-write of the Enrichment Run journal take turns
 // across processes: agent claim, apply and fail, the API run's journal updates, and a scan's start (its
-// Lease check and its own journal save). Lock order: enrich-journal first, then enrich-map (the Map lock,
-// taken inside by apply), never the reverse; nothing takes enrich-journal while holding enrich-map.
+// Enrichment-activity check and its own journal save; an API run's start also checks for a running scan, and so
+// does an apply). Lock order: enrich-journal first, then enrich-map (the Map lock, taken inside by apply),
+// never the reverse; nothing takes enrich-journal while holding enrich-map. A scan takes enrich-map alone,
+// around its Map write, after it has released enrich-journal.
 const journalLock = "enrich-journal"
+
+// mapLock names the lock that makes every write of the Map by Enrichment (an apply) and by a scan take turns.
+const mapLock = "enrich-map"
+
+// WithMapLock runs fn holding the Map lock of the Workspace in ws: the lock an apply takes around its
+// read-modify-write of the Map. A scan takes it around its Map write, so the two can never interleave.
+// Lock order: enrich-journal first, then enrich-map; a caller of WithMapLock must not take enrich-journal
+// inside fn.
+func WithMapLock(ws string, fn func() error) error {
+	return runjournal.WithLock(ws, mapLock, fn)
+}
 
 // WithJournalLock runs fn holding the Enrichment journal lock of the Workspace in ws. A scan uses it to
 // make its Lease check and its journal save one step against a concurrent claim.
@@ -43,6 +56,19 @@ func scanActive(ws string) (*runjournal.Journal, bool, error) {
 		return nil, false, err
 	}
 	return j, j.Active(), nil
+}
+
+// refuseDuringScan is the error for something that writes the Map while a scan of the Workspace is running,
+// or nil. Callers hold the enrich-journal lock, which is the lock a starting scan takes to check for them.
+func refuseDuringScan(ws, doing string) error {
+	sj, active, err := scanActive(ws)
+	if err != nil {
+		return err
+	}
+	if active {
+		return fmt.Errorf("a scan of this Workspace is running (%s, %s): wait for it to finish before %s", sj.Holder(), sj.Summary(), doing)
+	}
+	return nil
 }
 
 // defaultLease is how long a claim holds a Unit when the caller names no length.
@@ -82,10 +108,8 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if !ok {
 		return ErrNoMap
 	}
-	if sj, active, err := scanActive(ws); err != nil {
+	if err := refuseDuringScan(ws, "claiming a Unit"); err != nil {
 		return err
-	} else if active {
-		return fmt.Errorf("a scan of this Workspace is running (%s, %s): wait for it to finish before claiming a Unit", sj.Holder(), sj.Summary())
 	}
 	now := opts.now()
 	lease := opts.Lease
@@ -248,6 +272,9 @@ func readJournal(ws string) (*runjournal.Journal, error) {
 // that is applied completes the Work item, and the last one removes the Run journal when nothing failed.
 func ApplyClaimed(ws string, key domain.UnitKey, token string, now func() time.Time, stdin io.Reader, log *slog.Logger) error {
 	return runjournal.WithLock(ws, journalLock, func() error {
+		if err := refuseDuringScan(ws, "applying a Unit profile"); err != nil {
+			return err
+		}
 		j, err := readJournal(ws)
 		if err != nil {
 			return err
@@ -307,6 +334,21 @@ func Fail(ws string, key domain.UnitKey, token, reason string, retryable bool, o
 		log.Warn("unit enrichment failed", "unit", key, "reason", reason, "retryable", retryable, "status", it.Status)
 		return j.Save()
 	})
+}
+
+// Active says who keeps an Enrichment run of the Workspace active, for a refusal message, or "" when none
+// does: a running process owns its Run journal (API mode), or an agent holds an unexpired Lease (Agent
+// mode). A scan is refused while one is active, so a scan and Enrichment never write one Map.
+func Active(ws string, now func() time.Time) (string, error) {
+	j, err := readJournal(ws)
+	if err != nil || j == nil {
+		return "", err
+	}
+	at := AgentOptions{Now: now}.now()
+	if !j.ActiveAt(at) {
+		return "", nil
+	}
+	return fmt.Sprintf("%s, %s", j.Holder(), j.Summary()), nil
 }
 
 // LeaseHeld reports whether an agent holds an unexpired Lease on a Unit of the Workspace, which makes a
