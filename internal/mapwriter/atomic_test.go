@@ -23,7 +23,10 @@ func TestWriteReplacesMapJSONWholeSoAnInterruptedWriteNeverLeavesItTruncated(t *
 		t.Fatal(err)
 	}
 	defer old.Close()
-	before, _ := os.ReadFile(filepath.Join(dir, "map.json"))
+	before, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	two := append(one, core.MapUnit{Key: "acme/b", DisplayName: "b", Kind: "service", Repository: "acme/orders"})
 	if err := mapwriter.Write(dir, nil, two, nil); err != nil {
@@ -49,7 +52,11 @@ func TestWriteLeavesNoTemporaryFilesBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pat := range []string{"*.tmp*", "units/*.tmp*"} {
-		if m, _ := filepath.Glob(filepath.Join(dir, pat)); len(m) > 0 {
+		m, err := filepath.Glob(filepath.Join(dir, pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m) > 0 {
 			t.Errorf("temporary files left: %v", m)
 		}
 	}

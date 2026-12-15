@@ -66,22 +66,20 @@ func (r *runState) enrichAll(ctx context.Context, todo []int, jobs int, one func
 			defer wg.Done()
 			defer func() {
 				if p := recover(); p != nil {
-					_ = r.locked(func() error {
+					r.lockedDo(func() {
 						if r.panicked == nil {
 							r.panicked = p
 						}
-						return nil
 					})
 					halt()
 				}
 			}()
 			for i := range queue {
 				if err := one(i); err != nil {
-					_ = r.locked(func() error {
+					r.lockedDo(func() {
 						if r.err == nil {
 							r.err = err
 						}
-						return nil
 					})
 					halt()
 				}
@@ -197,6 +195,13 @@ func (r *runState) locked(fn func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return fn()
+}
+
+// lockedDo is locked for a step that cannot fail.
+func (r *runState) lockedDo(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn()
 }
 
 // unfinished is true when a Unit is still queued or was left in flight, as an interrupt does.

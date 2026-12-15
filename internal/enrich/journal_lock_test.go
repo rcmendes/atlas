@@ -119,7 +119,11 @@ func TestClaimIsRefusedWhileAScanIsActive(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "scan") {
 		t.Fatalf("enrich.Claim during a scan = %v, want a refusal naming the scan", err)
 	}
-	if enrichPath, _ := runjournal.Path(ws, "enrich"); fileExists(enrichPath) {
+	enrichPath, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(enrichPath) {
 		t.Errorf("a refused claim still created an Enrichment Run journal")
 	}
 }
