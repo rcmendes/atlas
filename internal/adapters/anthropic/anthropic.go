@@ -87,7 +87,7 @@ func (p Provider) Profile(ctx context.Context, unitContext []byte) ([]byte, erro
 	return nil, errors.New("provider response has no text")
 }
 
-// statusError is the failure for a non-200 reply: a Retryable failure for a timeout, a rate limit (429, with
+// statusError is the failure for a non-200 reply: a Retryable failure for a rate limit (429, with
 // the Retry-After it asked for) or a server error (5xx, overloaded replies included), permanent for any other
 // status, such as a rejected API key.
 func statusError(resp *http.Response) error {
@@ -98,7 +98,7 @@ func statusError(resp *http.Response) error {
 			return retry.RetryableAfter(err, after)
 		}
 		return retry.Retryable(err)
-	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode >= 500:
+	case resp.StatusCode >= 500:
 		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
 			return retry.RetryableAfter(err, after)
 		}

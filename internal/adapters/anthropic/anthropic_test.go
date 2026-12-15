@@ -85,7 +85,7 @@ func TestProfileReports429WithRetryAfterAsRetryableFailureAskingForThatDelay(t *
 }
 
 func TestProfileReportsTransientStatusesAsRetryableAndOtherClientErrorsAsPermanent(t *testing.T) {
-	for status, want := range map[int]bool{500: true, 502: true, 503: true, 529: true, 408: true, 400: false, 401: false, 403: false, 404: false} {
+	for status, want := range map[int]bool{500: true, 502: true, 503: true, 529: true, 408: false, 400: false, 401: false, 403: false, 404: false} {
 		p := replyWithStatus(t, status, "")
 		_, err := p.Profile(context.Background(), []byte("{}"))
 		if got := retry.IsRetryable(err); err == nil || got != want {
@@ -96,9 +96,12 @@ func TestProfileReportsTransientStatusesAsRetryableAndOtherClientErrorsAsPermane
 
 func TestProfileReportsConnectionErrorsAsRetryable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	p, _ := anthropic.Of("m", "k", srv.URL)
+	p, err := anthropic.Of("m", "k", srv.URL)
+	if err != nil {
+		t.Fatalf("anthropic.Of: %v", err)
+	}
 	srv.Close()
-	_, err := p.Profile(context.Background(), []byte("{}"))
+	_, err = p.Profile(context.Background(), []byte("{}"))
 	if !retry.IsRetryable(err) {
 		t.Errorf("Profile on a refused connection: retryable = false, want true (err %v)", err)
 	}

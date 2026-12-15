@@ -3,6 +3,7 @@ package core
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -150,10 +151,13 @@ func ProfileProblem(u MapUnit) string {
 	return ""
 }
 
+// ErrDescriptorProfile is the refusal to overwrite a Unit profile stated in a Descriptor.
+var ErrDescriptorProfile = errors.New("its Unit profile is stated in a Descriptor and is never overwritten")
+
 // ApplyProfile records an agent-written profile on u after checking it has one section per Component of u.
 func ApplyProfile(u *MapUnit, p domain.UnitProfile, glossaryHash string) error {
 	if u.Profile != nil && u.Profile.Provenance == domain.Descriptor {
-		return fmt.Errorf("%s: its Unit profile is stated in a Descriptor and is never overwritten", u.Key)
+		return fmt.Errorf("%s: %w", u.Key, ErrDescriptorProfile)
 	}
 	p, err := domain.UnitProfileFrom(p)
 	if err != nil {

@@ -173,8 +173,9 @@ func applyUnitLocked(ws string, key domain.UnitKey, in io.Reader) error {
 	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
 }
 
-// invalidProfileError is a reply that is not a valid Unit profile: the schema, Component sections or secret
-// checks refused it. Enrichment treats it as a Retryable failure, since asking the model again may pass.
+// invalidProfileError is a reply that is not a valid Unit profile: the JSON schema, the Component sections or
+// the secret checks refused it. A Descriptor-stated profile refusal is not one: it is permanent.
+// Enrichment treats an invalidProfileError as a Retryable failure, since asking the model again may pass.
 type invalidProfileError struct{ err error }
 
 func (e *invalidProfileError) Error() string { return e.err.Error() }
@@ -189,6 +190,9 @@ func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string, docHas
 		return &invalidProfileError{fmt.Errorf("invalid unit profile JSON: %w", err)}
 	}
 	if err := core.ApplyProfile(u, p, glossaryHash); err != nil {
+		if errors.Is(err, core.ErrDescriptorProfile) {
+			return err // permanent: asking the model again cannot change who states the profile
+		}
 		return &invalidProfileError{fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)}
 	}
 	u.Profile.DocHashes = docHashes
@@ -315,7 +319,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			}
 			return err
 		})
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
 			j.ReturnInFlightToPending()
 			j.Release()

@@ -382,3 +382,53 @@ func TestEnrichmentRecordsAUnitThatFailsThreeTimesAsFailedWithItsReason(t *testi
 		t.Errorf("other Work item = %+v, want done after 1 attempt", items[1])
 	}
 }
+
+func TestEnrichmentKeepsAUnitDoneWhenTheRunIsInterruptedDuringItsSuccessfulAttempt(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		cancel()
+		return []byte(profileReply), nil
+	})
+	if err := enrich.Run(ctx, ws, enrich.Selection{All: true}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet); !errors.Is(err, context.Canceled) {
+		t.Fatalf("enrich.Run = %v, want the interrupt", err)
+	}
+	if got := profiled(t, ws); !slices.Equal(got, []string{"acme/a"}) {
+		t.Fatalf("Units with a stored profile = %v, want [acme/a]", got)
+	}
+	items := journalItems(t, ws)
+	if items[0].Status != runjournal.Done || items[1].Status != runjournal.Pending {
+		t.Errorf("Work item statuses = %v, %v, want done (its profile is already in the Map) and pending", items[0].Status, items[1].Status)
+	}
+}
+
+func TestEnrichmentDoesNotRetryAUnitProfileStatedInADescriptorSinceTheRunStarted(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	calls := 0
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		calls++
+		m, _ := mapwriter.Read(ws)
+		m.Units[0].Profile = &core.StoredProfile{UnitProfile: domain.UnitProfile{Purpose: "stated"}, Provenance: domain.Descriptor}
+		if err := mapwriter.Write(ws, m.Repositories, m.Units, m.History); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(profileReply), nil
+	})
+	var waits []time.Duration
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{Retry: noSleep(&waits)}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil {
+		t.Fatal("enrich.Run succeeded, want a failure")
+	}
+	if calls != 1 || len(waits) != 0 {
+		t.Errorf("provider calls = %d, waits = %v, want 1 call and no wait", calls, waits)
+	}
+	if items := journalItems(t, ws); items[0].Status != runjournal.Failed || items[0].Attempts != 1 {
+		t.Errorf("Work item = %+v, want failed after 1 attempt", items[0])
+	}
+	if m, _ := mapwriter.Read(ws); m.Units[0].Profile.Purpose != "stated" {
+		t.Errorf("stored profile = %+v, want the Descriptor's kept", m.Units[0].Profile)
+	}
+}
