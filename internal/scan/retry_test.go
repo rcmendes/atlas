@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -286,5 +287,50 @@ func TestScanCancelledDuringABackoffIsInterruptedAndKeepsTheJournal(t *testing.T
 		if items[n].Status != runjournal.Pending {
 			t.Errorf("Work item %s = %+v, want pending for --resume", n, items[n])
 		}
+	}
+}
+
+func TestScanRetriesARepositoryWhoseOpenFailsTwiceWithATransientIOErrorAndShowsTwoRetries(t *testing.T) {
+	deps, root, ws, _, _ := journalFixture(t, []string{"acme/a", "acme/b"})
+	deps.Retry = retry.Policy{Wait: (&fakeWaits{}).wait}
+	open := deps.OpenRepository
+	calls := 0
+	deps.OpenRepository = func(dir string, n domain.RepositoryName, ex []string) (ports.RepositoryView, error) {
+		if string(n) != "acme/b" {
+			return open(dir, n, ex)
+		}
+		calls++
+		if calls <= 2 {
+			return nil, &os.PathError{Op: "read", Path: dir, Err: syscall.EIO}
+		}
+		return open(dir, n, ex)
+	}
+	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	if err != nil {
+		t.Fatalf("RunWithSummary error = %v, want the scan to succeed after 2 retries", err)
+	}
+	if calls != 3 || summary.Retries != 2 {
+		t.Errorf("OpenRepository(acme/b) called %d times with %d retries in the summary, want 3 and 2", calls, summary.Retries)
+	}
+	if got := summary.Repositories[1]; got.Name != "acme/b" || got.Retries != 2 {
+		t.Errorf("Summary.Repositories[1] = %+v, want acme/b with 2 retries", got)
+	}
+}
+
+func TestScanAttemptsARepositoryWhoseOpenFailsWithAPermanentIOErrorOnce(t *testing.T) {
+	deps, root, ws, _, _ := journalFixture(t, []string{"acme/a", "acme/b"})
+	deps.Retry = retry.Policy{Wait: (&fakeWaits{}).wait}
+	open := deps.OpenRepository
+	calls := 0
+	deps.OpenRepository = func(dir string, n domain.RepositoryName, ex []string) (ports.RepositoryView, error) {
+		if string(n) != "acme/b" {
+			return open(dir, n, ex)
+		}
+		calls++
+		return nil, &os.PathError{Op: "open", Path: dir, Err: syscall.EACCES}
+	}
+	summary, _ := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	if calls != 1 || summary.Retries != 0 {
+		t.Errorf("OpenRepository(acme/b) called %d times with %d retries, want 1 and 0", calls, summary.Retries)
 	}
 }

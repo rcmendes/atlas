@@ -32,18 +32,20 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), busy(err)
 }
 
-// busy marks a git failure caused by another git process holding a lock as a Retryable failure; any
-// other git failure stays as it is.
+// busy marks a git failure caused by another git process holding a lock, or by a transient IO error
+// (see retry.TransientIO), as a Retryable failure; any other git failure stays as it is.
 func busy(err error) error {
+	if err == nil {
+		return nil
+	}
 	var exit *exec.ExitError
-	if err == nil || !errors.As(err, &exit) {
-		return err
+	if errors.As(err, &exit) {
+		stderr := string(exit.Stderr)
+		if strings.Contains(stderr, ".lock': File exists") || strings.Contains(stderr, "Another git process") {
+			return retry.Retryable(err)
+		}
 	}
-	stderr := string(exit.Stderr)
-	if strings.Contains(stderr, ".lock': File exists") || strings.Contains(stderr, "Another git process") {
-		return retry.Retryable(err)
-	}
-	return err
+	return retry.TransientIO(err)
 }
 
 var envRe = regexp.MustCompile(`(^|/)\.env(\.|rc$|$)`)
@@ -58,9 +60,16 @@ func Open(dir string, name domain.RepositoryName, exclude []string) (*Repository
 	}
 	branch, err := git(dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
+		if retry.IsRetryable(err) {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
 		branch = ""
 		for _, b := range []string{"main", "master"} {
-			if _, err := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+b); err == nil {
+			_, berr := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+b)
+			if retry.IsRetryable(berr) {
+				return nil, fmt.Errorf("%s: %w", name, berr)
+			}
+			if berr == nil {
 				branch = b
 				break
 			}
@@ -145,10 +154,10 @@ func scannedSHA(dir, head string, exclude []string) (string, error) {
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", err
+		return "", busy(err)
 	}
 	if err := cmd.Start(); err != nil {
-		return "", err
+		return "", busy(err)
 	}
 	r := bufio.NewReader(stdout)
 	last := head
@@ -175,6 +184,8 @@ func scannedSHA(dir, head string, exclude []string) (string, error) {
 		if rerr != nil {
 			if rerr != io.EOF {
 				cmd.Process.Kill()
+				cmd.Wait()
+				return "", fmt.Errorf("git log: %w", busy(rerr))
 			}
 			break
 		}

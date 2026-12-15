@@ -27,7 +27,7 @@ var run = func(args ...string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("gh: %v: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("gh: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -74,6 +74,9 @@ var retryAfterRe = regexp.MustCompile(`(?i)retry-after:?\s*(\d+)`)
 // 429 or a 5xx, and keeps the Retry-After seconds when the message carries them. gh prints response
 // headers only when asked, so the delay is often absent and the policy's backoff applies instead.
 func classify(err error) error {
+	if marked := retry.TransientIO(err); marked != err {
+		return marked
+	}
 	msg := strings.ToLower(err.Error())
 	retryable := strings.Contains(msg, "rate limit") || strings.Contains(msg, "http 429")
 	for _, code := range []string{"http 500", "http 502", "http 503", "http 504"} {

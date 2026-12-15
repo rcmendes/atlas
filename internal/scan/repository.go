@@ -79,6 +79,7 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	}
 	view, err := deps.OpenRepository(dir, name, ex)
 	if err != nil {
+		err = retry.TransientIO(err)
 		if retry.IsRetryable(err) {
 			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
 		}
@@ -109,7 +110,7 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 		prRetries, prErr := deps.Retry.Do(ctx, func() error {
 			var err error
 			prs, err = deps.PullRequests(name, view.DefaultBranch())
-			return err
+			return retry.TransientIO(err)
 		})
 		res.Summary.Retries += prRetries
 		if cerr := ctx.Err(); cerr != nil && prErr != nil {

@@ -2,6 +2,12 @@ package ghpr
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,5 +57,38 @@ func TestMergedPullRequestsMarksAGraphQLRateLimitErrorRetryable(t *testing.T) {
 	_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main")
 	if err == nil || !retry.IsRetryable(err) {
 		t.Fatalf("MergedPullRequests error = %v, want a Retryable failure", err)
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "dial tcp: i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return false }
+
+func TestMergedPullRequestsMarksTransientIOFailuresRetryableAndPermanentOnesNot(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		retryable bool
+	}{
+		{"network timeout", fmt.Errorf("gh: %w", timeoutError{}), true},
+		{"connection reset", fmt.Errorf("gh: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), true},
+		{"EIO", fmt.Errorf("gh: %w", &os.PathError{Op: "read", Path: "pipe", Err: syscall.EIO}), true},
+		{"unexpected EOF", fmt.Errorf("gh: %w", io.ErrUnexpectedEOF), true},
+		{"ENOENT", fmt.Errorf("gh: %w", &exec.Error{Name: "gh", Err: exec.ErrNotFound}), false},
+		{"EACCES", fmt.Errorf("gh: %w", &os.PathError{Op: "fork/exec", Path: "gh", Err: syscall.EACCES}), false},
+		{"plain failure", errors.New("gh: not logged in"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			old := run
+			t.Cleanup(func() { run = old })
+			run = func(...string) ([]byte, error) { return nil, tc.err }
+			_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/api"), "main")
+			if got := retry.IsRetryable(err); got != tc.retryable {
+				t.Errorf("IsRetryable(%v) = %v, want %v", err, got, tc.retryable)
+			}
+		})
 	}
 }

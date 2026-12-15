@@ -1,10 +1,13 @@
 package gitrepo
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/retry"
@@ -136,5 +139,36 @@ func TestBusyMarksAGitLockRetryableAndNothingElse(t *testing.T) {
 	}
 	if busy(nil) != nil {
 		t.Error("busy(nil) != nil, want nil")
+	}
+}
+
+func TestBusyMarksTransientIOErrorsRetryableAndPermanentOnesNot(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		retryable bool
+	}{
+		{"EIO reading the repository", &os.PathError{Op: "read", Path: "/r/.git/HEAD", Err: syscall.EIO}, true},
+		{"EAGAIN starting git", &exec.Error{Name: "git", Err: syscall.EAGAIN}, true},
+		{"EBUSY wrapped", fmt.Errorf("git log: %w", syscall.EBUSY), true},
+		{"unexpected EOF", io.ErrUnexpectedEOF, true},
+		{"ENOENT", &os.PathError{Op: "open", Path: "/r", Err: syscall.ENOENT}, false},
+		{"EACCES", &os.PathError{Op: "open", Path: "/r", Err: syscall.EACCES}, false},
+		{"ENOSPC", syscall.ENOSPC, false},
+		{"git not found", &exec.Error{Name: "git", Err: exec.ErrNotFound}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := retry.IsRetryable(busy(tc.err)); got != tc.retryable {
+				t.Errorf("IsRetryable(busy(%v)) = %v, want %v", tc.err, got, tc.retryable)
+			}
+		})
+	}
+}
+
+func TestOpenReportsATransientIOErrorOfScannedSHAAsRetryable(t *testing.T) {
+	err := fmt.Errorf("git log: %w", busy(&os.PathError{Op: "read", Path: "pipe", Err: syscall.EIO}))
+	if !retry.IsRetryable(err) {
+		t.Errorf("a wrapped transient IO error lost its Retryable mark: %v", err)
 	}
 }

@@ -148,8 +148,12 @@ func (s *scanJournal) interrupt() error {
 	return nil
 }
 
-// record saves one Repository's outcome. A Repository that could not be opened is a failed Work item,
-// recorded at once and not retried; an extraction error fails it too and is passed on by the caller.
+// record saves one Repository's outcome after the retry policy has run. A Repository that could not be
+// opened for good (a missing clone, a permanent open error) is recorded as Failed at once, with its
+// Problem as the reason. A Retryable failure (a busy Repository, a git lock or transient IO error, a
+// rate-limited call) was already tried up to 3 times by the caller; if it outlasted them, extractErr is
+// that error and the item is Failed with it, and the run goes on with the other Repositories. Any other
+// extractErr is a permanent extraction error: the item is Failed and the caller stops the run.
 // attempts is how many times the Repository was tried in this run.
 func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, attempts int, extractErr error) error {
 	if s.j == nil {
