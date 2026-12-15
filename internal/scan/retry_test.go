@@ -71,7 +71,7 @@ func TestScanRetriesARepositoryThatFailsTwiceAndShowsTwoRetries(t *testing.T) {
 	deps.Retry = retry.Policy{Wait: waits.wait}
 	calls := 0
 	flakyOpen(&deps, "acme/b", 2, &calls)
-	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, err := runSerial(root, ws, deps)
 	if err != nil {
 		t.Fatalf("RunWithSummary error = %v, want the scan to succeed after 2 retries", err)
 	}
@@ -104,7 +104,7 @@ func TestScanRecordsARepositoryFailingThreeTimesAsFailedAfterThreeAttemptsAndSca
 	deps.Retry = retry.Policy{Wait: waits.wait}
 	calls := 0
 	flakyOpen(&deps, "acme/b", 99, &calls)
-	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, err := runSerial(root, ws, deps)
 	if err == nil || !strings.Contains(err.Error(), "acme/b") || !strings.Contains(err.Error(), "Map left unchanged") {
 		t.Fatalf("RunWithSummary error = %v, want it to name acme/b and say the Map is left unchanged", err)
 	}
@@ -141,7 +141,7 @@ func TestScanAttemptsAMissingCloneOnceWithoutWaiting(t *testing.T) {
 		}
 		return open(dir, n, ex)
 	}
-	if _, err := scan.RunWithSummary(root, ws, slog.Default(), deps); err == nil {
+	if _, err := runSerial(root, ws, deps); err == nil {
 		t.Fatal("RunWithSummary error = nil, want the missing clone reported")
 	}
 	if opened != 0 || len(waits.delays) != 0 {
@@ -161,7 +161,7 @@ func TestScanAttemptsAPermanentOpenFailureOnce(t *testing.T) {
 		calls++
 		return nil, errors.New("acme/a: not a git repository")
 	}
-	if _, err := scan.RunWithSummary(root, ws, slog.Default(), deps); err == nil {
+	if _, err := runSerial(root, ws, deps); err == nil {
 		t.Fatal("RunWithSummary error = nil, want the failure reported")
 	}
 	if calls != 1 || len(waits.delays) != 0 {
@@ -210,7 +210,7 @@ func TestScanRetriesARateLimitedPullRequestHistoryCallBeforeFallingBack(t *testi
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}
-	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, err := runSerial(root, ws, deps)
 	if err != nil {
 		t.Fatalf("RunWithSummary error = %v, want success once the call passes", err)
 	}
@@ -233,7 +233,7 @@ func TestScanFallsBackToCommitMessagesAfterPullRequestRetriesAndMarksHistoryPart
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}
-	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, err := runSerial(root, ws, deps)
 	if err != nil {
 		t.Fatalf("RunWithSummary error = %v, want the scan to degrade to commit messages, not fail", err)
 	}
@@ -253,7 +253,7 @@ func TestScanDoesNotRetryAPullRequestFailureThatIsNotRetryable(t *testing.T) {
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}
-	if _, err := scan.RunWithSummary(root, ws, slog.Default(), deps); err != nil {
+	if _, err := runSerial(root, ws, deps); err != nil {
 		t.Fatalf("RunWithSummary error = %v, want the fallback", err)
 	}
 	if calls != 1 || len(waits.delays) != 0 {
@@ -305,7 +305,7 @@ func TestScanRetriesARepositoryWhoseOpenFailsTwiceWithATransientIOErrorAndShowsT
 		}
 		return open(dir, n, ex)
 	}
-	summary, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, err := runSerial(root, ws, deps)
 	if err != nil {
 		t.Fatalf("RunWithSummary error = %v, want the scan to succeed after 2 retries", err)
 	}
@@ -329,7 +329,7 @@ func TestScanAttemptsARepositoryWhoseOpenFailsWithAPermanentIOErrorOnce(t *testi
 		calls++
 		return nil, &os.PathError{Op: "open", Path: dir, Err: syscall.EACCES}
 	}
-	summary, _ := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	summary, _ := runSerial(root, ws, deps)
 	if calls != 1 || summary.Retries != 0 {
 		t.Errorf("OpenRepository(acme/b) called %d times with %d retries, want 1 and 0", calls, summary.Retries)
 	}

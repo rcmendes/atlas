@@ -75,6 +75,8 @@ type Options struct {
 	Resume bool
 	// Fresh discards an unfinished journal and scans every Repository.
 	Fresh bool
+	// Jobs is how many Repositories are scanned at once; 0 means DefaultJobs for this machine.
+	Jobs int
 }
 
 // ErrInterrupted is returned when a scan was stopped before it finished; its Run journal is kept for --resume.
@@ -117,50 +119,33 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 			err = errors.Join(err, ferr)
 		}
 	}()
-	for _, name := range cfg.Repositories {
-		if cerr := ctx.Err(); cerr != nil {
-			return Summary{}, interrupted(journal, cerr)
-		}
-		res, reused := journal.saved(in, name)
-		if reused {
-			log.Info("reusing the saved result of a finished repository", "repository", name)
-			// Retries made by the run that saved this result are not this run's.
-			res.Summary.Retries = 0
-		} else {
-			if err := journal.begin(name); err != nil {
-				return Summary{}, err
-			}
-			retries, scanErr := deps.Retry.Do(ctx, func() error {
-				var err error
-				res, err = ScanRepository(ctx, in, name)
-				return err
-			})
-			res.Summary.Retries += retries
-			attempts := retries + 1
-			if cerr := ctx.Err(); cerr != nil && scanErr != nil {
+	jobs, err := poolSize(opts.Jobs)
+	if err != nil {
+		return Summary{}, err
+	}
+	outs := scanRepositories(ctx, in, journal, jobs)
+	// Merge in workspace.yaml order, whatever order the Repositories finished in, so the Map is
+	// byte-identical to a serial scan.
+	for i, name := range cfg.Repositories {
+		o := outs[i]
+		switch {
+		case o.err != nil:
+			return Summary{}, o.err
+		case !o.done:
+			if cerr := ctx.Err(); cerr != nil {
 				return Summary{}, interrupted(journal, cerr)
 			}
-			if scanErr != nil && retry.IsRetryable(scanErr) {
-				// A Retryable failure that outlasted its attempts fails this Work item only; the other
-				// Repositories are still scanned, so a --resume redoes just this one.
-				if jerr := journal.record(name, RepositoryScan{}, attempts, scanErr); jerr != nil {
-					return Summary{}, jerr
-				}
-				log.Warn("repository failed after its retries", "repository", name, "attempts", attempts, "error", scanErr)
-				failed = append(failed, fmt.Sprintf("%s: failed after %d attempts: %v", name, attempts, scanErr))
-				rows[rowOf[name]].Retries = retries
-				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, fmt.Sprintf("failed after %d attempts: %v", attempts, scanErr))
-				continue
-			}
-			if scanErr != nil {
-				if jerr := journal.record(name, res, attempts, scanErr); jerr != nil {
-					log.Warn("Run journal not updated", "repository", name, "error", jerr)
-				}
-				return Summary{}, scanErr
-			}
-			if err := journal.record(name, res, attempts, nil); err != nil {
-				return Summary{}, err
-			}
+			continue
+		}
+		res := o.res
+		if o.reused {
+			log.Info("reusing the saved result of a finished repository", "repository", name)
+		}
+		if o.failure != "" {
+			failed = append(failed, o.failure)
+			rows[rowOf[name]].Retries = o.retries
+			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, o.warning)
+			continue
 		}
 		rows[rowOf[name]] = res.Summary
 		if res.Problem != "" {

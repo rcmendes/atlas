@@ -1,7 +1,6 @@
 package scan_test
 
 import (
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,7 +57,7 @@ func TestScanQueuesEveryRepositoryAndLeavesNoJournalAfterACleanRun(t *testing.T)
 		*writes = append(*writes, "map")
 		return nil
 	}
-	if _, err := scan.RunWithSummary(root, ws, slog.Default(), deps); err != nil {
+	if _, err := runSerial(root, ws, deps); err != nil {
 		t.Fatal(err)
 	}
 	if len(*writes) != 1 {
@@ -80,7 +79,7 @@ func TestScanQueuesEveryRepositoryAndLeavesNoJournalAfterACleanRun(t *testing.T)
 
 func TestScanWithAMissingCloneKeepsTheJournalAndWritesNoMap(t *testing.T) {
 	deps, root, ws, journal, writes := journalFixture(t, []string{"acme/a", "acme/b"}, "acme/ghost")
-	_, err := scan.RunWithSummary(root, ws, slog.Default(), deps)
+	_, err := runSerial(root, ws, deps)
 	if err == nil || !strings.Contains(err.Error(), "acme/ghost: no clone found") {
 		t.Fatalf("RunWithSummary error = %v, want it to name acme/ghost with its reason", err)
 	}
