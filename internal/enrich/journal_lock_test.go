@@ -132,3 +132,27 @@ func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// The refusal reads as a sentence whoever holds the taken-over journal: an agent's Leases or a process.
+func TestAPIRunTakenOverMessageReadsCorrectlyForAnAgentJournal(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	path, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		taken := runjournal.New(path, "enrich", ws, []string{"acme/a", "acme/b"})
+		taken.Agent = true
+		taken.Items[1].Status = runjournal.InProgress
+		taken.Items[1].Lease = &runjournal.Lease{Token: "agent-token", Until: time.Now().Add(time.Hour)}
+		if err := enrich.WithJournalLock(ws, taken.Save); err != nil {
+			t.Error(err)
+		}
+		return []byte(profileReply), nil
+	})
+	runErr := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if runErr == nil || !strings.HasPrefix(runErr.Error(), "the Run journal was taken over by an agent run while this Enrichment run was going") {
+		t.Errorf("enrich.Run over a taken-over journal = %v, want a sentence starting \"the Run journal was taken over by an agent run while ...\"", runErr)
+	}
+}

@@ -112,8 +112,8 @@ func queuedUnit(m mapwriter.Map, name string) (pendingUnit, bool) {
 }
 
 // errJournalTakenOver is returned when the Run journal on disk is no longer the API run's own.
-func errJournalTakenOver(j *runjournal.Journal) error {
-	return fmt.Errorf("the Run journal %s was taken over by an agent run while this Enrichment run was going: stopping so its Leases are kept", j.Holder())
+func errJournalTakenOver() error {
+	return errors.New("the Run journal was taken over by an agent run while this Enrichment run was going: stopping so its Leases are kept")
 }
 
 // updateJournal runs one journal update of the API run under the enrich-journal lock: it re-reads the
@@ -131,7 +131,7 @@ func updateJournal(ws string, j *runjournal.Journal, save func() error) error {
 		case err != nil:
 			return err
 		case disk.Agent:
-			return errJournalTakenOver(disk)
+			return errJournalTakenOver()
 		}
 		return save()
 	})
