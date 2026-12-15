@@ -21,11 +21,13 @@ type unitFailingProvider struct {
 	mu      sync.Mutex
 	refuse  string
 	attempt []string
+	calls   int
 }
 
 func (p *unitFailingProvider) Profile(_ context.Context, in []byte) ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.calls++
 	if p.refuse != "" && strings.Contains(string(in), p.refuse) {
 		p.attempt = append(p.attempt, p.refuse)
 		return nil, errors.New("model refused the Unit")
@@ -33,10 +35,10 @@ func (p *unitFailingProvider) Profile(_ context.Context, in []byte) ([]byte, err
 	return []byte(enrichReply), nil
 }
 
-func (p *unitFailingProvider) refusedCalls() int {
+func (p *unitFailingProvider) profileCalls() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.attempt)
+	return p.calls
 }
 
 // threeUnitMapRepository scans three Repositories into a Workspace that is a dedicated Map repository with
@@ -49,13 +51,18 @@ func threeUnitMapRepository(t *testing.T) string {
 	for _, name := range []string{"orders", "billing", "shipping"} {
 		repo := filepath.Join(root, name)
 		runGit(t, root, "init", "-q", "-b", "main", repo)
-		os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \""+name+"-api\"\nversion = \"0.1.0\"\n"), 0o644)
+		cargo := "[package]\nname = \"" + name + "-api\"\nversion = \"0.1.0\"\n"
+		if err := os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte(cargo), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
 		yaml += "  - git@github.com:acme/" + name + ".git\n"
 	}
 	yaml += "enrichment:\n  provider: anthropic\n  model: some-model\n"
-	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644)
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code := Run([]string{"-C", ws, "scan", "--root", root}, &bytes.Buffer{}); code != 0 {
 		t.Fatal("scan failed")
 	}
@@ -119,8 +126,8 @@ func TestResumeAfterAPartialEnrichmentRetriesOnlyTheFailedUnit(t *testing.T) {
 	if strings.Count(out, "enriched ") != 1 || !strings.Contains(out, "enriched acme/billing") {
 		t.Errorf("--resume should enrich only acme/billing:\n%s", out)
 	}
-	if p.refusedCalls() != 0 {
-		t.Errorf("unexpected refusals: %d", p.refusedCalls())
+	if n := p.profileCalls(); n != 1 {
+		t.Errorf("--resume made %d Profile calls, want exactly 1 (the failed Unit)", n)
 	}
 }
 
