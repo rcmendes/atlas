@@ -31,6 +31,15 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 	if opts.Resume && opts.Fresh {
 		return nil, errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished scan, --fresh discards it")
 	}
+	if deps.LeaseHeld != nil {
+		held, err := deps.LeaseHeld(wsDir)
+		if err != nil {
+			return nil, fmt.Errorf("check for agent leases: %w", err)
+		}
+		if held {
+			return nil, errors.New("an agent holds an unexpired lease on a Unit of an Enrichment run of this Workspace: wait for the agents to finish, or for the lease to expire, before scanning")
+		}
+	}
 	if deps.JournalPath == nil {
 		return &scanJournal{}, nil
 	}
@@ -52,7 +61,7 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 	j.Basis = basis
 	old, readErr := runjournal.Read(path)
 	if readErr == nil && old.Active() {
-		return nil, fmt.Errorf("another scan of this Workspace is running (process %d, %s): wait for it to finish", old.Owner.PID, old.Summary())
+		return nil, fmt.Errorf("another scan of this Workspace is running (%s, %s): wait for it to finish", old.Holder(), old.Summary())
 	}
 	if opts.Fresh {
 		if err := j.Remove(); err != nil {

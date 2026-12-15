@@ -26,7 +26,7 @@ func startJournal(ws string, m mapwriter.Map, names []string, opts Options) (*ru
 	j := runjournal.New(path, journalKind, ws, names)
 	old, readErr := runjournal.Read(path)
 	if readErr == nil && old.Active() {
-		return nil, fmt.Errorf("another Enrichment run of this Workspace is running (process %d, %s): wait for it to finish", old.Owner.PID, old.Summary())
+		return nil, fmt.Errorf("another Enrichment run of this Workspace is running (%s, %s): wait for it to finish", old.Holder(), old.Summary())
 	}
 	if opts.Fresh {
 		if err := j.Remove(); err != nil {
@@ -40,6 +40,7 @@ func startJournal(ws string, m mapwriter.Map, names []string, opts Options) (*ru
 		case !opts.Resume:
 			return nil, fmt.Errorf("an unfinished Run journal exists for this Workspace (%s): run atlas enrich --resume to continue it or atlas enrich --fresh to discard it", old.Summary())
 		default:
+			old.Agent = false // an API run takes over: its applies are not guarded by Leases
 			old.ReturnInFlightToPending()
 			old.RetryFailed()
 			old.Items = unitsStillInMap(old.Items, m)

@@ -105,6 +105,31 @@ func (p Policy) Do(ctx context.Context, fn func() error) (retries int, err error
 	}
 }
 
+// MaxAttempts is the most times a Work item is tried: Attempts, or 3 when it is zero.
+func (p Policy) MaxAttempts() int {
+	if p.Attempts <= 0 {
+		return 3
+	}
+	return p.Attempts
+}
+
+// BackoffAfter is the wait before the next attempt once a Work item has failed `failures` times: Backoff
+// (1 second when zero) for the first, doubling after each, and never more than MaxWait (1 minute when zero).
+// An agent's claim uses it to hold a retried Work item back, where Do would sleep.
+func (p Policy) BackoffAfter(failures int) time.Duration {
+	d, limit := p.Backoff, p.MaxWait
+	if d <= 0 {
+		d = time.Second
+	}
+	if limit <= 0 {
+		limit = time.Minute
+	}
+	for i := 1; i < failures && d < limit; i++ {
+		d *= 2
+	}
+	return min(d, limit)
+}
+
 // timerWait sleeps for d, or until ctx ends.
 func timerWait(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

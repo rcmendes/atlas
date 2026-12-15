@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // Status is where a Work item stands.
@@ -34,7 +35,21 @@ type Item struct {
 	Attempts int             `json:"attempts,omitempty"`
 	Reason   string          `json:"reason,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
+	// Lease is the hold an agent has on an in-progress Work item; nil for a Work item no agent holds.
+	Lease *Lease `json:"lease,omitempty"`
+	// NotBefore is the earliest time a Work item put back for a retry may be claimed again (the backoff).
+	NotBefore *time.Time `json:"notBefore,omitempty"`
 }
+
+// Lease is the time-limited hold an agent has on a Work item. Token is the secret `claim` handed the
+// agent: whoever presents it is the holder, since every agent call is a separate process.
+type Lease struct {
+	Token string    `json:"token"`
+	Until time.Time `json:"until"`
+}
+
+// Expired reports whether the Lease has run out at now.
+func (l Lease) Expired(now time.Time) bool { return !l.Until.After(now) }
 
 // Owner is the process that is running a Run journal's run.
 type Owner struct {
@@ -49,6 +64,9 @@ type Journal struct {
 	// resumed run can tell that its saved results no longer apply.
 	Basis string `json:"basis,omitempty"`
 	Items []Item `json:"items"`
+	// Agent marks a journal whose Work items agents claim with a Lease (Agent mode), so a Unit profile is
+	// applied only by the holder of its Lease.
+	Agent bool `json:"agent,omitempty"`
 	// Owner is the process running the journal's run, and is nil once that run has ended; a journal
 	// whose Owner is gone or dead was left by a run that failed, was interrupted or crashed.
 	Owner *Owner `json:"owner,omitempty"`
@@ -71,10 +89,17 @@ func (j *Journal) Claim() { j.Owner = &Owner{PID: os.Getpid()} }
 // Release clears the owner, as when the run has ended and the journal is kept for --resume.
 func (j *Journal) Release() { j.Owner = nil }
 
-// Active reports whether a running process owns the journal. A process that has exited, or no owner,
-// means the run is over, so the journal can be resumed or discarded. A process id reused by an
-// unrelated process reads as active, which refuses a run rather than letting two overlap.
-func (j *Journal) Active() bool {
+// Active reports whether the run is still going: a running process owns the journal, or an agent holds an
+// unexpired Lease. A process that has exited, or no owner, means the run is over, so the journal can be
+// resumed or discarded. A process id reused by an unrelated process reads as active, which refuses a run
+// rather than letting two overlap.
+func (j *Journal) Active() bool { return j.ActiveAt(time.Now()) }
+
+// ActiveAt is Active with the clock given.
+func (j *Journal) ActiveAt(now time.Time) bool { return j.ProcessRunning() || j.LeaseHeldAt(now) }
+
+// ProcessRunning reports whether the process that owns the journal is still running.
+func (j *Journal) ProcessRunning() bool {
 	if j.Owner == nil || j.Owner.PID <= 0 {
 		return false
 	}
@@ -86,11 +111,42 @@ func (j *Journal) Active() bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// LeaseHeldAt reports whether any in-progress Work item has a Lease that has not expired at now.
+func (j *Journal) LeaseHeldAt(now time.Time) bool {
+	for _, it := range j.Items {
+		if it.Status == InProgress && it.Lease != nil && !it.Lease.Expired(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// Holder says who keeps the run active, for a refusal message: a process id, or the agents' Leases.
+func (j *Journal) Holder() string {
+	if j.ProcessRunning() {
+		return fmt.Sprintf("process %d", j.Owner.PID)
+	}
+	return "an agent holds an unexpired lease"
+}
+
+// ExpireLeases puts every in-progress Work item whose Lease has expired at now back to pending, so the next
+// claim returns it. It reports whether it changed anything.
+func (j *Journal) ExpireLeases(now time.Time) bool {
+	changed := false
+	for i := range j.Items {
+		if j.Items[i].Status == InProgress && j.Items[i].Lease != nil && j.Items[i].Lease.Expired(now) {
+			j.Items[i].Status, j.Items[i].Lease = Pending, nil
+			changed = true
+		}
+	}
+	return changed
+}
+
 // ReturnInFlightToPending puts every in-progress Work item back to pending, as after an interrupt.
 func (j *Journal) ReturnInFlightToPending() {
 	for i := range j.Items {
 		if j.Items[i].Status == InProgress {
-			j.Items[i].Status = Pending
+			j.Items[i].Status, j.Items[i].Lease = Pending, nil
 		}
 	}
 }
@@ -99,7 +155,7 @@ func (j *Journal) ReturnInFlightToPending() {
 func (j *Journal) RetryFailed() {
 	for i := range j.Items {
 		if j.Items[i].Status == Failed {
-			j.Items[i].Status, j.Items[i].Reason = Pending, ""
+			j.Items[i].Status, j.Items[i].Reason, j.Items[i].NotBefore = Pending, "", nil
 		}
 	}
 }

@@ -40,8 +40,15 @@ func runEnrich(t *testing.T, ws string) (int, string, string) {
 
 func scannedWS(t *testing.T) string {
 	t.Helper()
+	ws, _ := scannedWSWithRoot(t)
+	return ws
+}
+
+// scannedWSWithRoot is scannedWS that also returns the folder of clones, for a test that scans again.
+func scannedWSWithRoot(t *testing.T) (ws, root string) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	root, ws := t.TempDir(), t.TempDir()
+	root, ws = t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "orders")
 	for _, c := range [][]string{{"init", "-q", "-b", "main", repo}} {
 		runGit(t, root, c...)
@@ -53,7 +60,7 @@ func scannedWS(t *testing.T) string {
 	if code := Run([]string{"-C", ws, "scan", "--root", root}, &bytes.Buffer{}); code != 0 {
 		t.Fatal("scan failed")
 	}
-	return ws
+	return ws, root
 }
 
 func TestEnrichRunWritesOnlyMissingAndStaleProfiles(t *testing.T) {

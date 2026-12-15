@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/core"
@@ -139,12 +140,10 @@ func unlinkedRequirements(in []domain.RequirementEntry) []domain.RequirementEntr
 }
 
 // Apply validates a Unit profile read as JSON and stores it on the Unit.
+// A Unit that an Agent mode run holds as a Work item is refused here: only the holder of its Lease may
+// apply it (ApplyClaimed).
 func Apply(ws string, key domain.UnitKey, stdin io.Reader, log *slog.Logger) error {
-	if err := applyUnit(ws, key, stdin); err != nil {
-		return err
-	}
-	log.Info("unit profile applied", "unit", key, "workspace", ws)
-	return nil
+	return ApplyClaimed(ws, key, "", time.Now, stdin, log)
 }
 
 // applyUnit reads the Map, stores the validated Unit profile on the Unit and writes the Map back, as the

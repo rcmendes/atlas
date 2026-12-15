@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/adapters/anthropic"
 	"github.com/rcmendes/atlas/internal/adapters/cargo"
@@ -26,6 +27,7 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/tauri"
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/enrich"
 	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
@@ -79,5 +81,6 @@ func scanDeps() scan.Deps {
 		WriteScanTime: maprepo.WriteLocalScanTime,
 		Retry:         retryPolicy,
 		JournalPath:   func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
+		LeaseHeld:     func(dir string) (bool, error) { return enrich.LeaseHeld(dir, time.Now) },
 	}
 }

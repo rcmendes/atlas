@@ -35,6 +35,9 @@ type Deps struct {
 	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
 	// Map folder; nil means the scan keeps no Run journal.
 	JournalPath func(dir string) (string, error)
+	// LeaseHeld says whether an agent holds an unexpired Lease on a Unit of an Enrichment run of the
+	// Workspace in dir; a scan is refused while one does. Nil means no check.
+	LeaseHeld func(dir string) (bool, error)
 	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
 	// 3 attempts with backoff.
 	Retry retry.Policy
