@@ -18,6 +18,7 @@ import (
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
@@ -172,16 +173,23 @@ func applyUnitLocked(ws string, key domain.UnitKey, in io.Reader) error {
 	return mapwriter.Write(ws, m.Repositories, m.Units, m.History)
 }
 
+// invalidProfileError is a reply that is not a valid Unit profile: the schema, Component sections or secret
+// checks refused it. Enrichment treats it as a Retryable failure, since asking the model again may pass.
+type invalidProfileError struct{ err error }
+
+func (e *invalidProfileError) Error() string { return e.err.Error() }
+func (e *invalidProfileError) Unwrap() error { return e.err }
+
 // applyProfileJSON is the one validated path into a Unit profile: strict schema, Component sections, secret checks.
 func applyProfileJSON(u *core.MapUnit, in io.Reader, glossaryHash string, docHashes map[string]string) error {
 	var p domain.UnitProfile
 	dec := json.NewDecoder(in)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return fmt.Errorf("invalid unit profile JSON: %w", err)
+		return &invalidProfileError{fmt.Errorf("invalid unit profile JSON: %w", err)}
 	}
 	if err := core.ApplyProfile(u, p, glossaryHash); err != nil {
-		return fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)
+		return &invalidProfileError{fmt.Errorf("invalid unit profile for %s: %w", u.Key, err)}
 	}
 	u.Profile.DocHashes = docHashes
 	return nil
@@ -238,6 +246,9 @@ type Options struct {
 	Resume bool
 	// Fresh discards the unfinished run's Run journal and queues every pending Unit again.
 	Fresh bool
+	// Retry is the policy for a Unit whose Enrichment fails with a Retryable failure; the zero value is the
+	// shared policy of a real run (3 attempts with backoff). Tests replace its Wait so none sleeps.
+	Retry retry.Policy
 }
 
 // Run writes missing and stale Unit profiles through the configured provider, one Unit at a time.
@@ -291,7 +302,19 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 		if err != nil {
 			return fmt.Errorf("encode %s for the provider: %w", pu.Key, err)
 		}
-		raw, err := provider.Profile(ctx, in)
+		// A Retryable failure, a reply that fails the Unit profile schema included, asks the provider again.
+		retries, err := opts.Retry.Do(ctx, func() error {
+			raw, err := provider.Profile(ctx, in)
+			if err != nil {
+				return err
+			}
+			err = applyUnit(ws, pu.Key, bytes.NewReader(raw))
+			var invalid *invalidProfileError
+			if errors.As(err, &invalid) {
+				return retry.Retryable(err)
+			}
+			return err
+		})
 		if ctx.Err() != nil {
 			// An interrupt is not a failure of the Unit: it goes back to the queue for --resume.
 			j.ReturnInFlightToPending()
@@ -301,10 +324,7 @@ func Run(ctx context.Context, ws string, sel Selection, newProvider func(core.En
 			}
 			return ctx.Err()
 		}
-		if err == nil {
-			err = applyUnit(ws, pu.Key, bytes.NewReader(raw))
-		}
-		j.Items[i].Attempts++
+		j.Items[i].Attempts += retries + 1
 		if err != nil {
 			log.Warn("unit enrichment failed", "unit", pu.Key, "error", err)
 			failed = append(failed, fmt.Sprintf("%s: %v", pu.Key, err))

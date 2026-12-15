@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 const defaultBaseURL = "https://api.anthropic.com"
@@ -55,15 +58,20 @@ func (p Provider) Profile(ctx context.Context, unitContext []byte) ([]byte, erro
 	req.Header.Set("content-type", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("provider request failed: %w", err)
+		err = fmt.Errorf("provider request failed: %w", err)
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		// A timeout or a connection that fails is expected to pass when tried again.
+		return nil, retry.Retryable(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, err
+		return nil, retry.TransientIO(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("provider returned %s", resp.Status)
+		return nil, statusError(resp)
 	}
 	var out struct {
 		Content []struct{ Type, Text string } `json:"content"`
@@ -77,6 +85,40 @@ func (p Provider) Profile(ctx context.Context, unitContext []byte) ([]byte, erro
 		}
 	}
 	return nil, errors.New("provider response has no text")
+}
+
+// statusError is the failure for a non-200 reply: a Retryable failure for a timeout, a rate limit (429, with
+// the Retry-After it asked for) or a server error (5xx, overloaded replies included), permanent for any other
+// status, such as a rejected API key.
+func statusError(resp *http.Response) error {
+	err := fmt.Errorf("provider returned %s", resp.Status)
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
+			return retry.RetryableAfter(err, after)
+		}
+		return retry.Retryable(err)
+	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode >= 500:
+		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
+			return retry.RetryableAfter(err, after)
+		}
+		return retry.Retryable(err)
+	}
+	return err
+}
+
+// retryAfter reads a Retry-After header, in seconds or as an HTTP date.
+func retryAfter(v string) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d, true
+		}
+	}
+	return 0, false
 }
 
 // unfence strips a Markdown code fence that models sometimes wrap around JSON.
