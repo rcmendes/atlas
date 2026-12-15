@@ -98,18 +98,28 @@ dispatch:
 // scans the Repository with the retry policy and records the outcome in the Run journal.
 func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name domain.RepositoryName) outcome {
 	log, deps := in.Log, in.Deps
+	prior := journal.attempts(name)
 	res, reused := journal.saved(in, name)
 	if reused {
 		// Retries made by the run that saved this result are not this run's.
 		res.Summary.Retries = 0
+		in.Deps.emit(Event{Kind: Reused, Repository: name, Prior: prior})
 		return outcome{done: true, reused: true, res: res}
 	}
 	if err := journal.begin(name); err != nil {
 		return outcome{err: err}
 	}
+	deps.emit(Event{Kind: Started, Repository: name, Prior: prior})
+	attempt := 0
+	var lastErr error
 	retries, scanErr := deps.Retry.Do(ctx, func() error {
+		attempt++
+		if attempt > 1 {
+			deps.emit(Event{Kind: Retried, Repository: name, Attempt: attempt, Reason: lastErr.Error(), Prior: prior})
+		}
 		var err error
 		res, err = ScanRepository(ctx, in, name)
+		lastErr = err
 		return err
 	})
 	res.Summary.Retries += retries
@@ -124,6 +134,7 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name
 			return outcome{err: jerr}
 		}
 		log.Warn("repository failed after its retries", "repository", name, "attempts", attempts, "error", scanErr)
+		deps.emit(Event{Kind: Failed, Repository: name, Attempt: attempts, Reason: scanErr.Error(), Prior: prior})
 		return outcome{
 			done:    true,
 			failure: fmt.Sprintf("%s: failed after %d attempts: %v", name, attempts, scanErr),
@@ -135,10 +146,16 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name
 		if jerr := journal.record(name, res, attempts, scanErr); jerr != nil {
 			log.Warn("Run journal not updated", "repository", name, "error", jerr)
 		}
+		deps.emit(Event{Kind: Failed, Repository: name, Attempt: attempts, Reason: scanErr.Error(), Prior: prior})
 		return outcome{err: scanErr}
 	}
 	if err := journal.record(name, res, attempts, nil); err != nil {
 		return outcome{err: err}
+	}
+	if res.Problem != "" {
+		deps.emit(Event{Kind: Failed, Repository: name, Attempt: attempts, Reason: res.Problem, Prior: prior})
+	} else {
+		deps.emit(Event{Kind: Finished, Repository: name})
 	}
 	return outcome{done: true, res: res}
 }
