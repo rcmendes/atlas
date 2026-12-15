@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/domain"
@@ -48,5 +49,17 @@ func TestHostAndEnvVarNameValidate(t *testing.T) {
 	}
 	if _, err := domain.EnvVarNameFrom("billing_url"); err == nil {
 		t.Fatal("lower-case accepted")
+	}
+}
+
+func TestWorkspaceNameRefusesRunsBecauseItIsTheRunJournalFolder(t *testing.T) {
+	for _, name := range []string{"runs", "Runs", "RUNS"} {
+		_, err := domain.WorkspaceNameFrom(name)
+		if err == nil || !strings.Contains(err.Error(), "runs") {
+			t.Errorf("WorkspaceNameFrom(%q) = %v, want an error saying runs is reserved for Run journals", name, err)
+		}
+	}
+	if got, err := domain.WorkspaceNameFrom("acme-runs"); err != nil || got != "acme-runs" {
+		t.Errorf("WorkspaceNameFrom(%q) = %q, %v, want it accepted", "acme-runs", got, err)
 	}
 }

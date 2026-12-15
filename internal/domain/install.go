@@ -29,6 +29,11 @@ func WorkspaceNameFrom(s string) (WorkspaceName, error) {
 	if !workspaceNameRe.MatchString(s) || s == ".." {
 		return "", fmt.Errorf("invalid workspace name %q: use letters, digits, '.', '_' or '-'", s)
 	}
+	// ~/.atlas/runs holds the Run journals, so a Workspace of that name would keep them inside its Map folder.
+	// Compared without case: the default macOS filesystem treats Runs and runs as one folder.
+	if strings.EqualFold(s, "runs") {
+		return "", fmt.Errorf("invalid workspace name %q: runs is reserved for the Run journals under ~/.atlas/runs", s)
+	}
 	return WorkspaceName(s), nil
 }
 
