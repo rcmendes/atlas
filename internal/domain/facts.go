@@ -103,7 +103,23 @@ type Dependency struct {
 	Kind      DependencyKind `json:"kind"`
 	GitURL    string         `json:"gitUrl,omitempty"`
 	Pin       string         `json:"pin,omitempty"`
-	Source    Source         `json:"source"`
+	// PinScope and PinExpr are set when the declaring manifest did not state the Pin itself: PinScope is the
+	// PinScope ID whose inheritance chain the core consults, PinExpr the version text it found (possibly a
+	// ${property}) or empty when the manifest states none. The core resolves them against every Repository.
+	PinScope string `json:"pinScope,omitempty"`
+	PinExpr  string `json:"pinExpr,omitempty"`
+	Source   Source `json:"source"`
+}
+
+// PinScope is what one build file offers to the build files below it: the Pins it manages by name, the
+// properties it defines, the bills of materials it imports and the PinScope it inherits from. IDs are shared across
+// Repositories, so a Pin inherited from a parent in another Repository can be resolved in the core merge.
+type PinScope struct {
+	ID      string            `json:"id"`
+	Parent  string            `json:"parent,omitempty"`
+	Imports []string          `json:"imports,omitempty"`
+	Managed map[string]string `json:"managed,omitempty"`
+	Props   map[string]string `json:"props,omitempty"`
 }
 
 // UnitFact reports that a Unit exists, with its Components and the dependencies its manifests declare.
@@ -121,6 +137,7 @@ type UnitFact struct {
 
 	Components   []Component    `json:"components,omitempty"`
 	Dependencies []Dependency   `json:"dependencies,omitempty"`
+	PinScopes    []PinScope     `json:"pinScopes,omitempty"`
 	Provides     []Interface    `json:"provides,omitempty"`
 	Uses         []InterfaceUse `json:"uses,omitempty"`
 	Deployments  []Deployment   `json:"deployments,omitempty"`

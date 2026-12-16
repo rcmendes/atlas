@@ -146,19 +146,19 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			}
 		}
 		section("Depends on", len(u.DependsOn), func(i int) string {
-			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
+			return fmt.Sprintf("`%s` pin `%s`%s", u.DependsOn[i].To, u.DependsOn[i].Pin, unresolvedNote(u.DependsOn[i].PinUnresolved))
 		})
 		section("Bundles", len(u.Bundles), func(i int) string {
 			return fmt.Sprintf("`%s`", u.Bundles[i].To)
 		})
 		section("External libraries", len(u.ExternalLibraries), func(i int) string {
-			return fmt.Sprintf("%s `%s`", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin)
+			return fmt.Sprintf("%s `%s`%s", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin, unresolvedNote(u.ExternalLibraries[i].PinUnresolved))
 		})
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
 			if u.UnresolvedUses[i].Kind == core.MessageTypeKind {
 				return u.UnresolvedUses[i].Name + " (message type payload)"
 			}
-			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
+			return fmt.Sprintf("%s `%s`%s", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin, unresolvedNote(u.UnresolvedUses[i].PinUnresolved))
 		})
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
 			return u.InfraUses[i]
@@ -510,4 +510,12 @@ func writeFileAtomic(path string, data []byte) error {
 		}
 	}
 	return werr
+}
+
+// unresolvedNote marks a Pin that is inherited from outside the Workspace.
+func unresolvedNote(unresolved bool) string {
+	if unresolved {
+		return " (pin unresolved)"
+	}
+	return ""
 }

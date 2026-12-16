@@ -432,9 +432,9 @@ func TestInternalDependencyBecomesDependsOnWithItsPin(t *testing.T) {
 	if want := []core.DependsOn{{To: "acme/shop/client", Pin: "2.0.1"}}; !reflect.DeepEqual(viaProp.DependsOn, want) {
 		t.Fatalf("depends on %+v, want %+v", viaProp.DependsOn, want)
 	}
-	// a property the module's own pom does not define leaves no Pin, never the raw placeholder
+	// a property the module's own pom does not define leaves no Pin and marks it unresolved, never the raw placeholder
 	missing := mergedOrders(t, pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "${inherited.version}")+"</dependencies>"))
-	if want := []core.DependsOn{{To: "acme/shop/client"}}; !reflect.DeepEqual(missing.DependsOn, want) {
+	if want := []core.DependsOn{{To: "acme/shop/client", PinUnresolved: true}}; !reflect.DeepEqual(missing.DependsOn, want) {
 		t.Fatalf("depends on %+v, want %+v", missing.DependsOn, want)
 	}
 }
@@ -470,7 +470,7 @@ func TestPinIsEmptyWhenAPlaceholderRemains(t *testing.T) {
 	for name, version := range map[string]string{"property valued by a placeholder": "${shop.version}", "embedded placeholder": "1.${x}"} {
 		body := "<dependencies>" + depVersioned("com.acme", "shop-client", version) + "</dependencies><properties><shop.version>${revision}</shop.version><x>2</x></properties>"
 		u := mergedOrders(t, pom("orders", "", body))
-		if want := []core.DependsOn{{To: "acme/shop/client"}}; !reflect.DeepEqual(u.DependsOn, want) {
+		if want := []core.DependsOn{{To: "acme/shop/client", PinUnresolved: true}}; !reflect.DeepEqual(u.DependsOn, want) {
 			t.Fatalf("%s: depends on %+v, want %+v", name, u.DependsOn, want)
 		}
 	}
@@ -509,5 +509,219 @@ func TestRescanOfVersionedDependenciesIsIdentical(t *testing.T) {
 		if again := scanned(t, "acme/orders", map[string]string{"pom.xml": p}); !reflect.DeepEqual(first, again) {
 			t.Fatalf("scans differ:\n%+v\n%+v", first, again)
 		}
+	}
+}
+
+// childPom is a module that inherits from parent (group com.acme) and declares each dependency with the given body.
+func childPom(artifact, parentArtifact, body string) string {
+	return `<project><parent><groupId>com.acme</groupId><artifactId>` + parentArtifact + `</artifactId><version>1</version></parent>` +
+		`<artifactId>` + artifact + `</artifactId>` + body + `</project>`
+}
+
+func managedParent(artifact, managed, props string) string {
+	return pom(artifact, "pom", "<properties>"+props+"</properties><dependencyManagement><dependencies>"+managed+"</dependencies></dependencyManagement>")
+}
+
+func unversioned(group, artifact string) string {
+	return "<dependencies><dependency><groupId>" + group + "</groupId><artifactId>" + artifact + "</artifactId></dependency></dependencies>"
+}
+
+func mergeAll(t *testing.T, repos ...map[string]map[string]string) map[domain.UnitKey]core.MapUnit {
+	t.Helper()
+	var facts []domain.UnitFact
+	for _, r := range repos {
+		for name, tree := range r {
+			facts = append(facts, scanned(t, domain.RepositoryName(name), tree)...)
+		}
+	}
+	out := map[domain.UnitKey]core.MapUnit{}
+	for _, u := range core.MergeFacts(facts, core.Classifier{Prefixes: []string{"com.acme"}}) {
+		out[u.Key] = u
+	}
+	return out
+}
+
+func TestPinManagedByParentInAnotherRepositoryResolves(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "${lib.version}"), "<lib.version>4.5</lib.version>")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "4.5"}}
+	for name, order := range map[string][]map[string]map[string]string{"parent first": {parent, child}, "child first": {child, parent}} {
+		if got := mergeAll(t, order...)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: external libraries %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+func TestPinInheritedFromParentOutsideTheWorkspaceIsUnresolved(t *testing.T) {
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}
+	if got := mergeAll(t, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestPinFromUnmanagedDependencyInWorkspaceParentIsUnresolved(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "other", "1.0"), "")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}
+	if got := mergeAll(t, parent, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestPinResolvesThroughGrandparentAcrossRepositories(t *testing.T) {
+	grand := map[string]map[string]string{"acme/base": {"pom.xml": managedParent("base-parent", depVersioned("org.third", "lib", "${v}"), "<v>7</v>")}}
+	mid := map[string]map[string]string{"acme/platform": {"pom.xml": childPom("platform-parent", "base-parent", "<packaging>pom</packaging>")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "7"}}
+	if got := mergeAll(t, child, mid, grand)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func bomImport(artifact string) string {
+	return "<dependency><groupId>com.acme</groupId><artifactId>" + artifact + "</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>"
+}
+
+func TestBillOfMaterialsOutsideTheWorkspaceLeavesVersionsUnresolved(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", bomImport("external-bom"), "")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}
+	if got := mergeAll(t, parent, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestBillOfMaterialsInTheWorkspaceResolves(t *testing.T) {
+	bom := map[string]map[string]string{"acme/bom": {"pom.xml": managedParent("shared-bom", depVersioned("org.third", "lib", "2.2"), "")}}
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", bomImport("shared-bom"), "")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "2.2"}}
+	if got := mergeAll(t, child, bom, parent)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestChildPropertyOverridesInheritedPlaceholder(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "${lib.version}"), "<lib.version>1</lib.version>")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", "<properties><lib.version>9</lib.version></properties>"+unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "9"}}
+	if got := mergeAll(t, parent, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestInheritedPlaceholderWithNoValueIsUnresolved(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "${missing}"), "")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}
+	if got := mergeAll(t, parent, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestPropertyInheritedFromParentInAnotherRepositoryResolves(t *testing.T) {
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": pom("platform-parent", "pom", "<properties><lib.version>3.1</lib.version></properties>")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", "<dependencies>"+depVersioned("org.third", "lib", "${lib.version}")+"</dependencies>")}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "3.1"}}
+	for name, order := range map[string][]map[string]map[string]string{"parent first": {parent, child}, "child first": {child, parent}} {
+		if got := mergeAll(t, order...)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: external libraries %+v, want %+v", name, got, want)
+		}
+	}
+	// the parent is outside the Workspace: the property is unknown, so the Pin is unresolved
+	if got := mergeAll(t, child)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}) {
+		t.Fatalf("external libraries %+v, want an unresolved Pin", got)
+	}
+}
+
+func TestInternalDependencyInheritsItsPinFromTheParent(t *testing.T) {
+	shop := map[string]map[string]string{"acme/shop": shopTree}
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("com.acme", "shop-client", "${shop.version}")+depVersioned("com.acme", "ghost", "${shop.version}"), "<shop.version>1.5</shop.version>")}}
+	orders := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", "<dependencies>"+
+		"<dependency><groupId>com.acme</groupId><artifactId>shop-client</artifactId></dependency>"+
+		"<dependency><groupId>com.acme</groupId><artifactId>ghost</artifactId></dependency></dependencies>")}}
+	got := mergeAll(t, shop, parent, orders)["acme/orders"]
+	if want := []core.DependsOn{{To: "acme/shop/client", Pin: "1.5"}}; !reflect.DeepEqual(got.DependsOn, want) {
+		t.Fatalf("depends on %+v, want %+v", got.DependsOn, want)
+	}
+	if want := []core.UnresolvedUse{{Name: "com.acme:ghost", Pin: "1.5"}}; !reflect.DeepEqual(got.UnresolvedUses, want) {
+		t.Fatalf("unresolved uses %+v, want %+v", got.UnresolvedUses, want)
+	}
+	// the parent is outside the Workspace: both Pins are marked unresolved and carry no value
+	got = mergeAll(t, shop, orders)["acme/orders"]
+	if want := []core.DependsOn{{To: "acme/shop/client", PinUnresolved: true}}; !reflect.DeepEqual(got.DependsOn, want) {
+		t.Fatalf("depends on %+v, want %+v", got.DependsOn, want)
+	}
+	if want := []core.UnresolvedUse{{Name: "com.acme:ghost", PinUnresolved: true}}; !reflect.DeepEqual(got.UnresolvedUses, want) {
+		t.Fatalf("unresolved uses %+v, want %+v", got.UnresolvedUses, want)
+	}
+}
+
+func TestParentDefinedInTwoRepositoriesResolvesTheSameInEitherScanOrder(t *testing.T) {
+	first := map[string]map[string]string{"acme/a-platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "1"), "")}}
+	second := map[string]map[string]string{"acme/b-platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "2"), "")}}
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("org.third", "lib"))}}
+	want := []core.ExternalLibrary{{Name: "org.third:lib", Pin: "1"}} // the lowest Unit key wins
+	orders := map[string][]map[string]map[string]string{
+		"a b child": {first, second, child}, "b a child": {second, first, child},
+		"child a b": {child, first, second}, "child b a": {child, second, first},
+		"a child b": {first, child, second}, "b child a": {second, child, first},
+	}
+	for name, order := range orders {
+		if got := mergeAll(t, order...)["acme/orders"].ExternalLibraries; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: external libraries %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+func TestManagedEntryWithoutGroupTakesThePomsOwnGroup(t *testing.T) {
+	for name, group := range map[string]string{"no groupId": "", "project.groupId": "<groupId>${project.groupId}</groupId>"} {
+		entry := "<dependency>" + group + "<artifactId>ghost</artifactId><version>6</version></dependency>"
+		parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", entry, "")}}
+		child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", unversioned("com.acme", "ghost"))}}
+		want := []core.UnresolvedUse{{Name: "com.acme:ghost", Pin: "6"}}
+		if got := mergeAll(t, parent, child)["acme/orders"].UnresolvedUses; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: unresolved uses %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+func importingChild(bom string) map[string]map[string]string {
+	body := "<dependencyManagement><dependencies>" + bomImport(bom) + "</dependencies></dependencyManagement>" + unversioned("org.third", "lib")
+	return map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", body)}}
+}
+
+func TestInheritedManagementWinsOverTheChildsImportedBillOfMaterials(t *testing.T) {
+	bom := map[string]map[string]string{"acme/bom": {"pom.xml": managedParent("shared-bom", depVersioned("org.third", "lib", "2"), "")}}
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "lib", "1"), "")}}
+	if got, want := mergeAll(t, bom, parent, importingChild("shared-bom"))["acme/orders"].ExternalLibraries, []core.ExternalLibrary{{Name: "org.third:lib", Pin: "1"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v: the parent's management beats the child's import", got, want)
+	}
+	// where the parent manages nothing for it, the child's own import still supplies the Pin
+	emptyParent := map[string]map[string]string{"acme/platform": {"pom.xml": managedParent("platform-parent", depVersioned("org.third", "other", "5"), "")}}
+	if got, want := mergeAll(t, bom, emptyParent, importingChild("shared-bom"))["acme/orders"].ExternalLibraries, []core.ExternalLibrary{{Name: "org.third:lib", Pin: "2"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+	// the child's own entry beats both
+	own := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent",
+		"<dependencyManagement><dependencies>"+depVersioned("org.third", "lib", "8")+bomImport("shared-bom")+"</dependencies></dependencyManagement>"+unversioned("org.third", "lib"))}}
+	if got, want := mergeAll(t, bom, parent, own)["acme/orders"].ExternalLibraries, []core.ExternalLibrary{{Name: "org.third:lib", Pin: "8"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
+	}
+}
+
+func TestChildPropertyDoesNotOverrideAPlaceholderInsideAnImportedBillOfMaterials(t *testing.T) {
+	bom := map[string]map[string]string{"acme/bom": {"pom.xml": managedParent("shared-bom", depVersioned("org.third", "lib", "${lib.version}"), "<lib.version>2</lib.version>")}}
+	parent := map[string]map[string]string{"acme/platform": {"pom.xml": pom("platform-parent", "pom", "")}}
+	body := "<properties><lib.version>9</lib.version></properties><dependencyManagement><dependencies>" + bomImport("shared-bom") + "</dependencies></dependencyManagement>" + unversioned("org.third", "lib")
+	child := map[string]map[string]string{"acme/orders": {"pom.xml": childPom("orders", "platform-parent", body)}}
+	if got, want := mergeAll(t, bom, parent, child)["acme/orders"].ExternalLibraries, []core.ExternalLibrary{{Name: "org.third:lib", Pin: "2"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v: the bill of materials resolves its own placeholder", got, want)
+	}
+	// a placeholder the bill of materials does not define stays unresolved even though the child defines it
+	undefined := map[string]map[string]string{"acme/bom": {"pom.xml": managedParent("shared-bom", depVersioned("org.third", "lib", "${lib.version}"), "")}}
+	if got, want := mergeAll(t, undefined, parent, child)["acme/orders"].ExternalLibraries, []core.ExternalLibrary{{Name: "org.third:lib", PinUnresolved: true}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %+v, want %+v", got, want)
 	}
 }
