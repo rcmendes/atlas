@@ -415,7 +415,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 					switch to, iface, found := schemaProvider(units, use.Name); {
 					case !found:
 						unresSchemas[use.Name] = true
-					case to != u.Key:
+					case to == u.Key: // the only match is the client Unit itself: no Call to itself, but listed
+						unresSchemas[use.Name] = true
+					default:
 						calls[Call{To: to, Via: use.Name, Provenance: domain.Extracted, Interface: iface}] = true
 					}
 					continue
@@ -747,7 +749,7 @@ func schemaProvider(units []MapUnit, name string) (domain.UnitKey, string, bool)
 	for _, u := range units {
 		for _, f := range u.Facts {
 			for _, in := range f.Provides {
-				if in.Kind == domain.GraphQL && (in.Name == name || strings.HasSuffix(in.Name, "/"+name)) {
+				if in.Kind == domain.GraphQL && schemaMatches(in.Name, f.Source.Repository, name) {
 					seen[match{u.Key, in.Name}] = true
 				}
 			}
@@ -759,6 +761,15 @@ func schemaProvider(units []MapUnit, name string) (domain.UnitKey, string, bool)
 		}
 	}
 	return "", "", false
+}
+
+// schemaMatches reports whether a schema name a config states reaches the Interface path of a provider Repository.
+func schemaMatches(iface string, repo domain.RepositoryName, name string) bool {
+	if name == iface || strings.HasSuffix(iface, "/"+name) {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(name, "/"+iface)
+	return ok && prefix != "" && path.Base(prefix) == path.Base(string(repo))
 }
 
 // promoteConsumed turns a Component that publishes a package another Repository depends on into its own Library

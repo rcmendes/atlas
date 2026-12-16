@@ -84,3 +84,60 @@ func TestAmbiguousGraphQLSchemaUseIsUnresolvedNotGuessed(t *testing.T) {
 		t.Errorf("Calls = %+v, UnresolvedUses = %+v", web.Calls, web.UnresolvedUses)
 	}
 }
+
+func TestGraphQLSchemaUseNamedWithTheProviderRepositoryFolderMatches(t *testing.T) {
+	us := core.MergeFacts([]domain.UnitFact{
+		graphqlProvider("acme/orders", "acme/orders", "src/main/resources/schema.graphqls"),
+		graphqlClient("orders/src/main/resources/schema.graphqls"),
+	}, core.Classifier{})
+	web := unitOf(us, "acme/web")
+	if len(web.Calls) != 1 || web.Calls[0].To != "acme/orders" || web.Calls[0].Interface != "src/main/resources/schema.graphqls" || len(web.UnresolvedUses) != 0 {
+		t.Errorf("Calls = %+v, UnresolvedUses = %+v", web.Calls, web.UnresolvedUses)
+	}
+}
+
+func TestGraphQLSchemaUseWithAnotherRepositoryFolderIsUnresolved(t *testing.T) {
+	for _, name := range []string{"billing/src/main/resources/schema.graphqls", "xorders/src/main/resources/schema.graphqls"} {
+		us := core.MergeFacts([]domain.UnitFact{
+			graphqlProvider("acme/orders", "acme/orders", "src/main/resources/schema.graphqls"),
+			graphqlClient(name),
+		}, core.Classifier{})
+		web := unitOf(us, "acme/web")
+		if len(web.Calls) != 0 || len(web.UnresolvedUses) != 1 {
+			t.Errorf("%s: Calls = %+v, UnresolvedUses = %+v", name, web.Calls, web.UnresolvedUses)
+		}
+	}
+}
+
+func TestAmbiguousRepositoryFolderMatchIsUnresolvedNotGuessed(t *testing.T) {
+	us := core.MergeFacts([]domain.UnitFact{
+		graphqlProvider("acme/orders", "acme/orders", "src/schema.graphqls"),
+		graphqlProvider("acme/orders#b", "acme/orders", "orders/src/schema.graphqls"),
+		graphqlClient("orders/src/schema.graphqls"),
+	}, core.Classifier{})
+	web := unitOf(us, "acme/web")
+	if len(web.Calls) != 0 || len(web.UnresolvedUses) != 1 {
+		t.Errorf("Calls = %+v, UnresolvedUses = %+v", web.Calls, web.UnresolvedUses)
+	}
+}
+
+func TestGraphQLSchemaSuffixNeedsAPathBoundary(t *testing.T) {
+	us := core.MergeFacts([]domain.UnitFact{
+		graphqlProvider("acme/orders", "acme/orders", "api/myschema.graphqls"),
+		graphqlClient("schema.graphqls"),
+	}, core.Classifier{})
+	web := unitOf(us, "acme/web")
+	if len(web.Calls) != 0 || len(web.UnresolvedUses) != 1 {
+		t.Errorf("Calls = %+v, UnresolvedUses = %+v", web.Calls, web.UnresolvedUses)
+	}
+}
+
+func TestGraphQLSchemaUseWhoseOnlyMatchIsTheClientUnitItselfIsListedUnresolved(t *testing.T) {
+	self := graphqlProvider("acme/web", "acme/web", "api/schema.graphqls")
+	self.Uses = graphqlClient("api/schema.graphqls").Uses
+	web := unitOf(core.MergeFacts([]domain.UnitFact{self}, core.Classifier{}), "acme/web")
+	want := []core.UnresolvedUse{{Name: "api/schema.graphqls", Kind: core.GraphQLSchemaKind}}
+	if len(web.Calls) != 0 || !reflect.DeepEqual(web.UnresolvedUses, want) {
+		t.Errorf("Calls = %+v, UnresolvedUses = %+v, want the use listed", web.Calls, web.UnresolvedUses)
+	}
+}

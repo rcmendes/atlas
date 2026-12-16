@@ -173,3 +173,47 @@ func TestCodegenConfigsNamingNoSchemaOrNoUnitYieldNothing(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// unreadable is a view whose Read fails for the named file, as a file removed or unreadable mid-scan does.
+type unreadable struct {
+	testutil.FileTree
+	file string
+}
+
+func (u unreadable) Read(p string) ([]byte, bool) {
+	if p == u.file {
+		return nil, false
+	}
+	return u.FileTree.Read(p)
+}
+
+func TestUnreadableCodegenConfigIsAWarningNamingIt(t *testing.T) {
+	v := unreadable{FileTree: testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{"web/codegen.yml": "schema: a.graphqls\n"}}, file: "web/codegen.yml"}
+	got, err := graphql.Extractor{}.Extract(v, clientPrior)
+	var w ports.Warnings
+	if !errors.As(err, &w) || len(w) != 1 || !strings.Contains(w[0], "web/codegen.yml: codegen config not read") {
+		t.Fatalf("want a codegen config not read warning naming the file, got %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestPlaceholderIsStrippedFromAPomSchemaPath(t *testing.T) {
+	pom := "<project><graphqlSchemaPaths><path>${project.basedir}/src/main/resources/schema.graphqls</path></graphqlSchemaPaths></project>"
+	got := usesOf(t, map[string]string{"web/pom.xml": pom})
+	if len(got) != 1 || len(got[0].Uses) != 1 || got[0].Uses[0].Name != "src/main/resources/schema.graphqls" {
+		t.Errorf("got %+v, want the name without the placeholder", got)
+	}
+}
+
+func TestPomUnderSrcOrTargetIsNotACodegenConfig(t *testing.T) {
+	for _, p := range []string{"web/src/test/resources/pom.xml", "web/target/pom.xml", "web/target/classes/x/pom.xml"} {
+		if got := usesOf(t, map[string]string{p: codegenPom}); len(got) != 0 {
+			t.Errorf("%s: got %+v, want nothing", p, got)
+		}
+	}
+	if got := usesOf(t, map[string]string{"web/srcs/pom.xml": codegenPom}); len(got) != 1 {
+		t.Errorf("web/srcs/pom.xml: got %+v, want the use kept", got)
+	}
+}

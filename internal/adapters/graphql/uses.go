@@ -156,7 +156,11 @@ func uses(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, p
 		if !ok {
 			continue
 		}
-		raw, _ := v.Read(file)
+		raw, readable := v.Read(file)
+		if !readable {
+			warns = append(warns, file+": codegen config not read: file unreadable")
+			continue
+		}
 		names, err := schemaUses(file, raw)
 		if err != nil {
 			warns = append(warns, file+": codegen config not read: "+err.Error())
