@@ -37,6 +37,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .legend i.dash { border-top-style: dashed; }
 .legend .note { color: var(--muted); }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); text-align: center; padding: 24px; }
+.edge-tip { position: absolute; z-index: 3; pointer-events: none; max-width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, .15); }
+.edge-tip ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.edge-tip li { padding: 1px 0; overflow-wrap: anywhere; }
 .drawer { width: 420px; max-width: 45vw; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 16px 24px; }
 .drawer h2 { margin: 0 0 2px; font-size: 16px; }
 .drawer h3 { margin: 16px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
