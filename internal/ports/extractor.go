@@ -101,6 +101,13 @@ type Warnings []string
 
 func (w Warnings) Error() string { return strings.Join(w, "; ") }
 
+// Partial is returned by an Extractor next to its facts when it stopped before reading everything its input held (a
+// time budget ran out, or it has no reader for the input): the scan keeps the facts, shows each warning, and records
+// the Repository as partial in the Map. Partial carries every warning of the run, including those of skipped files.
+type Partial struct{ Warnings Warnings }
+
+func (p Partial) Error() string { return p.Warnings.Error() }
+
 // UnitOf finds the Unit of repo in prior whose folder holds file: the one with the longest path.
 func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (domain.UnitFact, bool) {
 	var best domain.UnitFact
