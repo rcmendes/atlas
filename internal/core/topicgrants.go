@@ -10,14 +10,18 @@ import (
 // LinkTopicGrants adds the Topic grants of Topic ACL files to the Units they name, as Inferred Publishes / Consumes
 // entries joined on the Topic: a Unit that writes a Topic publishes it, a Unit that reads it consumes it. A grant
 // names its Unit by the text a Convention rule's placeholder matched, which may come from a Repository other than the
-// Unit's. A name matches the Units with that Display name, else the Units whose key ends in it. Only a name that
-// matches exactly one Unit links: an unmatched name, and an ambiguous one that matches several, link nothing and are
+// Unit's. Only Services deploy, so only Services are candidates: a Library never receives a grant, whatever its name. A name
+// matches the Services with that Display name, else the Services whose key ends in it. Only a name that
+// matches exactly one Service links: an unmatched name, and an ambiguous one that matches several, link nothing and are
 // returned sorted so the scan can report them. A directed entry replaces the undirected deployment entry of the
 // same Topic. The result does not depend on the order of grants, and each touched Unit's Fingerprint is recomputed.
 func LinkTopicGrants(units []MapUnit, grants []domain.TopicGrant) (unmatched, ambiguous []string) {
 	byName := map[string][]int{}
 	byFolder := map[string][]int{}
 	for i, u := range units {
+		if u.Kind != domain.Service {
+			continue
+		}
 		byName[u.DisplayName] = append(byName[u.DisplayName], i)
 		byFolder[path.Base(string(u.Key))] = append(byFolder[path.Base(string(u.Key))], i)
 	}

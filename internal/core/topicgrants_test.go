@@ -148,3 +148,57 @@ func TestLinkingGrantsUpdatesOnlyTheTouchedUnitsFingerprint(t *testing.T) {
 		t.Error("direction is not part of the fingerprint")
 	}
 }
+
+func library(key domain.UnitKey, name string) domain.UnitFact {
+	f := service(key, name)
+	f.Kind = domain.Library
+	return f
+}
+
+// A Library does not deploy, so it never receives an ACL grant, even when its Display name is the placeholder text.
+func TestGrantsLinkOnlyToServicesNotToALibraryWithTheSameDisplayName(t *testing.T) {
+	units := unitsOf(t, library("acme/shared/orders-lib", "orders"), service("acme/a/orders-service", "orders-service"))
+	unmatched, ambiguous := core.LinkTopicGrants(units, []domain.TopicGrant{
+		grant("orders-service", "orders.events", domain.Publishes, "acls/orders-service.yaml"),
+	})
+	if got := byKey(units, "acme/shared/orders-lib").PublishesConsumes; len(got) != 0 {
+		t.Errorf("the Library must not receive a grant: %+v", got)
+	}
+	if got := byKey(units, "acme/a/orders-service").PublishesConsumes; len(got) != 1 || got[0].Name != "orders.events" {
+		t.Errorf("the Service should hold the grant: %+v", got)
+	}
+	if len(unmatched) != 0 || len(ambiguous) != 0 {
+		t.Errorf("unmatched %v, ambiguous %v; want none", unmatched, ambiguous)
+	}
+}
+
+// A Library whose Display name equals the Service's folder must neither win nor tie the match.
+func TestAServiceAndALibrarySharingAPlaceholderNameLinkToTheServiceOnly(t *testing.T) {
+	units := unitsOf(t, library("acme/shared/orders-lib", "orders"), service("acme/a/orders", "orders-service"))
+	unmatched, ambiguous := core.LinkTopicGrants(units, []domain.TopicGrant{
+		grant("orders", "orders.events", domain.Publishes, "acls/orders.yaml"),
+	})
+	if got := byKey(units, "acme/shared/orders-lib").PublishesConsumes; len(got) != 0 {
+		t.Errorf("the Library must not win the match: %+v", got)
+	}
+	if got := byKey(units, "acme/a/orders").PublishesConsumes; len(got) != 1 {
+		t.Errorf("the Service should hold the grant: %+v", got)
+	}
+	if len(unmatched) != 0 || len(ambiguous) != 0 {
+		t.Errorf("unmatched %v, ambiguous %v; want none", unmatched, ambiguous)
+	}
+}
+
+// Two Services still tie: the grant is refused, not guessed, and a same-named Library does not change that.
+func TestTwoServicesWithTheSameNameStayAmbiguousEvenBesideALibrary(t *testing.T) {
+	units := unitsOf(t, library("acme/shared/api-lib", "api"), service("acme/c/api", "api"), service("acme/d/api", "api"))
+	_, ambiguous := core.LinkTopicGrants(units, []domain.TopicGrant{grant("api", "t", domain.Publishes, "acls/api.yaml")})
+	if !reflect.DeepEqual(ambiguous, []string{"api"}) {
+		t.Errorf("ambiguous = %v, want [api]", ambiguous)
+	}
+	for _, u := range units {
+		if len(u.PublishesConsumes) != 0 {
+			t.Errorf("no Unit may receive a tied grant: %+v", u)
+		}
+	}
+}

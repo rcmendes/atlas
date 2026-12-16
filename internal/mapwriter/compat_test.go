@@ -45,7 +45,8 @@ func TestOlderMapRoundTripsByteIdentical(t *testing.T) {
 }
 
 // A Map written before Publishes / Consumes had a direction holds only a name and provenance per Topic: it still
-// loads, writes back byte-identical, and shows none of the new fields.
+// loads, and writing it back keeps the entry and adds none of the new fields. The write-back is not compared byte
+// for byte with the old file: the old text was hand-written, not produced by Write.
 func TestMapInTheOldPublishesConsumesShapeStillLoads(t *testing.T) {
 	dir := t.TempDir()
 	old := `{"repositories":[],"units":[{"key":"acme/orders","displayName":"orders","kind":"Service","repository":"acme/orders","path":"",
@@ -64,7 +65,10 @@ func TestMapInTheOldPublishesConsumesShapeStillLoads(t *testing.T) {
 	if err := mapwriter.Write(dir, m.Repositories, m.Units, m.History); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(dir, "map.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, k := range []string{`"direction"`, `"joinKey"`} {
 		if strings.Contains(string(raw), k) {
 			t.Errorf("an undirected entry serialised %s:\n%s", k, raw)

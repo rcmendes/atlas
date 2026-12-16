@@ -79,9 +79,15 @@ func mapFiles(t *testing.T, ws string) map[string]string {
 			return err
 		}
 		raw, rerr := os.ReadFile(p)
-		rel, _ := filepath.Rel(ws, p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, rerr := filepath.Rel(ws, p)
+		if rerr != nil {
+			return rerr
+		}
 		out[rel] = string(raw)
-		return rerr
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,10 +169,12 @@ func TestScanWithUntypedMessagesAndNoACLYieldsNoRelationship(t *testing.T) {
 	}
 }
 
-// A Map written before direction existed holds only a name and provenance per Topic; a re-scan upgrades it.
+// A Map written before direction existed holds only a name and provenance per Topic; a re-scan upgrades it. The old
+// Map carries a Unit profile the scan cannot rebuild, so the profile surviving the re-scan proves the old Map was read.
 func TestRescanUpgradesAMapInTheOldPublishesConsumesShape(t *testing.T) {
 	root, ws := aclFixture(t, map[string]string{"acls/orders.yaml": "writes: [orders.created]\n"})
 	old := `{"repositories":[],"units":[{"key":"acme/orders","displayName":"orders","kind":"Service","repository":"acme/orders","path":"",
+"profile":{"purpose":"carried from the old Map","capabilities":[],"concepts":[],"owningTeam":"","stack":[],"components":{},"provenance":"Inferred"},
 "publishesConsumes":[{"name":"orders.created","provenance":"Inferred"}]}],"requirementHistory":null,"externalSystems":[]}`
 	write(t, filepath.Join(ws, "map.json"), old)
 	if code, errOut := atlas(root, ws); code != 0 {
@@ -175,5 +183,12 @@ func TestRescanUpgradesAMapInTheOldPublishesConsumesShape(t *testing.T) {
 	got := topicsByUnit(t, ws)["acme/orders"]
 	if len(got) != 1 || got[0].Name != "orders.created" || got[0].Direction != "publishes" || got[0].JoinKey != "topic" {
 		t.Fatalf("re-scan left %+v, want the entry directed and joined on the Topic", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "carried from the old Map") {
+		t.Errorf("the old Map's profile was not carried, so the old Map was not read:\n%s", raw)
 	}
 }

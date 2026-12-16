@@ -151,7 +151,14 @@ func TestInvalidTopicACLRulesAreRejectedNamingThem(t *testing.T) {
 	}
 }
 
-var aclRule, _ = domain.TopicACLRuleOf("acls", "acls/{unit}.yaml", "reads", "writes")
+func mustACLRule(t *testing.T) domain.ConventionRule {
+	t.Helper()
+	r, err := domain.TopicACLRuleOf("acls", "acls/{unit}.yaml", "reads", "writes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
 
 func TestTopicACLFileYieldsOneGrantPerListedTopicWithItsDirection(t *testing.T) {
 	v := testutil.FileTree{Repo: "acme/deploy", Rev: "abc", Tree: map[string]string{
@@ -161,7 +168,7 @@ func TestTopicACLFileYieldsOneGrantPerListedTopicWithItsDirection(t *testing.T) 
 		"other/orders.yaml":   "reads: [ignored]\n",
 		"acls/sub/extra.yaml": "reads: [ignored]\n",
 	}}
-	x := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}
+	x := conventions.Extractor{Rules: []domain.ConventionRule{mustACLRule(t)}}
 	got, err := x.ExtractGrants(v)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +193,7 @@ func TestTopicACLRecordsOnlyTopicNamesNeverOtherKeysOrConnectionStrings(t *testi
 		"acls/orders.yaml": "password: hunter2\nbootstrap: \"broker.internal:9092\"\n" +
 			"reads: [\"kafka://svc:s3cret@broker:9092/payments\", 42, ok.topic]\nwrites: [orders.events]\n",
 	}}
-	got, err := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}.ExtractGrants(v)
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{mustACLRule(t)}}.ExtractGrants(v)
 	var warns ports.Warnings
 	if !errors.As(err, &warns) || len(warns) == 0 {
 		t.Fatalf("want a skipped-entry warning, got %v", err)
@@ -212,7 +219,7 @@ func TestTopicACLWarnsAboutAMalformedFileAndKeepsTheRest(t *testing.T) {
 		"acls/bad.yaml":  "reads: [unclosed\n",
 		"acls/good.yaml": "writes: [t.one]\n",
 	}}
-	got, err := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}.ExtractGrants(v)
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{mustACLRule(t)}}.ExtractGrants(v)
 	var warns ports.Warnings
 	if !errors.As(err, &warns) || len(warns) != 1 || !strings.Contains(warns[0], "acls/bad.yaml") || len(got) != 1 || got[0].Unit != "good" {
 		t.Fatal(got, err)
@@ -224,7 +231,7 @@ func TestTopicACLRuleYieldsNoFactsAndPinnedRulesYieldNoGrants(t *testing.T) {
 		"acls/web.yaml":     "writes: [web.events]\n",
 		"contract.pin.json": `{"provider":"acme/billing","tag":"v1","asset":"openapi.yaml"}`,
 	}}
-	x := conventions.Extractor{Rules: []domain.ConventionRule{aclRule, rule}}
+	x := conventions.Extractor{Rules: []domain.ConventionRule{mustACLRule(t), rule}}
 	facts, err := x.Extract(v, prior)
 	if err != nil || len(facts) != 1 || len(facts[0].Uses) != 1 {
 		t.Fatal(facts, err)

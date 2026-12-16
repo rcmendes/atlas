@@ -230,11 +230,12 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
 	unmatched, ambiguous := core.LinkTopicGrants(units, grants)
 	if len(unmatched) > 0 {
-		log.Info("topic ACL files name no Unit of this Workspace", "names", strings.Join(unmatched, ","))
+		log.Info("topic ACL files name no Service of this Workspace", "names", strings.Join(unmatched, ","))
 	}
 	if len(ambiguous) > 0 {
-		log.Warn("topic ACL names match several Units; none was linked", "names", strings.Join(ambiguous, ","))
+		log.Warn("topic ACL names match several Services; none was linked", "names", strings.Join(ambiguous, ","))
 	}
+	aclWarnings := aclGrantWarnings(grants, unmatched, ambiguous)
 	prev := deps.ReadPrevious(wsDir)
 	core.ApplyAliases(prev, units)
 	for i := range units {
@@ -276,6 +277,11 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		const note = "no links (unknown host or no remote)"
 		log.Info("entry points have no links", "repository", name, "problem", note)
 		rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, note)
+	}
+	for _, w := range aclWarnings {
+		if i, ok := rowOf[w.repository]; ok {
+			rows[i].Warnings = append(rows[i].Warnings, w.text)
+		}
 	}
 	summary.Enrichment = cfg.Enrichment
 	for _, u := range units {
@@ -461,4 +467,41 @@ func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.Requir
 	default:
 		return domain.CommitSource
 	}
+}
+
+type repoWarning struct {
+	repository domain.RepositoryName
+	text       string
+}
+
+// aclGrantWarnings reports, for the Repository holding each Topic ACL file, the Unit names that matched no Service
+// and those that matched several. Only the Unit name appears: never a Topic, a path or any file content.
+func aclGrantWarnings(grants []domain.TopicGrant, unmatched, ambiguous []string) []repoWarning {
+	kinds := map[string]string{}
+	for _, n := range unmatched {
+		kinds[n] = "topic ACL names no Service: "
+	}
+	for _, n := range ambiguous {
+		kinds[n] = "topic ACL names several Services, none linked: "
+	}
+	seen := map[repoWarning]bool{}
+	var out []repoWarning
+	for _, g := range grants {
+		prefix, ok := kinds[g.Unit]
+		if !ok {
+			continue
+		}
+		w := repoWarning{g.Source.Repository, prefix + g.Unit}
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].repository != out[j].repository {
+			return out[i].repository < out[j].repository
+		}
+		return out[i].text < out[j].text
+	})
+	return out
 }
