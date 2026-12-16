@@ -131,3 +131,32 @@ func TestRequirementsURLTemplateIsValidated(t *testing.T) {
 		}
 	}
 }
+
+const convBase = "repositories:\n  - git@github.com:acme/orders.git\nconventions:\n"
+
+func TestConventionRuleKindDefaultsToPinnedContract(t *testing.T) {
+	w, err := load(t, convBase+"  - name: pin\n    file: x.json\n    fields: {provider: p, tag: t, asset: a}\n")
+	if err != nil || len(w.Conventions) != 1 || w.Conventions[0].Kind != "pinned-contract" {
+		t.Fatal(w.Conventions, err)
+	}
+	w, err = load(t, convBase+"  - name: pin\n    kind: pinned-contract\n    file: x.json\n    fields: {provider: p, tag: t, asset: a}\n")
+	if err != nil || len(w.Conventions) != 1 || w.Conventions[0].Kind != "pinned-contract" {
+		t.Fatal(w.Conventions, err)
+	}
+}
+
+func TestConventionRuleWithUnknownKindIsRejectedNamingTheRule(t *testing.T) {
+	_, err := load(t, convBase+"  - name: mystery\n    kind: nope\n    file: x.json\n    fields: {provider: p, tag: t, asset: a}\n")
+	if err == nil || !strings.Contains(err.Error(), "conventions[0]") || !strings.Contains(err.Error(), `"mystery"`) || !strings.Contains(err.Error(), `"nope"`) {
+		t.Fatal(err)
+	}
+}
+
+func TestConventionPatternEscapingTheRepositoryIsRejectedNamingIt(t *testing.T) {
+	for _, p := range []string{"../x.json", "a/../../x.json", "/etc/x.json"} {
+		_, err := load(t, convBase+"  - name: pin\n    file: \""+p+"\"\n    fields: {provider: p, tag: t, asset: a}\n")
+		if err == nil || !strings.Contains(err.Error(), "conventions[0]") || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "escapes the Repository") {
+			t.Fatal(p, err)
+		}
+	}
+}
