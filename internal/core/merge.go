@@ -51,6 +51,9 @@ type MapUnit struct {
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
+	// UsedInterfaces are the Interfaces the Unit uses that no other field shows: the Message types its listeners
+	// consume, each with the Topics it travels on, sorted by name.
+	UsedInterfaces []domain.Interface `json:"usedInterfaces,omitempty"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
 	// PinnedContracts are used Interfaces fixed by a Pin (Extracted, from Convention rules).
@@ -165,7 +168,12 @@ type ExternalLibrary struct {
 type UnresolvedUse struct {
 	Name string `json:"name"`
 	Pin  string `json:"pin,omitempty"`
+	// Kind says what was unresolved when it is not a dependency: "message-type" for a listener payload type.
+	Kind string `json:"kind,omitempty"`
 }
+
+// MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
+const MessageTypeKind = "message-type"
 
 // Classifier decides Internal vs External from the Workspace's internal name prefixes and git organisations.
 type Classifier struct{ Prefixes, Orgs []string }
@@ -346,6 +354,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
+		msgs, unresPayloads := map[string]*domain.Interface{}, map[string]bool{}
 		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
 		brokerEnv := map[string]bool{}
 		extSystem := func(use domain.InterfaceUse) {
@@ -376,6 +385,21 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				}
 			}
 			for _, use := range f.Uses {
+				switch use.Kind {
+				case domain.MessageUse:
+					in := msgs[use.Name]
+					if in == nil {
+						in = &domain.Interface{Kind: domain.Message, Name: use.Name, Provenance: f.Provenance, Source: use.Source}
+						msgs[use.Name] = in
+					} else if srcBefore(use.Source, in.Source) {
+						in.Source = use.Source
+					}
+					in.Topics = appendNew(in.Topics, use.Topics...)
+					continue
+				case domain.UnresolvedPayloadUse:
+					unresPayloads[use.Name] = true
+					continue
+				}
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
 					if hasToken(use.Name, messagingTokens) && !brokerEnv[use.Name] {
@@ -465,7 +489,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				case !c.Internal(d):
 					ext[ExternalLibrary{d.Name, d.Pin}] = true
 				case !ok:
-					unres[UnresolvedUse{d.Name, d.Pin}] = true
+					unres[UnresolvedUse{Name: d.Name, Pin: d.Pin}] = true
 				case to != u.Key:
 					deps[DependsOn{to, d.Pin}] = true
 				}
@@ -483,6 +507,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for n := range unresUses {
 			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n})
 		}
+		for n := range unresPayloads {
+			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n, Kind: MessageTypeKind})
+		}
+		for _, in := range msgs {
+			sort.Strings(in.Topics)
+			u.UsedInterfaces = append(u.UsedInterfaces, *in)
+		}
+		sort.Slice(u.UsedInterfaces, func(i, j int) bool { return u.UsedInterfaces[i].Name < u.UsedInterfaces[j].Name })
 		for n := range infra {
 			u.InfraUses = append(u.InfraUses, n)
 		}
@@ -525,7 +557,8 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			return u.ExternalLibraries[i].Name+"@"+u.ExternalLibraries[i].Pin < u.ExternalLibraries[j].Name+"@"+u.ExternalLibraries[j].Pin
 		})
 		sort.Slice(u.UnresolvedUses, func(i, j int) bool {
-			return u.UnresolvedUses[i].Name+"@"+u.UnresolvedUses[i].Pin < u.UnresolvedUses[j].Name+"@"+u.UnresolvedUses[j].Pin
+			a, b := u.UnresolvedUses[i], u.UnresolvedUses[j]
+			return a.Name+"@"+a.Pin+"@"+a.Kind < b.Name+"@"+b.Pin+"@"+b.Kind
 		})
 	}
 	linkUnits(units)
@@ -646,6 +679,14 @@ func stem(name string) string {
 func internalHost(h string) bool {
 	return !strings.Contains(h, ".") || strings.HasSuffix(h, ".svc") || strings.HasSuffix(h, ".local") ||
 		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".svc.cluster.local")
+}
+
+// srcBefore orders sources by file then line, so the Source a merged Message type keeps does not depend on fact order.
+func srcBefore(a, b domain.Source) bool {
+	if a.Location != b.Location {
+		return a.Location < b.Location
+	}
+	return a.Line < b.Line
 }
 
 func appendNew(dst []string, vs ...string) []string {
