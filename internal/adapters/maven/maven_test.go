@@ -725,3 +725,46 @@ func TestChildPropertyDoesNotOverrideAPlaceholderInsideAnImportedBillOfMaterials
 		t.Fatalf("external libraries %+v, want %+v", got, want)
 	}
 }
+
+func thirdParty(deps ...string) string {
+	return "<dependencies>" + strings.Join(deps, "") + "</dependencies>"
+}
+
+func declaringModuleTree() map[string]string {
+	return map[string]string{
+		"pom.xml":      pom("shop-parent", "pom", modules("core", "api", "worker")),
+		"core/pom.xml": pom("shop-core", "", thirdParty(depVersioned("org.third", "json", "1.0"), depVersioned("org.third", "log", "3.0"))),
+		"api/pom.xml": pom("shop-api", "", thirdParty(
+			depVersioned("org.third", "web", "2.0"), depVersioned("org.third", "json", "1.0"), `<dependency><groupId>org.third</groupId><artifactId>meta</artifactId></dependency>`,
+			`<dependency><groupId>com.acme</groupId><artifactId>shop-core</artifactId></dependency>`)+bootPlugin),
+		"worker/pom.xml": pom("shop-worker", "", thirdParty(depVersioned("org.third", "json", "9.9"))+bootPlugin),
+	}
+}
+
+func TestExternalLibrariesAttachToTheDeclaringModuleAndRollUpToItsUnit(t *testing.T) {
+	units := mergeAll(t, map[string]map[string]string{"acme/shop": declaringModuleTree()})
+	want := map[domain.UnitKey][]core.ExternalLibrary{
+		"acme/shop/api": {
+			{Name: "org.third:json", Pin: "1.0"},
+			{Name: "org.third:json", Pin: "1.0", Component: "acme/shop/core"},
+			{Name: "org.third:log", Pin: "3.0", Component: "acme/shop/core"},
+			{Name: "org.third:meta", PinUnresolved: true},
+			{Name: "org.third:web", Pin: "2.0"},
+		},
+		"acme/shop/worker": {{Name: "org.third:json", Pin: "9.9"}},
+	}
+	for key, w := range want {
+		if got := units[key].ExternalLibraries; !reflect.DeepEqual(got, w) {
+			t.Errorf("%s external libraries %+v, want %+v", key, got, w)
+		}
+	}
+}
+
+func TestExternalLibrariesKeepTheirOrderAcrossRescans(t *testing.T) {
+	first := mergeAll(t, map[string]map[string]string{"acme/shop": declaringModuleTree()})["acme/shop/api"].ExternalLibraries
+	for i := 0; i < 30; i++ {
+		if again := mergeAll(t, map[string]map[string]string{"acme/shop": declaringModuleTree()})["acme/shop/api"].ExternalLibraries; !reflect.DeepEqual(first, again) {
+			t.Fatalf("rescan %d changed the External libraries:\n%+v\n%+v", i, first, again)
+		}
+	}
+}
