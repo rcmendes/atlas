@@ -54,9 +54,18 @@ services:
 	if !topics["bus"] || !topics["KAFKA_BOOTSTRAP_HOST"] {
 		t.Fatalf("deployment topics %v in %s", topics, raw)
 	}
-	entries, _ := filepath.Glob(filepath.Join(ws, "units", "*.md"))
+	entries, err := filepath.Glob(filepath.Join(ws, "units", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("no Unit files under %s/units", ws)
+	}
 	for _, f := range entries {
-		b, _ := os.ReadFile(f)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if strings.Contains(string(b), "Publishes / Consumes") {
 			t.Errorf("%s shows Publishes / Consumes:\n%s", f, b)
 		}
