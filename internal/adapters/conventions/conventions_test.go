@@ -105,3 +105,44 @@ func TestPatternsEscapingTheRepositoryAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestTopicACLRuleCapturesTheUnitNameFromThePath(t *testing.T) {
+	r, err := domain.TopicACLRuleOf("acls", "deploy/acls/*/{unit}.yaml", "reads", "writes")
+	if err != nil || r.Kind != domain.TopicACLKind || r.Read != "reads" || r.Write != "writes" {
+		t.Fatal(r, err)
+	}
+	match := r.UnitPathMatcher()
+	for _, c := range []struct {
+		file, unit string
+		ok         bool
+	}{
+		{"deploy/acls/prod/orders.yaml", "orders", true},
+		{"deploy/acls/prod/orders.yml", "", false},
+		{"deploy/acls/orders.yaml", "", false},
+		{"deploy/acls/prod/sub/orders.yaml", "", false},
+		{"deploy/acls/prod/.yaml", "", false},
+	} {
+		if unit, ok := match(c.file); unit != c.unit || ok != c.ok {
+			t.Errorf("match(%q) = %q, %v, want %q, %v", c.file, unit, ok, c.unit, c.ok)
+		}
+	}
+}
+
+func TestInvalidTopicACLRulesAreRejectedNamingThem(t *testing.T) {
+	for _, c := range []struct{ name, file, read, write string }{
+		{"", "a/{unit}.yaml", "r", "w"},
+		{"acls", "a/orders.yaml", "r", "w"},
+		{"acls", "a/{unit}/{unit}.yaml", "r", "w"},
+		{"acls", "a/{unit}[.yaml", "r", "w"},
+		{"acls", "../a/{unit}.yaml", "r", "w"},
+		{"acls", "/a/{unit}.yaml", "r", "w"},
+		{"acls", "a/{unit}.yaml", "", ""},
+	} {
+		if _, err := domain.TopicACLRuleOf(c.name, c.file, c.read, c.write); err == nil || (c.name != "" && !strings.Contains(err.Error(), `"acls"`)) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if _, err := domain.TopicACLRuleOf("acls", "a/{unit}.yaml", "r", ""); err != nil {
+		t.Errorf("a rule listing only reads is valid: %v", err)
+	}
+}
