@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/adapters/conventions"
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/testutil"
@@ -239,5 +240,123 @@ func TestTopicACLRuleYieldsNoFactsAndPinnedRulesYieldNoGrants(t *testing.T) {
 	grants, err := x.ExtractGrants(v)
 	if err != nil || len(grants) != 1 || grants[0].Topic != "web.events" {
 		t.Fatal(grants, err)
+	}
+}
+
+const pluginPom = `<project>
+  <build><plugins><plugin>
+    <artifactId>acme-schema-plugin</artifactId>
+    <configuration><schemaProvider>api/schema.graphqls</schemaProvider></configuration>
+  </plugin></plugins></build>
+</project>`
+
+var pluginRule = mustPluginRule("schema-plugin", "pom.xml", "plugin/configuration/schemaProvider")
+
+func mustPluginRule(name, file, element string) domain.ConventionRule {
+	r, err := domain.GraphQLPluginRuleOf(name, file, element)
+	if err != nil {
+		panic(fmt.Sprintf("test setup: %v", err))
+	}
+	return r
+}
+
+func TestGraphQLPluginElementYieldsAGraphQLSchemaUse(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{"pom.xml": pluginPom}}
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{pluginRule}}.Extract(v, prior)
+	if err != nil || len(got) != 1 || len(got[0].Uses) != 1 {
+		t.Fatal(got, err)
+	}
+	u := got[0].Uses[0]
+	if u.Kind != domain.GraphQLSchemaUse || u.Name != "api/schema.graphqls" || u.Source.Location != "pom.xml" || u.Source.Extractor != "conventions" {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func pluginClientFacts(t *testing.T, provider ...domain.UnitFact) core.MapUnit {
+	t.Helper()
+	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{"pom.xml": pluginPom}}
+	uses, err := conventions.Extractor{Rules: []domain.ConventionRule{pluginRule}}.Extract(v, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range core.MergeFacts(append(append(provider, prior...), uses...), core.Classifier{}) {
+		if u.Key == "acme/web" {
+			return u
+		}
+	}
+	t.Fatal("acme/web is not in the Map")
+	return core.MapUnit{}
+}
+
+func TestGraphQLPluginProviderInTheWorkspaceBecomesACallToItsInterface(t *testing.T) {
+	src := domain.Source{Repository: "acme/orders", Extractor: "graphql", Location: "api/schema.graphqls"}
+	orders := domain.UnitFact{UnitKey: "acme/orders", DisplayName: "orders", Kind: domain.Service, Provenance: domain.Extracted, Source: src,
+		Provides: []domain.Interface{{Kind: domain.GraphQL, Name: "api/schema.graphqls", Provenance: domain.Extracted, Source: src}}}
+	web := pluginClientFacts(t, orders)
+	want := []core.Call{{To: "acme/orders", Via: "api/schema.graphqls", Provenance: domain.Extracted, Interface: "api/schema.graphqls"}}
+	if !reflect.DeepEqual(web.Calls, want) || len(web.UnresolvedUses) != 0 {
+		t.Fatalf("Calls = %+v, UnresolvedUses = %+v, want Calls %+v and none unresolved", web.Calls, web.UnresolvedUses, want)
+	}
+}
+
+func TestGraphQLPluginProviderOutsideTheWorkspaceIsAnUnresolvedUse(t *testing.T) {
+	web := pluginClientFacts(t)
+	want := []core.UnresolvedUse{{Name: "api/schema.graphqls", Kind: core.GraphQLSchemaKind}}
+	if len(web.Calls) != 0 || !reflect.DeepEqual(web.UnresolvedUses, want) {
+		t.Fatalf("Calls = %+v, UnresolvedUses = %+v, want no Calls and %+v", web.Calls, web.UnresolvedUses, want)
+	}
+}
+
+func TestGraphQLPluginRuleNeverRecordsAnEndpointOrReadsOtherElements(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/web", Tree: map[string]string{"pom.xml": `<project><plugin><configuration>
+		<schemaProvider>https://user:secret@graph.example.test/graphql</schemaProvider>
+		<token>t0ken</token></configuration></plugin></project>`}}
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{pluginRule}}.Extract(v, prior)
+	if err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestGraphQLPluginRulesEscapingTheRepositoryAreRejected(t *testing.T) {
+	for _, c := range [][2]string{{"../pom.xml", "plugin/provider"}, {"/abs/pom.xml", "plugin/provider"}, {"pom.xml", "../plugin/provider"}, {"pom.xml", "/plugin/provider"}} {
+		_, err := domain.GraphQLPluginRuleOf("schema-plugin", c[0], c[1])
+		if err == nil || !strings.Contains(err.Error(), `"schema-plugin"`) || !strings.Contains(err.Error(), "escapes the Repository") {
+			t.Fatal(c, err)
+		}
+	}
+	if _, err := domain.GraphQLPluginRuleOf("schema-plugin", "pom.xml", ""); err == nil {
+		t.Fatal("empty element path accepted")
+	}
+}
+
+func pluginUsesOf(t *testing.T, rule domain.ConventionRule, tree map[string]string) []domain.UnitFact {
+	t.Helper()
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{rule}}.Extract(testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestGraphQLPluginValueStartingWithAPlaceholderIsNotRecorded(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><configuration>
+		<schemaProvider>${schema.dir}/schema.graphqls</schemaProvider></configuration></plugin></project>`})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestGraphQLPluginElementUnderADifferentParentDoesNotMatch(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><other>
+		<schemaProvider>api/schema.graphqls</schemaProvider></other></plugin></project>`})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestGraphQLPluginFileNotMatchingTheGlobIsIgnored(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"other.xml": pluginPom, "sub/other.xml": pluginPom})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }

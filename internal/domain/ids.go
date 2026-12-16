@@ -129,6 +129,8 @@ type ConventionRule struct {
 	// Read and Write name the document keys holding the list of Topics a Unit reads and the list it writes;
 	// they are set on TopicACLKind rules only. Either may be empty when the files have only one list.
 	Read, Write string
+	// Element is the XML element path holding the provider name; it is set on GraphQLPluginKind rules only.
+	Element string
 }
 
 // ConventionRuleOf validates a rule of the default kind, PinnedContractKind.
@@ -145,7 +147,7 @@ func ConventionRuleOfKind(kind, name, file, provider, tag, asset string) (Conven
 		return ConventionRule{}, fmt.Errorf("name is required")
 	}
 	if kind != PinnedContractKind {
-		return ConventionRule{}, fmt.Errorf("rule %q: kind: unknown kind %q (use %s or %s)", name, kind, PinnedContractKind, TopicACLKind)
+		return ConventionRule{}, fmt.Errorf("rule %q: kind: unknown kind %q (use %s, %s or %s)", name, kind, PinnedContractKind, TopicACLKind, GraphQLPluginKind)
 	}
 	if _, err := path.Match(file, ""); err != nil || file == "" {
 		return ConventionRule{}, fmt.Errorf("file: invalid pattern %q", file)
@@ -205,4 +207,30 @@ func (r ConventionRule) UnitPathMatcher() func(file string) (string, bool) {
 		}
 		return m[1], true
 	}
+}
+
+// GraphQLPluginKind is the Convention rule kind for a build-plugin manifest element that names a GraphQL provider:
+// each matching element becomes a use of that GraphQL Interface.
+const GraphQLPluginKind = "graphql-plugin"
+
+// GraphQLPluginRuleOf validates a GraphQLPluginKind rule. file is a glob on the manifest's file name, such as
+// pom.xml; element is a slash-separated path of element names, matched against the end of each element's path
+// from the root, such as plugin/configuration/schemaProvider. Neither may reach outside the Repository.
+func GraphQLPluginRuleOf(name, file, element string) (ConventionRule, error) {
+	if name == "" {
+		return ConventionRule{}, fmt.Errorf("name is required")
+	}
+	if _, err := path.Match(file, ""); err != nil || file == "" {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: invalid pattern %q", name, file)
+	}
+	if strings.HasPrefix(file, "/") || slices.Contains(strings.Split(file, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q escapes the Repository", name, file)
+	}
+	if strings.HasPrefix(element, "/") || slices.Contains(strings.Split(element, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: fields.element: path %q escapes the Repository", name, element)
+	}
+	if slices.Contains(strings.Split(element, "/"), "") {
+		return ConventionRule{}, fmt.Errorf("rule %q: fields.element: name the element path that holds the provider, such as plugin/configuration/provider", name)
+	}
+	return ConventionRule{Kind: GraphQLPluginKind, Name: name, File: file, Element: element}, nil
 }
