@@ -118,6 +118,10 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		if n := len(u.Calls) + len(u.PinnedContracts) + len(u.UsedInterfaces); n > 0 {
 			b.WriteString("\n## Interfaces used\n\n")
 			for _, c := range u.Calls {
+				if c.Interface != "" {
+					fmt.Fprintf(&b, "- `%s` GraphQL `%s` (%s)\n", c.To, c.Interface, c.Provenance)
+					continue
+				}
 				fmt.Fprintf(&b, "- `%s` via `%s` (%s)\n", c.To, c.Via, c.Provenance)
 			}
 			for _, pc := range u.PinnedContracts {
@@ -157,6 +161,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
 			if u.UnresolvedUses[i].Kind == core.MessageTypeKind {
 				return u.UnresolvedUses[i].Name + " (message type payload)"
+			}
+			if u.UnresolvedUses[i].Kind == core.GraphQLSchemaKind {
+				return u.UnresolvedUses[i].Name + " (GraphQL schema)"
 			}
 			return fmt.Sprintf("%s `%s`%s", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin, unresolvedNote(u.UnresolvedUses[i].PinUnresolved))
 		})
