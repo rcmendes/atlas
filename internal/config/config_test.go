@@ -174,3 +174,22 @@ func TestTopicACLConventionRuleLoadsWithItsReadAndWriteKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGraphQLPluginConventionRuleLoadsWithItsElementPath(t *testing.T) {
+	w, err := load(t, convBase+"  - name: schema-plugin\n    kind: graphql-plugin\n    file: pom.xml\n    fields: {element: plugin/configuration/schemaProvider}\n")
+	if err != nil || len(w.Conventions) != 1 {
+		t.Fatal(w.Conventions, err)
+	}
+	if r := w.Conventions[0]; r.Kind != "graphql-plugin" || r.File != "pom.xml" || r.Element != "plugin/configuration/schemaProvider" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestGraphQLPluginConventionRuleEscapingTheRepositoryIsAConfigurationError(t *testing.T) {
+	for _, f := range []string{"file: ../pom.xml\n    fields: {element: plugin/p}", "file: pom.xml\n    fields: {element: ../plugin/p}"} {
+		_, err := load(t, convBase+"  - name: schema-plugin\n    kind: graphql-plugin\n    "+f+"\n")
+		if err == nil || !strings.Contains(err.Error(), "conventions[0]") || !strings.Contains(err.Error(), `"schema-plugin"`) || !strings.Contains(err.Error(), "escapes the Repository") {
+			t.Fatal(f, err)
+		}
+	}
+}

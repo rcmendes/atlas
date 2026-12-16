@@ -64,6 +64,7 @@ func Load(dir string) (Workspace, error) {
 				Asset    string `yaml:"asset"`
 				Read     string `yaml:"read"`
 				Write    string `yaml:"write"`
+				Element  string `yaml:"element"`
 			} `yaml:"fields"`
 		} `yaml:"conventions"`
 	}
@@ -108,9 +109,12 @@ func Load(dir string) (Workspace, error) {
 	for i, c := range doc.Conventions {
 		var r domain.ConventionRule
 		var err error
-		if c.Kind == domain.TopicACLKind {
+		switch c.Kind {
+		case domain.TopicACLKind:
 			r, err = domain.TopicACLRuleOf(c.Name, c.File, c.Fields.Read, c.Fields.Write)
-		} else {
+		case domain.GraphQLPluginKind:
+			r, err = domain.GraphQLPluginRuleOf(c.Name, c.File, c.Fields.Element)
+		default:
 			r, err = domain.ConventionRuleOfKind(c.Kind, c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
 		}
 		if err != nil {
