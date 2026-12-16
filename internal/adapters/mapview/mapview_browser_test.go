@@ -285,3 +285,155 @@ func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
 		t.Errorf("placed Units = %q, want the first Unit kept and the second added", got)
 	}
 }
+
+// chainMap is a Map of n Units named "Unit 000", "Unit 001" and so on, where each Unit calls the next one,
+// plus one Unit that no other Unit reaches.
+func chainMap(t *testing.T, n int) []byte {
+	t.Helper()
+	key := func(i int) string { return fmt.Sprintf("acme-co/chain::u%03d", i) }
+	unit := func(i int) map[string]any {
+		return map[string]any{
+			"key": key(i), "displayName": fmt.Sprintf("Unit %03d", i),
+			"kind": "Service", "repository": "acme-co/chain", "path": fmt.Sprintf("u%03d", i),
+		}
+	}
+	units := make([]map[string]any, 0, n+1)
+	for i := 0; i < n; i++ {
+		u := unit(i)
+		if i+1 < n {
+			u["calls"] = []map[string]any{{"to": key(i + 1), "via": "HTTP", "provenance": "Extracted"}}
+		}
+		units = append(units, u)
+	}
+	units = append(units, unit(n))
+	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/chain"}}, "units": units})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestGraphExpandsAPlacedUnitByRevealDepthInBrowser(t *testing.T) {
+	chrome := chromeAvailable()
+	if chrome == "" {
+		t.Skip("Chrome or Chromium not found: skipping the Map view browser test")
+	}
+	const chain = 7 // Unit 000 to Unit 006 call each other in a line; Unit 007 stands alone
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), chainMap(t, chain), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: Handler(dir, "tok", ln.Addr().(*net.TCPAddr).Port), ReadHeaderTimeout: time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	}()
+	defer srv.Close()
+
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
+		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
+	defer cancelAlloc()
+	ctx, cancel := chromedp.NewContext(alloc)
+	defer cancel()
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank")); err != nil { // starts the browser, which a timeout must not wrap
+		t.Fatal(err)
+	}
+	ctx, cancelT := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelT()
+
+	text := func(sel string) string {
+		t.Helper()
+		s, err := chromedp.Run(ctx, chromedp.Text(sel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	drawn := func() string {
+		t.Helper()
+		v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`String(document.getElementById('cy').getAttribute('data-units'))`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	// placedOnly checks that exactly the named Units are listed as placed.
+	placedOnly := func(want ...int) {
+		t.Helper()
+		got := text(`#placed`)
+		in := map[int]bool{}
+		for _, i := range want {
+			in[i] = true
+		}
+		for i := 0; i <= chain; i++ {
+			if has := strings.Contains(got, fmt.Sprintf("Unit %03d", i)); has != in[i] {
+				t.Errorf("Unit %03d placed = %v, want %v; placed list = %q", i, has, in[i], got)
+			}
+		}
+	}
+	// open loads the page afresh and places Unit 003, the middle of the chain.
+	open := func() {
+		t.Helper()
+		if err := chromedp.Do(ctx,
+			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+			chromedp.WaitVisible(`#placed-count`),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('placed-count').textContent.includes('of 8')`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx,
+			chromedp.SendKeys(`#q`, "Unit 003"),
+			chromedp.WaitVisible(`#results`),
+			chromedp.Click(`//ul[@id="results"]//button[normalize-space(.)="Unit 003"]`),
+			chromedp.WaitNotVisible(`#results`),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// expand reveals the placed Unit's neighbours within depth hops.
+	expand := func(depth string) {
+		t.Helper()
+		if err := chromedp.Do(ctx,
+			chromedp.WaitVisible(`#expand`),
+			chromedp.SetValue(`#reveal-depth`, depth),
+			chromedp.Click(`#expand`),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open()
+	if got := drawn(); got != "1" {
+		t.Fatalf("drawn Units before expanding = %s, want 1", got)
+	}
+	expand("1")
+	if got := drawn(); got != "3" {
+		t.Errorf("drawn Units after expanding by depth one = %s, want 3 (the Unit and its direct neighbours)", got)
+	}
+	if got := text(`#placed-count`); got != "3 of 8 Units placed" {
+		t.Errorf("after depth one: %q, want 3 placed", got)
+	}
+	placedOnly(2, 3, 4)
+
+	open()
+	expand("2")
+	if got := drawn(); got != "5" {
+		t.Errorf("drawn Units after expanding by depth two = %s, want 5 (the neighbours' neighbours too)", got)
+	}
+	placedOnly(1, 2, 3, 4, 5)
+
+	expand("2")
+	if got := drawn(); got != "5" {
+		t.Errorf("drawn Units after expanding by depth two again = %s, want 5 (no duplicates)", got)
+	}
+	if got := text(`#placed-count`); got != "5 of 8 Units placed" {
+		t.Errorf("after expanding again: %q, want 5 placed", got)
+	}
+}
