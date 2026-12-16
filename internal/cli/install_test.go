@@ -51,7 +51,7 @@ func TestInstallWritesSkillIntoEachFoundHarnessOnly(t *testing.T) {
 		t.Fatal(out)
 	}
 	skill := read(t, filepath.Join(home, ".claude/skills/atlas/SKILL.md"))
-	for _, want := range []string{"Map folder", "Playbook 1: Discovery", "Playbook 2: Impact analysis", "see-through", "two hops", "Pins", "Playbook 3: Scope definition", "Unknowns"} {
+	for _, want := range []string{"Map folder", "Playbook 1: Discovery", "Playbook 2: Impact analysis", "see-through", "transitively", "never in one mixed walk", "Pins", "Playbook 3: Scope definition", "Unknowns"} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("skill lacks %q", want)
 		}
