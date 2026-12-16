@@ -250,7 +250,15 @@ const pluginPom = `<project>
   </plugin></plugins></build>
 </project>`
 
-var pluginRule, _ = domain.GraphQLPluginRuleOf("schema-plugin", "pom.xml", "plugin/configuration/schemaProvider")
+var pluginRule = mustPluginRule("schema-plugin", "pom.xml", "plugin/configuration/schemaProvider")
+
+func mustPluginRule(name, file, element string) domain.ConventionRule {
+	r, err := domain.GraphQLPluginRuleOf(name, file, element)
+	if err != nil {
+		panic(fmt.Sprintf("test setup: %v", err))
+	}
+	return r
+}
 
 func TestGraphQLPluginElementYieldsAGraphQLSchemaUse(t *testing.T) {
 	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{"pom.xml": pluginPom}}
@@ -318,5 +326,37 @@ func TestGraphQLPluginRulesEscapingTheRepositoryAreRejected(t *testing.T) {
 	}
 	if _, err := domain.GraphQLPluginRuleOf("schema-plugin", "pom.xml", ""); err == nil {
 		t.Fatal("empty element path accepted")
+	}
+}
+
+func pluginUsesOf(t *testing.T, rule domain.ConventionRule, tree map[string]string) []domain.UnitFact {
+	t.Helper()
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{rule}}.Extract(testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestGraphQLPluginValueStartingWithAPlaceholderIsNotRecorded(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><configuration>
+		<schemaProvider>${schema.dir}/schema.graphqls</schemaProvider></configuration></plugin></project>`})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestGraphQLPluginElementUnderADifferentParentDoesNotMatch(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><other>
+		<schemaProvider>api/schema.graphqls</schemaProvider></other></plugin></project>`})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestGraphQLPluginFileNotMatchingTheGlobIsIgnored(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"other.xml": pluginPom, "sub/other.xml": pluginPom})
+	if len(got) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }

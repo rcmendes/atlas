@@ -38,8 +38,8 @@ func (x Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 			return nil, fmt.Errorf("convention rule %q: unknown kind %q", rule.Name, rule.Kind)
 		}
 		for _, file := range v.Files() {
-			if ok, _ := path.Match(rule.File, path.Base(file)); !ok {
-				continue
+			if ok, err := path.Match(rule.File, path.Base(file)); err != nil || !ok {
+				continue // the pattern is validated when the rule is built; a bad one matches nothing
 			}
 			unit, ok := ports.UnitOf(prior, v.Name(), file)
 			raw, _ := v.Read(file)
@@ -168,8 +168,8 @@ func pluginUses(rule domain.ConventionRule, v ports.RepositoryView, prior []doma
 	var out []domain.UnitFact
 	want := strings.Split(rule.Element, "/")
 	for _, file := range v.Files() {
-		if ok, _ := path.Match(rule.File, path.Base(file)); !ok {
-			continue
+		if ok, err := path.Match(rule.File, path.Base(file)); err != nil || !ok {
+			continue // the pattern is validated when the rule is built; a bad one matches nothing
 		}
 		unit, ok := ports.UnitOf(prior, v.Name(), file)
 		raw, readable := v.Read(file)
