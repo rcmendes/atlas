@@ -43,3 +43,34 @@ func TestOlderMapRoundTripsByteIdentical(t *testing.T) {
 		}
 	}
 }
+
+// A Map written before Publishes / Consumes had a direction holds only a name and provenance per Topic: it still
+// loads, writes back byte-identical, and shows none of the new fields.
+func TestMapInTheOldPublishesConsumesShapeStillLoads(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"repositories":[],"units":[{"key":"acme/orders","displayName":"orders","kind":"Service","repository":"acme/orders","path":"",
+"publishesConsumes":[{"name":"orders.events","provenance":"Inferred"}]}],"requirementHistory":null,"externalSystems":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := mapwriter.Read(dir)
+	if !ok || len(m.Units) != 1 {
+		t.Fatalf("old map unreadable: %v %+v", ok, m)
+	}
+	got := m.Units[0].PublishesConsumes
+	if len(got) != 1 || got[0].Name != "orders.events" || got[0].Provenance != domain.Inferred || got[0].Direction != "" || got[0].JoinKey != "" || got[0].Source != nil {
+		t.Fatalf("old entry read as %+v", got)
+	}
+	if err := mapwriter.Write(dir, m.Repositories, m.Units, m.History); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "map.json"))
+	for _, k := range []string{`"direction"`, `"joinKey"`} {
+		if strings.Contains(string(raw), k) {
+			t.Errorf("an undirected entry serialised %s:\n%s", k, raw)
+		}
+	}
+	if !strings.Contains(string(raw), `"name": "orders.events"`) {
+		t.Errorf("rewritten map lost the old entry:\n%s", raw)
+	}
+}

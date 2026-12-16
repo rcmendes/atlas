@@ -32,7 +32,9 @@ type RepositoryScan struct {
 	// View is not saved in the Run journal: a resumed scan opens the Repository again.
 	View ports.RepositoryView `json:"-"`
 	// Facts holds the Descriptor's facts, then the Extractors' facts, of this Repository only.
-	Facts   []domain.UnitFact
+	Facts []domain.UnitFact
+	// Grants are the Topic grants this Repository's files state for Units that may sit in other Repositories.
+	Grants  []domain.TopicGrant
 	Areas   []domain.ProductArea
 	Commits []domain.Commit
 	Summary RepositorySummary
@@ -154,6 +156,22 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 			return RepositoryScan{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 		}
 		res.Facts = append(res.Facts, fx...)
+		gx, ok := x.(ports.GrantExtractor)
+		if !ok {
+			continue
+		}
+		grants, err := gx.ExtractGrants(filtered)
+		if errors.As(err, &warns) {
+			for _, w := range warns {
+				log.Warn("topic ACL entry skipped", "repository", name, "extractor", x.Name(), "problem", w)
+			}
+			res.Summary.Warnings = append(res.Summary.Warnings, warns...)
+			err = nil
+		}
+		if err != nil {
+			return RepositoryScan{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
+		}
+		res.Grants = append(res.Grants, grants...)
 	}
 	return res, nil
 }
