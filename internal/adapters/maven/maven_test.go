@@ -31,6 +31,10 @@ func dep(artifact string) string {
 	return `<dependencies><dependency><groupId>com.acme</groupId><artifactId>` + artifact + `</artifactId></dependency></dependencies>`
 }
 
+func depFrom(group, artifact string) string {
+	return `<dependencies><dependency><groupId>` + group + `</groupId><artifactId>` + artifact + `</artifactId></dependency></dependencies>`
+}
+
 const bootPlugin = `<build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>`
 
 func modules(names ...string) string {
@@ -305,33 +309,78 @@ func ordersTree(consumed string) map[string]string {
 }
 
 func TestModuleAnotherRepositoryDependsOnBecomesLibraryUnit(t *testing.T) {
-	shop := scanned(t, "acme/shop", shopTree)
+	// the client module also depends on a third-party artifact and carries an entry point, which move with it
+	tree := map[string]string{
+		"pom.xml":        shopTree["pom.xml"],
+		"core/pom.xml":   shopTree["core/pom.xml"],
+		"client/pom.xml": pom("shop-client", "", `<dependencies><dependency><groupId>com.acme</groupId><artifactId>shop-core</artifactId></dependency><dependency><groupId>org.third</groupId><artifactId>lib</artifactId></dependency></dependencies>`),
+		"api/pom.xml":    shopTree["api/pom.xml"],
+	}
+	shop := scanned(t, "acme/shop", tree)
+	if len(shop) != 1 {
+		t.Fatalf("got %d shop units, want 1: %+v", len(shop), shop)
+	}
+	shop[0].EntryPoints = append(shop[0].EntryPoints, domain.EntryPoint{Component: "acme/shop/client", Kind: domain.ExportedAPIEntry, Name: "ShopClient", Source: shop[0].Source})
 	orders := scanned(t, "acme/orders", ordersTree("shop-client"))
 	c := core.Classifier{Prefixes: []string{"com.acme"}}
 	want := map[domain.UnitKey]domain.UnitKind{"acme/shop/api": domain.Service, "acme/shop/client": domain.Library, "acme/orders": domain.Library}
-	for name, facts := range map[string][]domain.UnitFact{"shop first": append(append([]domain.UnitFact{}, shop...), orders...), "orders first": append(append([]domain.UnitFact{}, orders...), shop...)} {
-		got := core.MergeFacts(facts, c)
-		if !reflect.DeepEqual(keys(got), want) {
-			t.Fatalf("%s: units %v, want %v", name, keys(got), want)
-		}
-		for _, u := range got {
-			switch u.Key {
-			case "acme/shop/api":
-				if len(u.Components) != 1 || u.Components[0].DisplayName != "shop-core" {
-					t.Fatalf("%s: api components %+v, want only shop-core", name, u.Components)
-				}
-			case "acme/orders":
-				if len(u.DependsOn) != 1 || u.DependsOn[0].To != "acme/shop/client" {
-					t.Fatalf("%s: orders depends on %+v, want acme/shop/client", name, u.DependsOn)
-				}
+	shopFirst := core.MergeFacts(append(append([]domain.UnitFact{}, shop...), orders...), c)
+	ordersFirst := core.MergeFacts(append(append([]domain.UnitFact{}, orders...), shop...), c)
+	if !reflect.DeepEqual(shopFirst, ordersFirst) {
+		t.Fatalf("the scan order changes the merge:\nshop first:   %+v\norders first: %+v", shopFirst, ordersFirst)
+	}
+	if !reflect.DeepEqual(keys(shopFirst), want) {
+		t.Fatalf("units %v, want %v", keys(shopFirst), want)
+	}
+	for _, u := range shopFirst {
+		switch u.Key {
+		case "acme/shop/api":
+			if len(u.Components) != 1 || u.Components[0].DisplayName != "shop-core" {
+				t.Fatalf("api components %+v, want only shop-core", u.Components)
+			}
+			if len(u.EntryPoints) != 0 {
+				t.Fatalf("api entry points %+v, want none: the entry point moved with the client module", u.EntryPoints)
+			}
+		case "acme/shop/client":
+			if len(u.EntryPoints) != 1 || u.EntryPoints[0].Name != "ShopClient" {
+				t.Fatalf("client entry points %+v, want ShopClient", u.EntryPoints)
+			}
+			if len(u.ExternalLibraries) != 1 || u.ExternalLibraries[0].Name != "org.third:lib" {
+				t.Fatalf("client external libraries %+v, want org.third:lib", u.ExternalLibraries)
+			}
+		case "acme/orders":
+			if len(u.DependsOn) != 1 || u.DependsOn[0].To != "acme/shop/client" {
+				t.Fatalf("orders depends on %+v, want acme/shop/client", u.DependsOn)
 			}
 		}
 	}
 }
 
 func TestModuleNoOtherRepositoryConsumesStaysComponent(t *testing.T) {
-	// the consumer depends on a module of its own coordinates, and on a third-party artifact
+	// the consumer's one dependency names an artifact no Repository of the Workspace publishes
 	got := core.MergeFacts(append(scanned(t, "acme/shop", shopTree), scanned(t, "acme/orders", ordersTree("somewhere-else"))...), core.Classifier{Prefixes: []string{"com.acme"}})
+	want := map[domain.UnitKey]domain.UnitKind{"acme/shop/api": domain.Service, "acme/orders": domain.Library}
+	if !reflect.DeepEqual(keys(got), want) {
+		t.Fatalf("units %v, want %v", keys(got), want)
+	}
+	for _, u := range got {
+		if u.Key != "acme/shop/api" {
+			continue
+		}
+		var names []string
+		for _, c := range u.Components {
+			names = append(names, c.DisplayName)
+		}
+		if !reflect.DeepEqual(names, []string{"shop-client", "shop-core"}) {
+			t.Fatalf("api components %v, want shop-client and shop-core", names)
+		}
+	}
+}
+
+func TestModuleDependedOnWithAnotherGroupStaysComponent(t *testing.T) {
+	// org.other:shop-client shares an artifact ID with the module com.acme:shop-client but is another artifact
+	consumer := map[string]string{"pom.xml": pom("orders", "", depFrom("org.other", "shop-client"))}
+	got := core.MergeFacts(append(scanned(t, "acme/shop", shopTree), scanned(t, "acme/orders", consumer)...), core.Classifier{Prefixes: []string{"com.acme"}})
 	want := map[domain.UnitKey]domain.UnitKind{"acme/shop/api": domain.Service, "acme/orders": domain.Library}
 	if !reflect.DeepEqual(keys(got), want) {
 		t.Fatalf("units %v, want %v", keys(got), want)

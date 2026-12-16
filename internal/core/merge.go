@@ -674,8 +674,9 @@ func contractProvider(units []MapUnit, use domain.InterfaceUse) (domain.UnitKey,
 // promoteConsumed turns a Component that publishes a package another Repository depends on into its own Library
 // unit, so a Client library stays a Unit and see-through keeps working (ADR-0018). The decision needs every
 // Repository's facts, so it lives here and not in an Extractor. The Component's package Interface, Dependencies and
-// Entry points move with it; a Unit that publishes a package itself is left alone. The result depends only on the
-// set of facts, not on their order.
+// Entry points move with it; a Unit that publishes a package itself is left alone. The promoted key also leaves the
+// Components of every other fact of the parent Unit (an inferred Domain, a Descriptor), so it is not a Component of
+// two Units. The result depends only on the set of facts, not on their order.
 func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
 	users := map[string]map[domain.RepositoryName]bool{}
 	for _, f := range facts {
@@ -698,6 +699,7 @@ func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
 		return false
 	}
 	var out, promoted []domain.UnitFact
+	left := map[domain.UnitKey]map[domain.ComponentKey]bool{}
 	for _, f := range facts {
 		moved := map[domain.ComponentKey]domain.Interface{}
 		for _, in := range f.Provides {
@@ -726,6 +728,10 @@ func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
 			p := domain.UnitFact{UnitKey: key, Path: path.Join(f.Path, comp.Path), DisplayName: comp.DisplayName, Kind: domain.Library,
 				Provenance: comp.Provenance, Source: comp.Source, Domains: comp.Domains, Provides: []domain.Interface{in}}
 			f.Components = slices.DeleteFunc(f.Components, func(c domain.Component) bool { return c.Key == comp.Key })
+			if left[f.UnitKey] == nil {
+				left[f.UnitKey] = map[domain.ComponentKey]bool{}
+			}
+			left[f.UnitKey][comp.Key] = true
 			f.Dependencies = slices.DeleteFunc(f.Dependencies, func(d domain.Dependency) bool {
 				if d.Component != comp.Key {
 					return false
@@ -745,6 +751,15 @@ func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
 			promoted = append(promoted, p)
 		}
 		out = append(out, f)
+	}
+	// A fact that did not publish the module (an inferred Domain, a Descriptor) may still name it as a Component,
+	// which would bring it back into the Unit it left.
+	for i := range out {
+		gone := left[out[i].UnitKey]
+		if len(gone) == 0 || !slices.ContainsFunc(out[i].Components, func(c domain.Component) bool { return gone[c.Key] }) {
+			continue
+		}
+		out[i].Components = slices.DeleteFunc(slices.Clone(out[i].Components), func(c domain.Component) bool { return gone[c.Key] })
 	}
 	return append(out, promoted...)
 }
