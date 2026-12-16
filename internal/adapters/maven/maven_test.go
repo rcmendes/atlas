@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/adapters/maven"
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/testutil"
@@ -236,4 +237,122 @@ func TestRescanOfUnchangedTreeIsIdentical(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("scans differ:\n%+v\n%+v", a, b)
 	}
+}
+
+func TestPublishableModulesAreReportedAsPackageInterfaces(t *testing.T) {
+	tree := map[string]string{
+		"pom.xml":        pom("shop-parent", "pom", modules("core", "client", "api")),
+		"core/pom.xml":   pom("shop-core", "", ""),
+		"client/pom.xml": pom("shop-client", "", dep("shop-core")),
+		"api/pom.xml":    pom("shop-api", "", dep("shop-core")+bootPlugin),
+	}
+	got := extract(t, tree)
+	if len(got) != 1 {
+		t.Fatalf("got %d units, want 1: %+v", len(got), got)
+	}
+	u := got[0]
+	type provided struct {
+		name      string
+		component domain.ComponentKey
+	}
+	var gotProvided []provided
+	for _, in := range u.Provides {
+		if in.Kind != domain.Package || in.Provenance != domain.Extracted {
+			t.Fatalf("Interface %+v, want an Extracted package Interface", in)
+		}
+		gotProvided = append(gotProvided, provided{in.Name, in.Component})
+	}
+	if len(gotProvided) != 3 || gotProvided[0] != (provided{"com.acme:shop-api", ""}) {
+		t.Fatalf("provided %+v", gotProvided)
+	}
+	for _, p := range gotProvided[1:] {
+		found := false
+		for _, c := range u.Components {
+			found = found || c.Key == p.component
+		}
+		if p.component == "" || !found {
+			t.Fatalf("package Interface %+v names no Component of the Unit: %+v", p, u.Components)
+		}
+	}
+}
+
+func keys(us []core.MapUnit) map[domain.UnitKey]domain.UnitKind {
+	out := map[domain.UnitKey]domain.UnitKind{}
+	for _, u := range us {
+		out[u.Key] = u.Kind
+	}
+	return out
+}
+
+func scanned(t *testing.T, repo domain.RepositoryName, tree map[string]string) []domain.UnitFact {
+	t.Helper()
+	got, err := maven.Extractor{}.Extract(testutil.FileTree{Repo: repo, Rev: "abc123", Tree: tree}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+var shopTree = map[string]string{
+	"pom.xml":        pom("shop-parent", "pom", modules("core", "client", "api")),
+	"core/pom.xml":   pom("shop-core", "", ""),
+	"client/pom.xml": pom("shop-client", "", dep("shop-core")),
+	"api/pom.xml":    pom("shop-api", "", dep("shop-core")+bootPlugin),
+}
+
+func ordersTree(consumed string) map[string]string {
+	return map[string]string{"pom.xml": pom("orders", "", dep(consumed))}
+}
+
+func TestModuleAnotherRepositoryDependsOnBecomesLibraryUnit(t *testing.T) {
+	shop := scanned(t, "acme/shop", shopTree)
+	orders := scanned(t, "acme/orders", ordersTree("shop-client"))
+	c := core.Classifier{Prefixes: []string{"com.acme"}}
+	want := map[domain.UnitKey]domain.UnitKind{"acme/shop/api": domain.Service, "acme/shop/client": domain.Library, "acme/orders": domain.Library}
+	for name, facts := range map[string][]domain.UnitFact{"shop first": append(append([]domain.UnitFact{}, shop...), orders...), "orders first": append(append([]domain.UnitFact{}, orders...), shop...)} {
+		got := core.MergeFacts(facts, c)
+		if !reflect.DeepEqual(keys(got), want) {
+			t.Fatalf("%s: units %v, want %v", name, keys(got), want)
+		}
+		for _, u := range got {
+			switch u.Key {
+			case "acme/shop/api":
+				if len(u.Components) != 1 || u.Components[0].DisplayName != "shop-core" {
+					t.Fatalf("%s: api components %+v, want only shop-core", name, u.Components)
+				}
+			case "acme/orders":
+				if len(u.DependsOn) != 1 || u.DependsOn[0].To != "acme/shop/client" {
+					t.Fatalf("%s: orders depends on %+v, want acme/shop/client", name, u.DependsOn)
+				}
+			}
+		}
+	}
+}
+
+func TestModuleNoOtherRepositoryConsumesStaysComponent(t *testing.T) {
+	// the consumer depends on a module of its own coordinates, and on a third-party artifact
+	got := core.MergeFacts(append(scanned(t, "acme/shop", shopTree), scanned(t, "acme/orders", ordersTree("somewhere-else"))...), core.Classifier{Prefixes: []string{"com.acme"}})
+	want := map[domain.UnitKey]domain.UnitKind{"acme/shop/api": domain.Service, "acme/orders": domain.Library}
+	if !reflect.DeepEqual(keys(got), want) {
+		t.Fatalf("units %v, want %v", keys(got), want)
+	}
+}
+
+func TestDeployedAndPublishedModuleIsServiceUnitProvidingPackage(t *testing.T) {
+	got := core.MergeFacts(append(scanned(t, "acme/shop", shopTree), scanned(t, "acme/orders", ordersTree("shop-api"))...), core.Classifier{Prefixes: []string{"com.acme"}})
+	for _, u := range got {
+		if u.Key != "acme/shop/api" {
+			continue
+		}
+		if u.Kind != domain.Service {
+			t.Fatalf("kind %v, want Service", u.Kind)
+		}
+		for _, in := range u.Interfaces {
+			if in.Kind == domain.Package && in.Name == "com.acme:shop-api" {
+				return
+			}
+		}
+		t.Fatalf("interfaces %+v, want package com.acme:shop-api", u.Interfaces)
+	}
+	t.Fatalf("no api unit in %v", keys(got))
 }

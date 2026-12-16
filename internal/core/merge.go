@@ -238,6 +238,7 @@ func pick(fs []domain.UnitFact, field string, get func(domain.UnitFact) string) 
 // resolved to the Unit providing the package by name (a Unit's display name or one of its Components' names).
 // Output order is deterministic.
 func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
+	facts = promoteConsumed(facts)
 	byKey := map[domain.UnitKey][]domain.UnitFact{}
 	for _, f := range facts {
 		byKey[f.UnitKey] = append(byKey[f.UnitKey], f)
@@ -668,4 +669,82 @@ func contractProvider(units []MapUnit, use domain.InterfaceUse) (domain.UnitKey,
 		}
 	}
 	return "", ""
+}
+
+// promoteConsumed turns a Component that publishes a package another Repository depends on into its own Library
+// unit, so a Client library stays a Unit and see-through keeps working (ADR-0018). The decision needs every
+// Repository's facts, so it lives here and not in an Extractor. The Component's package Interface, Dependencies and
+// Entry points move with it; a Unit that publishes a package itself is left alone. The result depends only on the
+// set of facts, not on their order.
+func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
+	users := map[string]map[domain.RepositoryName]bool{}
+	for _, f := range facts {
+		for _, d := range f.Dependencies {
+			if users[d.Name] == nil {
+				users[d.Name] = map[domain.RepositoryName]bool{}
+			}
+			users[d.Name][d.Source.Repository] = true
+		}
+	}
+	consumed := func(f domain.UnitFact, in domain.Interface) bool {
+		if in.Kind != domain.Package || in.Component == "" {
+			return false
+		}
+		for r := range users[in.Name] {
+			if r != f.Source.Repository {
+				return true
+			}
+		}
+		return false
+	}
+	var out, promoted []domain.UnitFact
+	for _, f := range facts {
+		moved := map[domain.ComponentKey]domain.Interface{}
+		for _, in := range f.Provides {
+			if consumed(f, in) {
+				moved[in.Component] = in
+			}
+		}
+		if len(moved) == 0 || f.Removed {
+			out = append(out, f)
+			continue
+		}
+		f.Provides = slices.DeleteFunc(slices.Clone(f.Provides), func(in domain.Interface) bool { return consumed(f, in) })
+		f.Components = slices.Clone(f.Components)
+		f.Dependencies = slices.Clone(f.Dependencies)
+		f.EntryPoints = slices.Clone(f.EntryPoints)
+		for _, comp := range slices.Clone(f.Components) {
+			in, ok := moved[comp.Key]
+			if !ok {
+				continue
+			}
+			key, err := domain.UnitKeyFrom(string(comp.Key))
+			if err != nil {
+				continue
+			}
+			in.Component = ""
+			p := domain.UnitFact{UnitKey: key, Path: path.Join(f.Path, comp.Path), DisplayName: comp.DisplayName, Kind: domain.Library,
+				Provenance: comp.Provenance, Source: comp.Source, Domains: comp.Domains, Provides: []domain.Interface{in}}
+			f.Components = slices.DeleteFunc(f.Components, func(c domain.Component) bool { return c.Key == comp.Key })
+			f.Dependencies = slices.DeleteFunc(f.Dependencies, func(d domain.Dependency) bool {
+				if d.Component != comp.Key {
+					return false
+				}
+				d.Component = ""
+				p.Dependencies = append(p.Dependencies, d)
+				return true
+			})
+			f.EntryPoints = slices.DeleteFunc(f.EntryPoints, func(e domain.EntryPoint) bool {
+				if e.Component != comp.Key {
+					return false
+				}
+				e.Component = ""
+				p.EntryPoints = append(p.EntryPoints, e)
+				return true
+			})
+			promoted = append(promoted, p)
+		}
+		out = append(out, f)
+	}
+	return append(out, promoted...)
 }
