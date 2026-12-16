@@ -14,7 +14,7 @@ The harness is `scripts/spikes/jvm-parser/`, a separate Go module (its own `go.m
 - `facts_test.go`: the facts every parser build must report, written by hand from the fixtures (package, imports, `extends`, publisher fields, listener methods with their parameter types, publish calls with their payload argument) and a check that a broken file is flagged.
 - `bench_test.go`: parse-and-walk timing on a fixture and on synthetic neutral files of about 5,000 and 50,000 lines.
 
-Machine: Apple M2 Pro, darwin/arm64, Go 1.27.4, Apple clang. Modules fetched into the throwaway module only: `github.com/tree-sitter/go-tree-sitter` v0.25.0, `github.com/tree-sitter/tree-sitter-java` v0.23.5.
+Machine: Apple M2 Pro, darwin/arm64, Go 1.27.4, Apple clang. Modules fetched into the throwaway module only: `github.com/tree-sitter/go-tree-sitter` v0.25.0, `github.com/tree-sitter/tree-sitter-java` v0.23.5, `github.com/odvcencio/gotreesitter` v0.59.0. The cgo walker has a `cgo` build tag, so `CGO_ENABLED=0` builds only the pure-Go one.
 
 ## Results: cgo tree-sitter
 
