@@ -1,0 +1,218 @@
+package mapview
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+)
+
+// impactEntry is one row of the drawer's impact lists, as the page marks it.
+type impactEntry struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Direct string `json:"direct"`
+	Group  string `json:"group"`
+}
+
+// impactPage serves raw as the Map and returns a browser context opened on the page.
+func impactPage(t *testing.T, raw []byte) context.Context {
+	t.Helper()
+	chrome := chromeAvailable()
+	if chrome == "" {
+		t.Skip("Chrome or Chromium not found: skipping the Map view browser test")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: Handler(dir, "tok", ln.Addr().(*net.TCPAddr).Port), ReadHeaderTimeout: time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	}()
+	t.Cleanup(func() { srv.Close() })
+
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
+		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
+	t.Cleanup(cancelAlloc)
+	ctx, cancel := chromedp.NewContext(alloc)
+	t.Cleanup(cancel)
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank")); err != nil { // starts the browser, which a timeout must not wrap
+		t.Fatal(err)
+	}
+	ctx, cancelT := context.WithTimeout(ctx, 60*time.Second)
+	t.Cleanup(cancelT)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+		chromedp.WaitVisible(`#tab-index`),
+		chromedp.Click(`#tab-index`),
+		chromedp.WaitVisible(`#units tbody tr`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
+
+// showImpact selects the Unit named name in the index and presses Show impact.
+func showImpact(t *testing.T, ctx context.Context, name string) {
+	t.Helper()
+	if err := chromedp.Do(ctx,
+		chromedp.Click(fmt.Sprintf(`//td[normalize-space(.)=%q]`, name)),
+		chromedp.WaitVisible(`#drawer`),
+		chromedp.Click(`//*[@id="drawer"]//button[normalize-space(.)="Show impact"]`),
+		chromedp.WaitVisible(`#impact-chip`),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// impactEntries reads the drawer's impact rows.
+func impactEntries(t *testing.T, ctx context.Context) []impactEntry {
+	t.Helper()
+	const probe = `[...document.querySelectorAll('#drawer li[data-impact]')].map(li => ({
+	  name: li.querySelector('button, span').textContent, kind: li.dataset.impact, direct: li.dataset.direct,
+	  group: li.closest('section').querySelector('h3').textContent}))`
+	got, err := chromedp.Run(ctx, chromedp.Evaluate[[]impactEntry](probe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].Name < got[j].Name })
+	return got
+}
+
+// impactMap is a Map with a build-time chain four deep, a runtime cycle that reaches into it, and a Client library.
+//
+//	Lib 0 <- Lib 1 <- Lib 2 <- Lib 3 <- Lib 4 (each Depends on the one before)
+//	Cycle X calls Cycle Y, Y calls Z, Z calls X; X also calls Lib 2
+//	Wrapper (a Client library) wraps Ledger Svc; Shell depends on Wrapper
+func impactMap(t *testing.T) []byte {
+	t.Helper()
+	key := func(n string) string { return "acme-co/impact::" + n }
+	unit := func(name, kind string, rel map[string]any) map[string]any {
+		u := map[string]any{"key": key(name), "displayName": name, "kind": kind, "repository": "acme-co/impact", "path": name}
+		for k, v := range rel {
+			u[k] = v
+		}
+		return u
+	}
+	dep := func(to string) []map[string]any { return []map[string]any{{"to": key(to)}} }
+	call := func(tos ...string) []map[string]any {
+		var out []map[string]any
+		for _, to := range tos {
+			out = append(out, map[string]any{"to": key(to), "via": "HTTP", "provenance": "Extracted"})
+		}
+		return out
+	}
+	units := []map[string]any{
+		unit("Lib 0", "Library", nil),
+		unit("Lib 1", "Library", map[string]any{"dependsOn": dep("Lib 0")}),
+		unit("Lib 2", "Library", map[string]any{"dependsOn": dep("Lib 1")}),
+		unit("Lib 3", "Library", map[string]any{"dependsOn": dep("Lib 2")}),
+		unit("Lib 4", "Library", map[string]any{"dependsOn": dep("Lib 3")}),
+		unit("Cycle X", "Service", map[string]any{"calls": call("Cycle Y", "Lib 2")}),
+		unit("Cycle Y", "Service", map[string]any{"calls": call("Cycle Z")}),
+		unit("Cycle Z", "Service", map[string]any{"calls": call("Cycle X")}),
+		unit("Ledger Svc", "Service", nil),
+		unit("Wrapper", "Library", map[string]any{"wraps": []map[string]any{{"to": key("Ledger Svc"), "provenance": "Extracted"}}}),
+		unit("Shell", "App", map[string]any{"dependsOn": dep("Wrapper")}),
+	}
+	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/impact"}}, "units": units})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestShowImpactSeparatesBuildTimeFromRuntimeInBrowser(t *testing.T) {
+	ctx := impactPage(t, impactMap(t))
+	showImpact(t, ctx, "Lib 0")
+
+	const build, runtime = "Impact: rebuild risk (Depends on, Bundles)", "Impact: runtime risk (Calls, one hop)"
+	want := []impactEntry{
+		{"Cycle X", "runtime", "true", runtime}, // calls Lib 2, which is reached; Cycle Y and Z are two hops away
+		{"Lib 1", "build", "true", build},
+		{"Lib 2", "build", "false", build},
+		{"Lib 3", "build", "false", build},
+		{"Lib 4", "build", "false", build},
+	}
+	if got := impactEntries(t, ctx); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of Lib 0 = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactTreatsClientLibraryUsersAsUsersOfTheServiceInBrowser(t *testing.T) {
+	ctx := impactPage(t, impactMap(t))
+	showImpact(t, ctx, "Ledger Svc")
+
+	// Wrapper wraps Ledger Svc and Shell depends on Wrapper, so both are direct users of the Service unit.
+	const runtime = "Impact: runtime risk (Calls, one hop)"
+	want := []impactEntry{
+		{"Shell", "runtime", "true", runtime},
+		{"Wrapper", "runtime", "true", runtime},
+	}
+	if got := impactEntries(t, ctx); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of Ledger Svc = %+v, want %+v", got, want)
+	}
+}
+
+// bigImpactMap is a Map with a build-time chain of n Libraries, and a Service calling each of them.
+func bigImpactMap(t *testing.T, n int) []byte {
+	t.Helper()
+	key := func(p string, i int) string { return fmt.Sprintf("acme-co/big::%s%03d", p, i) }
+	units := make([]map[string]any, 0, 2*n+1)
+	for i := 0; i <= n; i++ {
+		u := map[string]any{"key": key("lib", i), "displayName": fmt.Sprintf("Lib %03d", i), "kind": "Library", "repository": "acme-co/big", "path": fmt.Sprintf("lib%03d", i)}
+		if i > 0 {
+			u["dependsOn"] = []map[string]any{{"to": key("lib", i-1)}}
+		}
+		units = append(units, u)
+	}
+	for i := 1; i <= n; i++ {
+		units = append(units, map[string]any{"key": key("svc", i), "displayName": fmt.Sprintf("Svc %03d", i), "kind": "Service", "repository": "acme-co/big", "path": fmt.Sprintf("svc%03d", i),
+			"calls": []map[string]any{{"to": key("lib", i), "via": "HTTP", "provenance": "Extracted"}}})
+	}
+	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/big"}}, "units": units})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestShowImpactStaysResponsiveWithAFewHundredUnitsInBrowser(t *testing.T) {
+	const n = 300
+	ctx := impactPage(t, bigImpactMap(t, n))
+	start := time.Now()
+	showImpact(t, ctx, "Lib 000")
+	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](fmt.Sprintf(`document.querySelectorAll('#drawer li[data-impact]').length === %d`, 2*n))); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("Show impact on %d Units took %v, want under 10s", 2*n, took)
+	}
+	// The graph draws the whole impact set too, and the page still answers afterwards.
+	if err := chromedp.Do(ctx, chromedp.Click(`#tab-graph`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](fmt.Sprintf(`document.getElementById('cy').getAttribute('data-units') === '%d'`, 2*n+1))); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := chromedp.Run(ctx, chromedp.Evaluate[int](`1 + 1`)); err != nil || got != 2 {
+		t.Errorf("page unresponsive after drawing the impact: got %d, err %v", got, err)
+	}
+}
