@@ -18,7 +18,7 @@
   const state = {
     snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
     edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
-    placed: new Set(), expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
+    placed: new Set(), revealDepth: 1, expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
   };
   let cy = null;
 
@@ -85,7 +85,26 @@
     };
     const callers = new Map(units.map((u) => [u.key, []]));
     for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
-    return { ws: body.workspace || {}, units, byKey, impact, callers, repos: m.repositories || [] };
+    // neighbours[k] are the Units one Relationship away from k, whichever way it points.
+    const neighbours = new Map(units.map((u) => [u.key, new Set()]));
+    const link = (a, b) => { if (a !== b && neighbours.has(a) && neighbours.has(b)) { neighbours.get(a).add(b); neighbours.get(b).add(a); } };
+    for (const u of units) {
+      for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) link(u.key, r.to);
+      for (const a of u.affectedBy || []) link(u.key, a);
+    }
+    // within returns the Units at most depth Relationship hops from key, key excluded.
+    const within = (key, depth) => {
+      const seen = new Set([key]);
+      let frontier = [key];
+      for (let hop = 0; hop < depth && frontier.length; hop++) {
+        const next = [];
+        for (const k of frontier) for (const n of neighbours.get(k) || []) if (!seen.has(n)) { seen.add(n); next.push(n); }
+        frontier = next;
+      }
+      seen.delete(key);
+      return seen;
+    };
+    return { ws: body.workspace || {}, units, byKey, impact, callers, within, repos: m.repositories || [] };
   }
   const profileState = (u) => (!u.profile ? 'missing' : u.profile.stale ? 'stale' : 'current');
   // A Unit's Domains are its own plus those of its Components, as INDEX.md lists them.
@@ -127,6 +146,20 @@
   function place(key) {
     state.placed.add(key); state.selected = key;
     $('q').value = ''; state.layoutKey = ''; render();
+  }
+  // expand places the Units within depth Relationship hops of a placed Unit; Units already placed stay as they are.
+  function expand(key, depth) {
+    for (const k of state.snap.within(key, depth)) state.placed.add(k);
+    state.revealDepth = depth; state.layoutKey = ''; render();
+  }
+  const REVEAL_DEPTHS = [1, 2, 3, 4, 5];
+  // revealControls is the depth choice and the Expand button; it applies to a placed Unit on the graph.
+  function revealControls(u) {
+    if (state.view !== 'graph' || !state.placed.has(u.key)) return null;
+    const depth = h('select', { id: 'reveal-depth', 'aria-label': 'Reveal depth' }, REVEAL_DEPTHS.map((n) => h('option', { value: String(n) }, String(n))));
+    depth.value = String(state.revealDepth);
+    return h('span', { class: 'reveal' }, h('label', { for: 'reveal-depth' }, 'Reveal depth '), depth,
+      h('button', { id: 'expand', class: 'btn', onclick: () => expand(u.key, Number(depth.value)) }, 'Expand'));
   }
   // renderPlacement draws the graph's search results and the list of placed Units.
   function renderPlacement(s) {
@@ -354,6 +387,7 @@
       h('h2', {}, u.displayName, h('span', { class: 'chip ' + u.kind }, u.kind)),
       h('div', { class: 'sub' }, u.key), u.key === u.repository ? null : h('div', { class: 'sub' }, u.repository + (u.path ? ' / ' + u.path : '')),
       h('div', { class: 'actions' },
+        revealControls(u),
         h('button', { class: 'btn', onclick: () => { state.impactOf = state.impactOf === u.key ? null : u.key; state.layoutKey = ''; render(); } }, state.impactOf === u.key ? 'Clear impact' : 'Show impact'),
         (u.components || []).length ? h('button', { class: 'btn', onclick: () => { state.expanded.has(u.key) ? state.expanded.delete(u.key) : state.expanded.add(u.key); render(); } }, state.expanded.has(u.key) ? 'Hide Components' : 'Show Components') : null,
         h('button', { class: 'btn', onclick: () => { state.selected = null; render(); } }, 'Close')),
