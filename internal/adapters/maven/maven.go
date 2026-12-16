@@ -29,7 +29,8 @@ const (
 // the dependencies on artifacts outside the Repository are reported as registry Dependencies. Whether another
 // Repository consumes a module is decided in the core merge, which promotes such a Component to a Library unit.
 // shortcut: a module served by several running modules attaches to the first of them by path, and a module no
-// running module depends on attaches to the first running module of its tree. Dependencies carry no version Pin.
+// running module depends on attaches to the first running module of its tree. A dependency's Pin is the version its own
+// pom states, directly or through a property of that pom; one it cannot read stays empty.
 type Extractor struct{}
 
 // Name returns the Extractor's name.
@@ -49,10 +50,23 @@ type module struct {
 	packaging           string
 	modules             []string
 	deps                []string // group:artifact
+	depVersions         []string // the version of deps[i] as the pom states it, possibly a ${property}
+	props               map[string]string
 	plugins             []plugin
 	running             bool
 	parent              *module
 	children            []*module
+}
+
+// pin resolves a dependency version against the module's own properties; a placeholder it cannot resolve is no Pin.
+func (m *module) pin(version string) string {
+	if name, ok := strings.CutPrefix(version, "${"); ok && strings.HasSuffix(name, "}") {
+		version = m.props[strings.TrimSuffix(name, "}")]
+	}
+	if strings.Contains(version, "${") {
+		return ""
+	}
+	return version
 }
 
 func (m *module) gav() string { return m.groupID + ":" + m.artifactID }
@@ -99,7 +113,7 @@ func readPom(file string, raw []byte) (*module, error) {
 	m := &module{file: file, dir: strings.TrimSuffix(path.Dir(file), ".")}
 	var stack []string
 	var text []strings.Builder
-	var dGroup, dArtifact string
+	var dGroup, dArtifact, dVersion string
 	var cur plugin
 	for {
 		tok, err := dec.Token()
@@ -118,7 +132,7 @@ func readPom(file string, raw []byte) (*module, error) {
 			}
 			switch strings.Join(stack, "/") {
 			case "project/dependencies/dependency":
-				dGroup, dArtifact = "", ""
+				dGroup, dArtifact, dVersion = "", "", ""
 			case "project/build/plugins/plugin":
 				cur = plugin{}
 			}
@@ -149,17 +163,26 @@ func readPom(file string, raw []byte) (*module, error) {
 				dGroup = v
 			case "project/dependencies/dependency/artifactId":
 				dArtifact = v
+			case "project/dependencies/dependency/version":
+				dVersion = v
 			case "project/dependencies/dependency":
 				switch dGroup {
 				case "", "${project.groupId}", "${pom.groupId}":
 					dGroup = "\x00own"
 				}
 				m.deps = append(m.deps, dGroup+":"+dArtifact)
+				m.depVersions = append(m.depVersions, dVersion)
 			case "project/build/plugins/plugin/artifactId":
 				cur.artifactID = v
 			case "project/build/plugins/plugin":
 				m.plugins = append(m.plugins, cur)
 			default:
+				if name, ok := strings.CutPrefix(p, "project/properties/"); ok && !strings.Contains(name, "/") {
+					if m.props == nil {
+						m.props = map[string]string{}
+					}
+					m.props[name] = v
+				}
 				if strings.HasPrefix(p, "project/build/plugins/plugin/configuration/") && strings.HasSuffix(p, "/mainClass") {
 					cur.mainClass = true
 				}
@@ -387,12 +410,12 @@ func reportModule(v ports.RepositoryView, u *domain.UnitFact, m *module, comp do
 		u.Provides = append(u.Provides, domain.Interface{Kind: domain.Package, Name: m.gav(), Provenance: domain.Extracted, Source: src, Component: comp})
 	}
 	seen := map[string]bool{}
-	for _, d := range m.deps {
+	for i, d := range m.deps {
 		if seen[d] || byGAV[d] != nil || strings.Contains(d, "\x00") || strings.Contains(d, "${") || strings.HasSuffix(d, ":") {
 			continue
 		}
 		seen[d] = true
-		u.Dependencies = append(u.Dependencies, domain.Dependency{Component: comp, Name: d, Kind: domain.RegistryDependency, Source: src})
+		u.Dependencies = append(u.Dependencies, domain.Dependency{Component: comp, Name: d, Kind: domain.RegistryDependency, Pin: m.pin(m.depVersions[i]), Source: src})
 	}
 }
 
