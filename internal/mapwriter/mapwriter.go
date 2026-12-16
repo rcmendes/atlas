@@ -165,7 +165,12 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return s
 		})
 		section("Publishes / Consumes", len(u.PublishesConsumes), func(i int) string {
-			return fmt.Sprintf("Topic `%s` (%s)", u.PublishesConsumes[i].Name, u.PublishesConsumes[i].Provenance)
+			r := u.PublishesConsumes[i]
+			line := fmt.Sprintf("Topic `%s` (%s)", r.Name, r.Provenance)
+			if r.Direction != "" {
+				line += fmt.Sprintf(" %s, joined on %s", r.Direction, r.JoinKey)
+			}
+			return line
 		})
 		section("Shares data store", len(u.SharesDataStore), func(i int) string {
 			s := u.SharesDataStore[i]

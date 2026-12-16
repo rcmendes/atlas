@@ -108,6 +108,8 @@ type Summary struct {
 	UnitsMissingProfile int
 	// Retries is the sum of the Repositories' retries in this run.
 	Retries int
+	// PublishesConsumes counts the directed Publishes / Consumes entries of all Units by what they joined on.
+	PublishesConsumes map[domain.JoinKey]int
 	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
@@ -146,6 +148,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	}
 	log.Info("scan started", "root", root, "workspace", wsDir)
 	var facts []domain.UnitFact
+	var grants []domain.TopicGrant
 	var areas []domain.ProductArea
 	var repos []core.Repository
 	var problems []string
@@ -210,6 +213,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		repos = append(repos, *res.Repository)
 		areas = append(areas, res.Areas...)
 		facts = append(facts, res.Facts...)
+		grants = append(grants, res.Grants...)
 		if len(res.Commits) > 0 {
 			commits[name] = res.Commits
 		}
@@ -224,6 +228,14 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	unmatched, ambiguous := core.LinkTopicGrants(units, grants)
+	if len(unmatched) > 0 {
+		log.Info("topic ACL files name no Service of this Workspace", "names", strings.Join(unmatched, ","))
+	}
+	if len(ambiguous) > 0 {
+		log.Warn("topic ACL names match several Services; none was linked", "names", strings.Join(ambiguous, ","))
+	}
+	aclWarnings := aclGrantWarnings(grants, unmatched, ambiguous)
 	prev := deps.ReadPrevious(wsDir)
 	core.ApplyAliases(prev, units)
 	for i := range units {
@@ -242,8 +254,14 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		summary.Retries += r.Retries
 	}
 	summary.EntryPoints = map[domain.InterfaceKind]int{}
+	summary.PublishesConsumes = map[domain.JoinKey]int{}
 	unlinked := map[domain.RepositoryName]bool{}
 	for _, u := range units {
+		for _, r := range u.PublishesConsumes {
+			if r.JoinKey != "" {
+				summary.PublishesConsumes[r.JoinKey]++
+			}
+		}
 		for _, e := range u.EntryPoints {
 			if e.Interface != nil {
 				summary.EntryPoints[e.Interface.Kind]++
@@ -259,6 +277,11 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		const note = "no links (unknown host or no remote)"
 		log.Info("entry points have no links", "repository", name, "problem", note)
 		rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, note)
+	}
+	for _, w := range aclWarnings {
+		if i, ok := rowOf[w.repository]; ok {
+			rows[i].Warnings = append(rows[i].Warnings, w.text)
+		}
 	}
 	summary.Enrichment = cfg.Enrichment
 	for _, u := range units {
@@ -444,4 +467,41 @@ func requirementSource(units []core.MapUnit, viaPR, viaCommit int) domain.Requir
 	default:
 		return domain.CommitSource
 	}
+}
+
+type repoWarning struct {
+	repository domain.RepositoryName
+	text       string
+}
+
+// aclGrantWarnings reports, for the Repository holding each Topic ACL file, the Unit names that matched no Service
+// and those that matched several. Only the Unit name appears: never a Topic, a path or any file content.
+func aclGrantWarnings(grants []domain.TopicGrant, unmatched, ambiguous []string) []repoWarning {
+	kinds := map[string]string{}
+	for _, n := range unmatched {
+		kinds[n] = "topic ACL names no Service: "
+	}
+	for _, n := range ambiguous {
+		kinds[n] = "topic ACL names several Services, none linked: "
+	}
+	seen := map[repoWarning]bool{}
+	var out []repoWarning
+	for _, g := range grants {
+		prefix, ok := kinds[g.Unit]
+		if !ok {
+			continue
+		}
+		w := repoWarning{g.Source.Repository, prefix + g.Unit}
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].repository != out[j].repository {
+			return out[i].repository < out[j].repository
+		}
+		return out[i].text < out[j].text
+	})
+	return out
 }

@@ -160,3 +160,17 @@ func TestConventionPatternEscapingTheRepositoryIsRejectedNamingIt(t *testing.T) 
 		}
 	}
 }
+
+func TestTopicACLConventionRuleLoadsWithItsReadAndWriteKeys(t *testing.T) {
+	w, err := load(t, convBase+"  - name: acls\n    kind: topic-acl\n    file: acls/{unit}.yaml\n    fields: {read: reads, write: writes}\n")
+	if err != nil || len(w.Conventions) != 1 {
+		t.Fatal(w.Conventions, err)
+	}
+	if r := w.Conventions[0]; r.Kind != "topic-acl" || r.File != "acls/{unit}.yaml" || r.Read != "reads" || r.Write != "writes" {
+		t.Fatalf("%+v", r)
+	}
+	_, err = load(t, convBase+"  - name: acls\n    kind: topic-acl\n    file: acls/orders.yaml\n    fields: {read: reads}\n")
+	if err == nil || !strings.Contains(err.Error(), "conventions[0]") || !strings.Contains(err.Error(), `"acls"`) {
+		t.Fatal(err)
+	}
+}

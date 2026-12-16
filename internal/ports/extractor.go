@@ -77,6 +77,13 @@ type Extractor interface {
 	Extract(view RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error)
 }
 
+// GrantExtractor is implemented by an Extractor whose files name Topics for Units it cannot see: per-service
+// Topic ACL files can sit in a Repository with none of those Units, so it returns grants for the core to
+// match to Units across the Workspace. It may return Warnings next to its grants, like Extract does.
+type GrantExtractor interface {
+	ExtractGrants(view RepositoryView) ([]domain.TopicGrant, error)
+}
+
 // Warnings is returned by an Extractor next to its facts when it skipped some input (a malformed file):
 // the scan keeps the facts, logs each message and shows it in the summary.
 type Warnings []string
