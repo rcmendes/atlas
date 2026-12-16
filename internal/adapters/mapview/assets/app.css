@@ -135,3 +135,12 @@ details.warnbox { margin: 20px 0 0; }
 .drawer .ep code { font-size: 12px; overflow-wrap: anywhere; }
 .drawer .ep a { color: var(--focus); text-decoration: none; }
 .drawer .ep a:hover { text-decoration: underline; }
+
+/* Graph placement: the search results sit above the list of placed Units, anchored just over the graph tools. */
+.placement { position: absolute; z-index: 3; left: 20px; bottom: 48px; max-width: min(520px, 70%); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.placement > * { pointer-events: auto; }
+.results { list-style: none; margin: 0; padding: 4px; max-height: 40vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.results[hidden] { display: none; }
+.results li { padding: 4px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.placed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.placed-bar .tags { display: flex; flex-wrap: wrap; gap: 4px; }

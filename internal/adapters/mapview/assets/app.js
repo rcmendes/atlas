@@ -18,7 +18,7 @@
   const state = {
     snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
     edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
-    expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
+    placed: new Set(), expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
   };
   let cy = null;
 
@@ -92,20 +92,54 @@
   const domainsOf = (u) => [...new Set([...(u.domains || []), ...(u.components || []).flatMap((c) => c.domains || [])])].sort();
   const warnCount = (u) => (u.conflicts || []).length + (u.unresolvedUses || []).length;
 
+  const query = () => $('q').value.trim().toLowerCase();
+  const matchesQuery = (u, q) => {
+    const p = u.profile || {};
+    return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
+  };
+  // passesFilters is the kind, repository, domain and profile selects; the search box is handled by the caller.
+  function passesFilters(u) {
+    if ($('f-kind').value && u.kind !== $('f-kind').value) return false;
+    if ($('f-repo').value && u.repository !== $('f-repo').value) return false;
+    if ($('f-domain').value && !domainsOf(u).includes($('f-domain').value)) return false;
+    return !$('f-profile').value || profileState(u) === $('f-profile').value;
+  }
+
+  // The index lists the Units the search matches. The graph starts empty and draws only the Units the developer placed
+  // (or, while an impact is shown, the Units it reaches), so a Workspace of hundreds of Units stays readable.
   function visible() {
     const s = state.snap; if (!s) return [];
-    const q = $('q').value.trim().toLowerCase(), kind = $('f-kind').value, repo = $('f-repo').value, dom = $('f-domain').value, prof = $('f-profile').value;
+    const graph = state.view === 'graph', q = query();
     const hit = state.impactOf ? new Set([state.impactOf, ...s.impact(state.impactOf).keys()]) : null;
     return s.units.filter((u) => {
       if (hit && !hit.has(u.key)) return false;
-      if (kind && u.kind !== kind) return false;
-      if (repo && u.repository !== repo) return false;
-      if (dom && !domainsOf(u).includes(dom)) return false;
-      if (prof && profileState(u) !== prof) return false;
-      if (!q) return true;
-      const p = u.profile || {};
-      return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
+      if (graph && !hit && !state.placed.has(u.key)) return false;
+      if (!passesFilters(u)) return false;
+      return graph || !q || matchesQuery(u, q);
     });
+  }
+
+  const RESULTS_MAX = 20;
+  const searchResults = () => {
+    const s = state.snap, q = query();
+    return s && q ? s.units.filter((u) => passesFilters(u) && matchesQuery(u, q)) : [];
+  };
+  function place(key) {
+    state.placed.add(key); state.selected = key;
+    $('q').value = ''; state.layoutKey = ''; render();
+  }
+  // renderPlacement draws the graph's search results and the list of placed Units.
+  function renderPlacement(s) {
+    const found = state.view === 'graph' ? searchResults() : [];
+    const box = $('results');
+    box.hidden = !found.length;
+    box.replaceChildren(...found.slice(0, RESULTS_MAX).map((u) => h('li', {},
+      h('button', { class: 'link', onclick: () => place(u.key) }, u.displayName),
+      h('span', { class: 'chip ' + u.kind }, u.kind), h('span', { class: 'sub' }, ' ' + u.repository), state.placed.has(u.key) ? h('span', { class: 'chip inferred' }, 'placed') : null)));
+    if (found.length > RESULTS_MAX) box.append(h('li', { class: 'sub' }, `${found.length - RESULTS_MAX} more: narrow the search`));
+    const placed = s ? s.units.filter((u) => state.placed.has(u.key)) : [];
+    $('placed-count').textContent = `${placed.length} of ${s ? s.units.length : 0} Units placed`;
+    $('placed').replaceChildren(...placed.map((u) => h('span', { class: 'tag' }, u.displayName)));
   }
 
   function fillSelect(sel, first, values) {
@@ -134,8 +168,10 @@
     $('tab-graph').setAttribute('aria-selected', state.view === 'graph');
     $('tab-index').setAttribute('aria-selected', state.view === 'index');
     const units = visible();
-    const msg = !s ? 'No Map found. Run atlas scan, then reload.' : !s.units.length ? 'The Map has no Units.' : !units.length ? 'No Unit matches these filters.' : '';
+    const unplaced = state.view === 'graph' && s && s.units.length && !state.placed.size && !state.impactOf;
+    const msg = !s ? 'No Map found. Run atlas scan, then reload.' : !s.units.length ? 'The Map has no Units.' : unplaced ? 'Search for a Unit to place it on the graph.' : !units.length ? 'No Unit matches these filters.' : '';
     $('empty').hidden = !msg; $('empty').textContent = msg;
+    renderPlacement(s);
     if (state.view === 'graph') renderGraph(units); else renderIndex(units);
     renderDrawer();
   }
@@ -355,6 +391,7 @@
   // ---- wiring ----
   $('tab-graph').addEventListener('click', () => { state.view = 'graph'; state.layoutKey = ''; render(); });
   $('tab-index').addEventListener('click', () => { state.view = 'index'; render(); });
+  $('q').addEventListener('keydown', (e) => { const first = e.key === 'Enter' && state.view === 'graph' ? searchResults()[0] : null; if (first) place(first.key); });
   for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
   $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
