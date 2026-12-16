@@ -246,3 +246,10 @@ type TopicGrant struct {
 	Direction Direction `json:"direction"`
 	Source    Source    `json:"source"`
 }
+
+// JoinKey says what a Publishes / Consumes Relationship joined its Units on (ADR-0017): the Message type when the
+// ecosystem names one, else the Topic. Only the Topic join exists so far.
+type JoinKey string
+
+// JoinTopic joins Units on the Topic, because no Message type is named.
+const JoinTopic JoinKey = "topic"

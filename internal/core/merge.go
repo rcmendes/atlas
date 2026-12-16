@@ -37,8 +37,9 @@ type MapUnit struct {
 	// ExternalSystems are third-party services (payment, auth, storage providers and the like) this Unit calls,
 	// recorded by name: unmatched hosts and non-Internal env vars that name the same system are one entry.
 	ExternalSystems []ExternalSystem `json:"externalSystems"`
-	// PublishesConsumes are the Topics (message brokers) the Unit is wired to; the direction is not inferable from config.
-	PublishesConsumes []Resource `json:"publishesConsumes"`
+	// PublishesConsumes are the Topics (message brokers) the Unit is wired to. Deployment config names a Topic with
+	// no direction; a Topic ACL Convention rule adds directed entries (see LinkTopicGrants).
+	PublishesConsumes []TopicRelationship `json:"publishesConsumes"`
 	// DataStores are the data stores the Unit's Deployment links it to; SharesDataStore lists the other Units
 	// linked to the same store (same deployment file and store name).
 	DataStores      []Resource    `json:"dataStores"`
@@ -88,10 +89,22 @@ func (e *ExternalSystem) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, (*plain)(e))
 }
 
-// Resource is a Topic or data store named by a deployment file or an env var; always Inferred.
+// Resource is a data store named by a deployment file or an env var; always Inferred.
 type Resource struct {
 	Name       string            `json:"name"`
 	Provenance domain.Provenance `json:"provenance"`
+}
+
+// TopicRelationship is a Topic a Unit is wired to. A Topic named by deployment config has no Direction, JoinKey or
+// Source; one stated by a Topic ACL file has all three: the Unit that writes the Topic publishes it and a Unit that
+// reads it consumes it, joined on the Topic. Maps written before Direction existed hold only Name and Provenance.
+type TopicRelationship struct {
+	Name       string            `json:"name"`
+	Provenance domain.Provenance `json:"provenance"`
+	Direction  domain.Direction  `json:"direction,omitempty"`
+	JoinKey    domain.JoinKey    `json:"joinKey,omitempty"`
+	// Source is the file that states the Direction.
+	Source *domain.Source `json:"source,omitempty"`
 }
 
 // SharedStore says other Units are linked to the same data store.
@@ -247,7 +260,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []ExternalSystem{}, PublishesConsumes: []Resource{}, DataStores: []Resource{}, SharesDataStore: []SharedStore{}, Wraps: []Wrap{}, WrappedBy: []domain.UnitKey{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []ExternalSystem{}, PublishesConsumes: []TopicRelationship{}, DataStores: []Resource{}, SharesDataStore: []SharedStore{}, Wraps: []Wrap{}, WrappedBy: []domain.UnitKey{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -489,7 +502,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			}
 		}
 		for n := range topics {
-			u.PublishesConsumes = append(u.PublishesConsumes, Resource{n, domain.Inferred})
+			u.PublishesConsumes = append(u.PublishesConsumes, TopicRelationship{Name: n, Provenance: domain.Inferred})
 		}
 		stores := map[string]bool{}
 		for _, d := range u.Deployments {
