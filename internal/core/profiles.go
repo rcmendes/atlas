@@ -73,6 +73,10 @@ func fingerprint(u MapUnit) string {
 		add("system", d.Name)
 	}
 	for _, d := range u.PublishesConsumes {
+		if d.Direction != "" { // an undirected entry keeps its old fingerprint, so profiles made before it do not go stale
+			add("topic", d.Name+" "+string(d.Direction))
+			continue
+		}
 		add("topic", d.Name)
 	}
 	for _, d := range u.DataStores {

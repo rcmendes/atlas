@@ -66,6 +66,14 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	if len(kinds) > 0 {
 		fmt.Fprintf(w, "Entry points: %s.\n", strings.Join(kinds, ", "))
 	}
+	var joins []string
+	for k, n := range s.PublishesConsumes {
+		joins = append(joins, fmt.Sprintf("%d joined on %s", n, k))
+	}
+	sort.Strings(joins)
+	if len(joins) > 0 {
+		fmt.Fprintf(w, "Publishes / Consumes: %s.\n", strings.Join(joins, ", "))
+	}
 	need := fmt.Sprintf("%d Units lack a Unit profile", s.UnitsMissingProfile)
 	if s.UnitsMissingProfile == 1 {
 		need = "1 Unit lacks a Unit profile"

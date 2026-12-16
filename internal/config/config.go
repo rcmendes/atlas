@@ -60,6 +60,8 @@ func Load(dir string) (Workspace, error) {
 				Provider string `yaml:"provider"`
 				Tag      string `yaml:"tag"`
 				Asset    string `yaml:"asset"`
+				Read     string `yaml:"read"`
+				Write    string `yaml:"write"`
 			} `yaml:"fields"`
 		} `yaml:"conventions"`
 	}
@@ -101,7 +103,13 @@ func Load(dir string) (Workspace, error) {
 		w.Exclude = append(w.Exclude, p)
 	}
 	for i, c := range doc.Conventions {
-		r, err := domain.ConventionRuleOfKind(c.Kind, c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		var r domain.ConventionRule
+		var err error
+		if c.Kind == domain.TopicACLKind {
+			r, err = domain.TopicACLRuleOf(c.Name, c.File, c.Fields.Read, c.Fields.Write)
+		} else {
+			r, err = domain.ConventionRuleOfKind(c.Kind, c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		}
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: conventions[%d]: %w", i, err)
 		}
