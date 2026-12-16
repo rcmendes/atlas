@@ -22,6 +22,7 @@ func libsMap(t *testing.T) []byte {
 		{"name": "org.springframework:spring-core", "pin": "6.1.0"},
 		{"name": "org.springframework:spring-web"},
 		{"name": "com.google.guava:guava", "pin": "33.0"},
+		{"name": "org.example:artifact:1.2"},
 		{"name": "lodash", "pin": "4.17"},
 		{"name": "left-pad"},
 	}
@@ -57,7 +58,11 @@ func TestExternalLibrariesGroupedByMavenGroupInBrowser(t *testing.T) {
 			t.Errorf("serve: %v", err)
 		}
 	}()
-	defer srv.Close()
+	t.Cleanup(func() {
+		if err := srv.Close(); err != nil {
+			t.Errorf("close server: %v", err)
+		}
+	})
 
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
@@ -83,14 +88,15 @@ func TestExternalLibrariesGroupedByMavenGroupInBrowser(t *testing.T) {
 	type probe struct {
 		Groups    map[string][]string `json:"groups"`
 		Collapsed bool                `json:"collapsed"`
+		Count     int                 `json:"count"`
 		Ungrouped []string            `json:"ungrouped"`
 	}
 	const js = `(() => {
 	  const d = document.getElementById('drawer');
 	  const groups = {};
 	  for (const g of d.querySelectorAll('details.lib-group')) groups[g.querySelector('.lib-group-name').textContent] = [...g.querySelectorAll('li')].map(li => li.textContent);
-	  const first = d.querySelector('details.lib-group');
-	  return {groups, collapsed: !!first && !first.open, ungrouped: [...d.querySelectorAll('.lib-ungrouped li')].map(li => li.textContent)};
+	  const all = [...d.querySelectorAll('details.lib-group')];
+	  return {groups, count: all.length, collapsed: all.length > 0 && all.every(g => !g.open), ungrouped: [...d.querySelectorAll('.lib-ungrouped li')].map(li => li.textContent)};
 	})()`
 	got, err := chromedp.Run(ctx, chromedp.Evaluate[probe](js))
 	if err != nil {
@@ -99,12 +105,13 @@ func TestExternalLibrariesGroupedByMavenGroupInBrowser(t *testing.T) {
 	wantGroups := map[string][]string{
 		"org.springframework": {"spring-core @ 6.1.0", "spring-web"},
 		"com.google.guava":    {"guava @ 33.0"},
+		"org.example":         {"artifact:1.2"},
 	}
 	if !reflect.DeepEqual(got.Groups, wantGroups) {
 		t.Errorf("groups = %v, want %v", got.Groups, wantGroups)
 	}
-	if !got.Collapsed {
-		t.Error("group headings should be collapsible and start collapsed")
+	if got.Count != len(wantGroups) || !got.Collapsed {
+		t.Errorf("all %d group headings should be collapsible and start collapsed (count %d, collapsed %v)", len(wantGroups), got.Count, got.Collapsed)
 	}
 	if want := []string{"lodash @ 4.17", "left-pad"}; !reflect.DeepEqual(got.Ungrouped, want) {
 		t.Errorf("ungrouped = %v, want %v", got.Ungrouped, want)
