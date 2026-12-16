@@ -138,6 +138,9 @@ type Call struct {
 	To         domain.UnitKey    `json:"to"`
 	Via        string            `json:"via"`
 	Provenance domain.Provenance `json:"provenance"`
+	// Interface names the provider Interface the Call reaches when it is known: the GraphQL Interface a codegen
+	// config's schema resolved to. Empty for HTTP Calls, which Via describes.
+	Interface string `json:"interface,omitempty"`
 }
 
 // Conflict flags that two Extractors of the same tier state different values for a field; Chosen is what the Map shows.
@@ -175,6 +178,9 @@ type UnresolvedUse struct {
 	// Kind says what was unresolved when it is not a dependency: "message-type" for a listener payload type.
 	Kind string `json:"kind,omitempty"`
 }
+
+// GraphQLSchemaKind is the UnresolvedUse kind of a GraphQL codegen schema no Unit of the Workspace provides.
+const GraphQLSchemaKind = "graphql-schema"
 
 // MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
 const MessageTypeKind = "message-type"
@@ -359,7 +365,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
-		msgs, unresPayloads := map[string]*domain.Interface{}, map[string]bool{}
+		msgs, unresPayloads, unresSchemas := map[string]*domain.Interface{}, map[string]bool{}, map[string]bool{}
 		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
 		brokerEnv := map[string]bool{}
 		extSystem := func(use domain.InterfaceUse) {
@@ -404,6 +410,15 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				case domain.UnresolvedPayloadUse:
 					unresPayloads[use.Name] = true
 					continue
+				case domain.GraphQLSchemaUse:
+					// A schema is matched against GraphQL Interfaces already extracted; one match or it is listed.
+					switch to, iface, found := schemaProvider(units, use.Name); {
+					case !found:
+						unresSchemas[use.Name] = true
+					case to != u.Key:
+						calls[Call{To: to, Via: use.Name, Provenance: domain.Extracted, Interface: iface}] = true
+					}
+					continue
 				}
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
@@ -437,7 +452,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				}
 				switch {
 				case ok && to != u.Key:
-					calls[Call{to, use.Name, prov}] = true
+					calls[Call{To: to, Via: use.Name, Provenance: prov}] = true
 				// Unresolved uses are scoped to dependencies that look Internal: env vars only when their
 				// name carries an internal prefix or org, hosts only when they use an internal host pattern.
 				// Everything else unmatched is an External system (a payment, auth or storage provider
@@ -515,6 +530,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		}
 		for n := range unresPayloads {
 			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n, Kind: MessageTypeKind})
+		}
+		for n := range unresSchemas {
+			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n, Kind: GraphQLSchemaKind})
 		}
 		for _, in := range msgs {
 			sort.Strings(in.Topics)
@@ -716,6 +734,31 @@ func contractProvider(units []MapUnit, use domain.InterfaceUse) (domain.UnitKey,
 		}
 	}
 	return "", ""
+}
+
+// schemaProvider finds the one GraphQL Interface whose schema file path ends with the schema name a codegen config
+// states, on a path-segment boundary. Zero matches, or more than one, is not found: the use is never guessed.
+func schemaProvider(units []MapUnit, name string) (domain.UnitKey, string, bool) {
+	type match struct {
+		to    domain.UnitKey
+		iface string
+	}
+	seen := map[match]bool{}
+	for _, u := range units {
+		for _, f := range u.Facts {
+			for _, in := range f.Provides {
+				if in.Kind == domain.GraphQL && (in.Name == name || strings.HasSuffix(in.Name, "/"+name)) {
+					seen[match{u.Key, in.Name}] = true
+				}
+			}
+		}
+	}
+	for m := range seen {
+		if len(seen) == 1 {
+			return m.to, m.iface, true
+		}
+	}
+	return "", "", false
 }
 
 // promoteConsumed turns a Component that publishes a package another Repository depends on into its own Library

@@ -206,6 +206,9 @@ const (
 	// UnresolvedPayloadUse is a listener payload type that its own file's package and imports do not resolve; Name
 	// is the type as written. It is an Unresolved use, never a Relationship.
 	UnresolvedPayloadUse UseKind = "unresolved-payload"
+	// GraphQLSchemaUse is a Unit generating a client from a GraphQL schema a codegen config names; Name is the
+	// schema path as the config states it, without leading relative parts. Endpoints and credentials are never recorded.
+	GraphQLSchemaUse UseKind = "graphql-schema"
 )
 
 type EntryPointKind string

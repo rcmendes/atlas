@@ -57,6 +57,9 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		}
 		out = append(out, f)
 	}
+	useFacts, useWarns := uses(v, prior)
+	out = append(out, useFacts...)
+	warns = append(warns, useWarns...)
 	if len(warns) > 0 {
 		return out, warns
 	}

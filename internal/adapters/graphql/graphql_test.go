@@ -104,3 +104,72 @@ func TestContractListedUnderUsesIsNotProvided(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+var clientPrior = []domain.UnitFact{{
+	UnitKey: "acme/web", Path: "web", DisplayName: "web", Kind: domain.Service, Provenance: domain.Extracted,
+	Source: domain.Source{Repository: "acme/web"},
+}, {
+	UnitKey: "acme/web#client", Path: "web/client", DisplayName: "client", Kind: domain.Library, Provenance: domain.Extracted,
+	Source: domain.Source{Repository: "acme/web"},
+}}
+
+const codegenPom = `<project>
+  <build><plugins><plugin>
+    <groupId>io.github.kobylynskyi</groupId>
+    <artifactId>graphql-codegen-maven-plugin</artifactId>
+    <configuration>
+      <graphqlSchemaPaths>
+        <path>${project.basedir}/../../orders/src/main/resources/schema.graphqls</path>
+        <path>https://user:s3cret@api.example.com/graphql</path>
+      </graphqlSchemaPaths>
+      <apiKey>topsecret</apiKey>
+    </configuration>
+  </plugin></plugins></build>
+</project>`
+
+func usesOf(t *testing.T, tree map[string]string) []domain.UnitFact {
+	t.Helper()
+	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: tree}
+	got, err := graphql.Extractor{}.Extract(v, clientPrior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestCodegenPomNamesSchemaAsAUseOfTheModulesUnit(t *testing.T) {
+	got := usesOf(t, map[string]string{"web/client/pom.xml": codegenPom})
+	if len(got) != 1 || got[0].UnitKey != "acme/web#client" {
+		t.Fatalf("want one fact for the Unit whose module holds the pom, got %+v", got)
+	}
+	want := []domain.InterfaceUse{{Kind: domain.GraphQLSchemaUse, Name: "orders/src/main/resources/schema.graphqls",
+		Source: domain.Source{Repository: "acme/web", SHA: "abc", Extractor: "graphql", Location: "web/client/pom.xml"}}}
+	if !reflect.DeepEqual(got[0].Uses, want) {
+		t.Errorf("Uses = %+v, want %+v (an endpoint URL and other config values must not be recorded)", got[0].Uses, want)
+	}
+}
+
+func TestCodegenYamlSchemaEntriesAreUsesAndEndpointsAreDropped(t *testing.T) {
+	got := usesOf(t, map[string]string{"web/codegen.yml": "schema:\n  - ../orders/schema.graphqls\n  - https://token@gw.example.com/graphql:\n      headers:\n        Authorization: Bearer abc\ngenerates:\n  out.ts: {}\n"})
+	if len(got) != 1 || got[0].UnitKey != "acme/web" {
+		t.Fatalf("%+v", got)
+	}
+	if len(got[0].Uses) != 1 || got[0].Uses[0].Kind != domain.GraphQLSchemaUse || got[0].Uses[0].Name != "orders/schema.graphqls" {
+		t.Errorf("Uses = %+v, want only orders/schema.graphqls", got[0].Uses)
+	}
+	scalar := usesOf(t, map[string]string{"web/codegen.yaml": "schema: ./schema.graphqls\n"})
+	if len(scalar) != 1 || len(scalar[0].Uses) != 1 || scalar[0].Uses[0].Name != "schema.graphqls" {
+		t.Errorf("scalar schema: %+v", scalar)
+	}
+}
+
+func TestCodegenConfigsNamingNoSchemaOrNoUnitYieldNothing(t *testing.T) {
+	got := usesOf(t, map[string]string{
+		"web/pom.xml":       "<project><artifactId>x</artifactId></project>",
+		"web/codegen.yml":   "generates: {}\n",
+		"other/codegen.yml": "schema: a.graphqls\n",
+	})
+	if len(got) != 0 {
+		t.Errorf("got %+v", got)
+	}
+}
