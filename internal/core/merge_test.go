@@ -330,3 +330,17 @@ func TestBrokerLevelHintsAreDeploymentFactsOnly(t *testing.T) {
 		t.Fatalf("deployments %+v", got[0].Deployments)
 	}
 }
+
+func TestExternalLibrariesEqualButForPinUnresolvedListResolvedFirst(t *testing.T) {
+	// Pin "" with PinUnresolved false (no inherited Pin) and Pin "" with PinUnresolved true (inherited, source outside the
+	// Workspace) share Name, Pin and Component; only the flag tells them apart. Map iteration must never decide their order.
+	resolved := domain.Dependency{Name: "serde", Kind: domain.RegistryDependency}
+	unresolved := domain.Dependency{Name: "serde", Kind: domain.RegistryDependency, PinScope: "acme/orders"}
+	want := []core.ExternalLibrary{{Name: "serde"}, {Name: "serde", PinUnresolved: true}}
+	for i := 0; i < 50; i++ {
+		got := only(t, core.MergeFacts([]domain.UnitFact{unit("acme/orders", "orders", nil, unresolved, resolved)}, core.Classifier{Orgs: []string{"acme"}}))
+		if !reflect.DeepEqual(got.ExternalLibraries, want) {
+			t.Fatalf("run %d: %+v", i, got.ExternalLibraries)
+		}
+	}
+}

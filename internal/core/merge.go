@@ -165,9 +165,11 @@ type DependsOn struct {
 
 // ExternalLibrary is recorded by name and Pin only; it is never scanned.
 type ExternalLibrary struct {
-	Name          string `json:"name"`
-	Pin           string `json:"pin,omitempty"`
-	PinUnresolved bool   `json:"pinUnresolved,omitempty"`
+	Name string `json:"name"`
+	// Component is the module that declares the library, empty when the Unit itself declares it.
+	Component     domain.ComponentKey `json:"component,omitempty"`
+	Pin           string              `json:"pin,omitempty"`
+	PinUnresolved bool                `json:"pinUnresolved,omitempty"`
 }
 
 // UnresolvedUse is a dependency that looks Internal but has no provider in the Workspace.
@@ -519,7 +521,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				pin, pinUnresolved := pins.pinOf(d)
 				switch to, ok := providers[d.Name]; {
 				case !c.Internal(d):
-					ext[ExternalLibrary{Name: d.Name, Pin: pin, PinUnresolved: pinUnresolved}] = true
+					ext[ExternalLibrary{Name: d.Name, Component: d.Component, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case !ok:
 					unres[UnresolvedUse{Name: d.Name, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case to != u.Key:
@@ -592,7 +594,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})
 		sort.Slice(u.ExternalLibraries, func(i, j int) bool {
-			return u.ExternalLibraries[i].Name+"@"+u.ExternalLibraries[i].Pin < u.ExternalLibraries[j].Name+"@"+u.ExternalLibraries[j].Pin
+			a, b := u.ExternalLibraries[i], u.ExternalLibraries[j]
+			if ka, kb := a.Name+"@"+a.Pin, b.Name+"@"+b.Pin; ka != kb {
+				return ka < kb
+			}
+			if a.Component != b.Component { // a total order, so map iteration never decides it
+				return a.Component < b.Component
+			}
+			return !a.PinUnresolved && b.PinUnresolved
 		})
 		sort.Slice(u.UnresolvedUses, func(i, j int) bool {
 			a, b := u.UnresolvedUses[i], u.UnresolvedUses[j]

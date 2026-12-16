@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -117,5 +118,64 @@ func TestScanPromotedMavenModuleIsNotAlsoAComponentOfItsOldUnit(t *testing.T) {
 	}
 	if kinds["acme/shop/client"] != "Library" || kinds["acme/shop/api"] != "Service" {
 		t.Fatalf("units %v, want acme/shop/client a Library and acme/shop/api a Service", kinds)
+	}
+}
+
+func TestScanRecordsMavenExternalLibrariesPerArtifactOnTheDeclaringUnit(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	repo := filepath.Join(root, "shop")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	boot := "<build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>"
+	lib := func(artifact, version string) string {
+		v := ""
+		if version != "" {
+			v = "<version>" + version + "</version>"
+		}
+		return "<dependency><groupId>org.third</groupId><artifactId>" + artifact + "</artifactId>" + v + "</dependency>"
+	}
+	write(t, filepath.Join(repo, "pom.xml"), mavenPom("shop-parent", "pom", "<modules><module>api</module><module>worker</module></modules>"))
+	write(t, filepath.Join(repo, "api/pom.xml"), mavenPom("shop-api", "jar", "<dependencies>"+lib("web", "2.0")+lib("meta", "")+"</dependencies>"+boot))
+	write(t, filepath.Join(repo, "worker/pom.xml"), mavenPom("shop-worker", "jar", "<dependencies>"+lib("web", "5.1")+"</dependencies>"+boot))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "shop")
+	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n")
+
+	run := func() string {
+		if code, out, errOut := scanCLI(root, ws); code != 0 {
+			t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+		}
+		return readFile(t, ws, "map.json")
+	}
+	first := run()
+	var m struct {
+		Units []struct {
+			Key               string
+			ExternalLibraries []struct {
+				Name, Pin     string
+				PinUnresolved bool
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(first), &m); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, u := range m.Units {
+		for _, l := range u.ExternalLibraries {
+			pin := l.Pin
+			if l.PinUnresolved {
+				pin = "unresolved"
+			}
+			got[u.Key+" "+l.Name] = pin
+		}
+	}
+	want := map[string]string{
+		"acme/shop/api org.third:web": "2.0", "acme/shop/api org.third:meta": "unresolved", "acme/shop/worker org.third:web": "5.1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("external libraries %v, want %v", got, want)
+	}
+	if second := run(); first != second {
+		t.Error("a rescan of the unchanged fixture changed map.json")
 	}
 }
