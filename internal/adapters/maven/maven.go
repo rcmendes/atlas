@@ -138,7 +138,7 @@ func readPom(file string, raw []byte) (*module, error) {
 	dec := xml.NewDecoder(bytes.NewReader(dropEntityRefs(raw)))
 	m := &module{file: file, dir: strings.TrimSuffix(path.Dir(file), ".")}
 	var stack []string
-	var text []strings.Builder
+	var text []*strings.Builder
 	var dGroup, dArtifact, dVersion string
 	var pGroup, pArtifact string
 	var md managedDep
@@ -154,7 +154,7 @@ func readPom(file string, raw []byte) (*module, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			stack = append(stack, t.Name.Local)
-			text = append(text, strings.Builder{})
+			text = append(text, &strings.Builder{})
 			if len(stack) > maxPomDepth {
 				return nil, fmt.Errorf("nested deeper than the %d level cap", maxPomDepth)
 			}
