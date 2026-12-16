@@ -62,26 +62,37 @@
     const m = body.map || {};
     const units = (m.units || []).slice().sort((a, b) => a.displayName.localeCompare(b.displayName));
     const byKey = new Map(units.map((u) => [u.key, u]));
-    // users[k] are the Units a change in k reaches directly: callers, dependents, bundlers and Client libraries' users.
-    const users = new Map(units.map((u) => [u.key, new Set()]));
-    const reach = (from, to) => users.has(from) && users.get(from).add(to);
+    // Users are indexed by how they use a Unit: through Depends on or Bundles (build-time), through Calls (runtime),
+    // or as a Client library wrapping it.
+    const buildUsers = new Map(), callUsers = new Map(), wrappers = new Map();
+    const addUser = (index, of, user) => { if (byKey.has(of)) (index.get(of) || index.set(of, new Set()).get(of)).add(user); };
     for (const u of units) {
-      for (const c of u.calls || []) reach(c.to, u.key);
-      for (const d of u.dependsOn || []) reach(d.to, u.key);
-      for (const b of u.bundles || []) reach(b.to, u.key);
-      for (const w of u.wraps || []) reach(w.to, u.key);
-      for (const a of u.affectedBy || []) reach(a, u.key);
+      for (const d of u.dependsOn || []) addUser(buildUsers, d.to, u.key);
+      for (const b of u.bundles || []) addUser(buildUsers, b.to, u.key);
+      for (const c of u.calls || []) addUser(callUsers, c.to, u.key);
+      for (const w of u.wraps || []) addUser(wrappers, w.to, u.key);
     }
-    // impact is the transitive closure of users, each Unit tagged with whether it is a direct user.
+    // impact maps each Unit a change in key reaches to { kind, direct }. It follows Depends on and Bundles users
+    // transitively ('build'), then adds the direct Calls users of every Unit reached, one hop and no further ('runtime').
+    // Users are walked separately from providers. A Client library's users count as direct users of the Service unit
+    // it wraps. A Unit reached both ways is listed as 'build'. The result is cached per snapshot.
+    const impacts = new Map();
     const impact = (key) => {
-      const seen = new Map(), queue = [...(users.get(key) || [])].map((k) => [k, true]);
-      while (queue.length) {
-        const [k, direct] = queue.shift();
-        if (k === key || seen.has(k)) continue;
-        seen.set(k, direct);
-        for (const next of users.get(k) || []) queue.push([next, false]);
+      if (impacts.has(key)) return impacts.get(key);
+      const out = new Map(), seen = new Set([key]), reached = [key];
+      for (let i = 0; i < reached.length; i++) {
+        for (const n of buildUsers.get(reached[i]) || []) {
+          if (seen.has(n)) continue;
+          seen.add(n); reached.push(n); out.set(n, { kind: 'build', direct: reached[i] === key });
+        }
       }
-      return seen;
+      for (const k of reached) {
+        const users = [...(callUsers.get(k) || [])];
+        for (const lib of wrappers.get(k) || []) users.push(lib, ...(buildUsers.get(lib) || []), ...(callUsers.get(lib) || []));
+        for (const n of users) if (!seen.has(n)) { seen.add(n); out.set(n, { kind: 'runtime', direct: true }); }
+      }
+      impacts.set(key, out);
+      return out;
     };
     const callers = new Map(units.map((u) => [u.key, []]));
     for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
@@ -90,7 +101,6 @@
     const link = (a, b) => { if (a !== b && neighbours.has(a) && neighbours.has(b)) { neighbours.get(a).add(b); neighbours.get(b).add(a); } };
     for (const u of units) {
       for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) link(u.key, r.to);
-      for (const a of u.affectedBy || []) link(u.key, a);
     }
     // within returns the Units at most depth Relationship hops from key, key excluded.
     const within = (key, depth) => {
@@ -375,6 +385,16 @@
         h('ul', {}, g.rows.map(entryRow))))];
   }
 
+  // impactSections lists what a change reaches in two groups, so a rebuild risk reads apart from a runtime risk.
+  function impactSections(affects) {
+    const row = (kind) => ([k, e]) => h('li', { 'data-impact': kind, 'data-direct': String(e.direct) }, unitLink(k), e.direct ? '' : h('span', { class: 'chip inferred' }, 'indirect'), h('span', { class: 'chip ' + (kind === 'build' ? 'depends' : 'calls') }, kind === 'build' ? 'build-time' : 'runtime'));
+    const group = (kind, title, empty) => {
+      const rows = affects.filter(([, e]) => e.kind === kind);
+      return [h('section', {}, h('h3', {}, title), rows.length ? h('ul', {}, rows.map(row(kind))) : h('p', { class: 'sub' }, empty))];
+    };
+    return [...group('build', 'Impact: rebuild risk (Depends on, Bundles)', 'No Unit builds on this one.'), ...group('runtime', 'Impact: runtime risk (Calls, one hop)', 'No Unit calls this one or anything it reaches.')];
+  }
+
   function renderDrawer() {
     const d = $('drawer'), s = state.snap, u = s && s.byKey.get(state.selected);
     const changed = d.hidden === !!u;
@@ -410,7 +430,7 @@
       ...section('Bundles', (u.bundles || []).map((x) => unitLink(x.to))),
       ...section('Client library of', (u.wraps || []).map((x) => [unitLink(x.to), prov(x.provenance)])),
       ...section('Wrapped by', (u.wrappedBy || []).map(unitLink)),
-      ...section('Impact: a change here reaches', affects.map(([k, direct]) => [unitLink(k), direct ? '' : h('span', { class: 'chip inferred' }, 'indirect')]), 'No other Unit uses this one.'),
+      ...impactSections(affects),
       ...section('Components', (u.components || []).map((c) => [c.displayName, h('span', { class: 'sub' }, '  ' + c.path)])),
       ...section('Interfaces', (u.interfaces || []).map((i) => [`${i.kind}: ${i.name}`, prov(i.provenance)])),
       ...entryPointGroups(u),
