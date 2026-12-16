@@ -147,7 +147,7 @@ func TestShowImpactSeparatesBuildTimeFromRuntimeInBrowser(t *testing.T) {
 	ctx := impactPage(t, impactMap(t))
 	showImpact(ctx, t, "Lib 0")
 
-	const build, runtime = "Impact: rebuild risk (Depends on, Bundles)", "Impact: runtime risk (Calls, one hop)"
+	const build, runtime = "Impact: rebuild risk (Depends on, Bundles)", "Impact: runtime risk (Calls, Publishes / Consumes, one hop)"
 	want := []impactEntry{
 		{"Cycle X", "runtime", "true", runtime}, // calls Lib 2, which is reached; Cycle Y and Z are two hops away
 		{"Lib 1", "build", "true", build},
@@ -165,7 +165,7 @@ func TestShowImpactTreatsClientLibraryUsersAsUsersOfTheServiceInBrowser(t *testi
 	showImpact(ctx, t, "Ledger Svc")
 
 	// Wrapper wraps Ledger Svc and Shell depends on Wrapper, so both are direct users of the Service unit.
-	const runtime = "Impact: runtime risk (Calls, one hop)"
+	const runtime = "Impact: runtime risk (Calls, Publishes / Consumes, one hop)"
 	want := []impactEntry{
 		{"Shell", "runtime", "true", runtime},
 		{"Wrapper", "runtime", "true", runtime},
@@ -179,6 +179,20 @@ func TestShowImpactTreatsClientLibraryUsersAsUsersOfTheServiceInBrowser(t *testi
 type unitSpec struct {
 	name, kind                       string
 	dependsOn, bundles, calls, wraps []string
+	topics                           []topicSpec
+}
+
+// topicSpec is a Publishes / Consumes entry; an empty direction is a Topic named by deployment config only.
+type topicSpec struct{ name, direction string }
+
+func publishes(topics ...string) []topicSpec { return topicSpecs("publishes", topics) }
+func consumes(topics ...string) []topicSpec  { return topicSpecs("consumes", topics) }
+func topicSpecs(direction string, topics []string) []topicSpec {
+	out := make([]topicSpec, 0, len(topics))
+	for _, n := range topics {
+		out = append(out, topicSpec{n, direction})
+	}
+	return out
 }
 
 // specMap returns a Map holding specs, every Unit in one Repository.
@@ -211,6 +225,17 @@ func specMap(t *testing.T, specs ...unitSpec) []byte {
 		if len(s.wraps) > 0 {
 			u["wraps"] = edges(s.wraps, map[string]any{"provenance": "Extracted"})
 		}
+		var topics []map[string]any
+		for _, tp := range s.topics {
+			e := map[string]any{"name": tp.name, "provenance": "Inferred"}
+			if tp.direction != "" {
+				e["direction"], e["joinKey"] = tp.direction, "topic"
+			}
+			topics = append(topics, e)
+		}
+		if topics != nil {
+			u["publishesConsumes"] = topics
+		}
 		units = append(units, u)
 	}
 	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/spec"}}, "units": units})
@@ -223,7 +248,7 @@ func specMap(t *testing.T, specs ...unitSpec) []byte {
 // The two groups the drawer lists the impact in.
 const (
 	impactBuildGroup   = "Impact: rebuild risk (Depends on, Bundles)"
-	impactRuntimeGroup = "Impact: runtime risk (Calls, one hop)"
+	impactRuntimeGroup = "Impact: runtime risk (Calls, Publishes / Consumes, one hop)"
 )
 
 func TestShowImpactDoesNotListASiblingProviderInBrowser(t *testing.T) {
@@ -344,5 +369,114 @@ func TestShowImpactStaysResponsiveWithAFewHundredUnitsInBrowser(t *testing.T) {
 	}
 	if got, err := chromedp.Run(ctx, chromedp.Evaluate[int](`1 + 1`)); err != nil || got != 2 {
 		t.Errorf("page unresponsive after drawing the impact: got %d, err %v", got, err)
+	}
+}
+
+func TestShowImpactAddsConsumersOfAReachedUnitsTopicsOneHopInBrowser(t *testing.T) {
+	// Lib is reached by its build-time user Pub, which publishes T. Sub consumes T and publishes U, which Far consumes.
+	// Upstream publishes S, which Pub consumes: providers are not walked backwards.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Lib", kind: "Library"},
+		unitSpec{name: "Pub", kind: "Service", dependsOn: []string{"Lib"}, topics: append(publishes("T"), consumes("S")...)},
+		unitSpec{name: "Sub", kind: "Service", topics: append(consumes("T"), publishes("U")...)},
+		unitSpec{name: "Far", kind: "Service", topics: consumes("U")},
+		unitSpec{name: "Upstream", kind: "Service", topics: publishes("S")},
+	))
+	showImpact(ctx, t, "Lib")
+
+	want := []impactEntry{
+		{"Pub", "build", "true", impactBuildGroup},
+		{"Sub", "runtime", "true", impactRuntimeGroup},
+	}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of Lib = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactListsConsumersOfTheSelectedUnitsOwnTopicsInBrowser(t *testing.T) {
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Pub", kind: "Service", topics: publishes("T")},
+		unitSpec{name: "Sub", kind: "Service", topics: consumes("T")},
+		unitSpec{name: "Other Pub", kind: "Service", topics: publishes("T")},
+	))
+	showImpact(ctx, t, "Pub")
+
+	want := []impactEntry{{"Sub", "runtime", "true", impactRuntimeGroup}}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of Pub = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactIgnoresTopicsWithoutADirectionInBrowser(t *testing.T) {
+	// A Topic named only by deployment config says nothing about who publishes and who consumes.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Pub", kind: "Service", topics: []topicSpec{{"T", ""}}},
+		unitSpec{name: "Sub", kind: "Service", topics: []topicSpec{{"T", ""}}},
+		unitSpec{name: "Dir Sub", kind: "Service", topics: consumes("T")},
+	))
+	showImpact(ctx, t, "Pub")
+
+	if got := impactEntries(ctx, t); len(got) != 0 {
+		t.Errorf("impact of Pub = %+v, want none", got)
+	}
+}
+
+func TestShowImpactListsATopicConsumerReachedBuildTimeOnceAsBuildInBrowser(t *testing.T) {
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Base", kind: "Library"},
+		unitSpec{name: "Pub", kind: "Service", dependsOn: []string{"Base"}, topics: publishes("T")},
+		unitSpec{name: "Sub", kind: "Service", dependsOn: []string{"Base"}, topics: consumes("T")},
+	))
+	showImpact(ctx, t, "Base")
+
+	want := []impactEntry{
+		{"Pub", "build", "true", impactBuildGroup},
+		{"Sub", "build", "true", impactBuildGroup},
+	}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of Base = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactDoesNotTreatAnUndirectedTopicEntryAsAConsumerInBrowser(t *testing.T) {
+	// Cfg names T in deployment config only; it is no consumer of what Pub publishes.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Pub", kind: "Service", topics: publishes("T")},
+		unitSpec{name: "Cfg", kind: "Service", topics: []topicSpec{{"T", ""}}},
+	))
+	showImpact(ctx, t, "Pub")
+
+	if got := impactEntries(ctx, t); len(got) != 0 {
+		t.Errorf("impact of Pub = %+v, want none", got)
+	}
+}
+
+func TestShowImpactDoesNotFollowACallsUsersTopicsInBrowser(t *testing.T) {
+	// B calls A (runtime, one hop) and publishes T; C consumes T, which is a second runtime hop.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "A", kind: "Service"},
+		unitSpec{name: "B", kind: "Service", calls: []string{"A"}, topics: publishes("T")},
+		unitSpec{name: "C", kind: "Service", topics: consumes("T")},
+	))
+	showImpact(ctx, t, "A")
+
+	want := []impactEntry{{"B", "runtime", "true", impactRuntimeGroup}}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of A = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactDoesNotFollowATopicConsumersCallsUsersInBrowser(t *testing.T) {
+	// C consumes what A publishes (one hop); D calls C, which is a second runtime hop.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "A", kind: "Service", topics: publishes("T")},
+		unitSpec{name: "C", kind: "Service", topics: consumes("T")},
+		unitSpec{name: "D", kind: "Service", calls: []string{"C"}},
+	))
+	showImpact(ctx, t, "A")
+
+	want := []impactEntry{{"C", "runtime", "true", impactRuntimeGroup}}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of A = %+v, want %+v", got, want)
 	}
 }

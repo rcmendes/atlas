@@ -64,16 +64,23 @@
     const byKey = new Map(units.map((u) => [u.key, u]));
     // Users are indexed by how they use a Unit: through Depends on or Bundles (build-time), through Calls (runtime),
     // or as a Client library wrapping it.
-    const buildUsers = new Map(), callUsers = new Map(), wrappers = new Map();
+    // Directed Publishes / Consumes entries index the consumers of each Topic and the Topics each Unit publishes;
+    // an entry without a direction says nothing about who sends and who receives, so it is left out.
+    const buildUsers = new Map(), callUsers = new Map(), wrappers = new Map(), topicConsumers = new Map(), topicsPublished = new Map();
     const addUser = (index, of, user) => { if (byKey.has(of)) (index.get(of) || index.set(of, new Set()).get(of)).add(user); };
     for (const u of units) {
       for (const d of u.dependsOn || []) addUser(buildUsers, d.to, u.key);
       for (const b of u.bundles || []) addUser(buildUsers, b.to, u.key);
       for (const c of u.calls || []) addUser(callUsers, c.to, u.key);
       for (const w of u.wraps || []) addUser(wrappers, w.to, u.key);
+      for (const t of u.publishesConsumes || []) {
+        if (t.direction === 'consumes') (topicConsumers.get(t.name) || topicConsumers.set(t.name, new Set()).get(t.name)).add(u.key);
+        else if (t.direction === 'publishes') (topicsPublished.get(u.key) || topicsPublished.set(u.key, new Set()).get(u.key)).add(t.name);
+      }
     }
     // impact maps each Unit a change in key reaches to { kind, direct }. It follows Depends on and Bundles users
-    // transitively ('build'), then adds the direct Calls users of every Unit reached, one hop and no further ('runtime').
+    // transitively ('build'), then adds the direct Calls users and the consumers of the Topics it publishes (Publishes / Consumes) of every Unit reached,
+    // one hop and no further ('runtime'). Publishers a Unit consumes from are never walked backwards.
     // Users are walked separately from providers. A Client library's users count as direct users of the Service unit
     // it wraps. A Unit reached both ways is listed as 'build'. The result is cached per snapshot.
     const impacts = new Map();
@@ -88,6 +95,7 @@
       }
       for (const k of reached) {
         const users = [...(callUsers.get(k) || [])];
+        for (const t of topicsPublished.get(k) || []) users.push(...(topicConsumers.get(t) || []));
         for (const lib of wrappers.get(k) || []) users.push(lib, ...(buildUsers.get(lib) || []), ...(callUsers.get(lib) || []));
         for (const n of users) if (!seen.has(n)) { seen.add(n); out.set(n, { kind: 'runtime', direct: true }); }
       }
@@ -407,7 +415,7 @@
       const rows = affects.filter(([, e]) => e.kind === kind);
       return [h('section', {}, h('h3', {}, title), rows.length ? h('ul', {}, rows.map(row(kind))) : h('p', { class: 'sub' }, empty))];
     };
-    return [...group('build', 'Impact: rebuild risk (Depends on, Bundles)', 'No Unit builds on this one.'), ...group('runtime', 'Impact: runtime risk (Calls, one hop)', 'No Unit calls this one or anything it reaches.')];
+    return [...group('build', 'Impact: rebuild risk (Depends on, Bundles)', 'No Unit builds on this one.'), ...group('runtime', 'Impact: runtime risk (Calls, Publishes / Consumes, one hop)', 'No Unit calls this one or consumes what it publishes, nor anything it reaches.')];
   }
 
   function renderDrawer() {
