@@ -48,6 +48,10 @@ CGO_ENABLED=0 go build ./cmd/atlas                    # from a checkout
 
 `go install` compiles from source on every machine; the release binaries are the fast path and are what CI should use.
 
+Today the atlas binary contains no source parser, `scripts/build-release.sh` sets no build tags, and the build needs no C compiler.
+
+Future work: the JVM messaging Extractor will need a Java parser. The spike (docs/spikes/jvm-parser-build.md) chose ANTLR, behind a small parser interface, but the ANTLR build has not been generated or measured yet, so its effect on the build, the binary size and the release matrix is unknown. Until it is measured, treat the build commands above as the only supported ones. When the Extractor ships, this section will be updated with whatever build step the chosen parser needs. This choice supersedes the go-tree-sitter/cgo Consequences in ADR-0005; the update to that ADR is pending follow-on work.
+
 ## Cutting a release
 
 ```bash
