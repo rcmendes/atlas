@@ -408,6 +408,22 @@
         h('ul', {}, g.rows.map(entryRow))))];
   }
 
+  // libraryGroups groups External libraries by Maven group (the name before the colon); names without a colon stay ungrouped.
+  function libraryGroups(libs) {
+    const groups = new Map(), ungrouped = [];
+    const pinned = (name, l) => name + (l.pin ? ' @ ' + l.pin : '');
+    for (const l of libs) {
+      const i = l.name.indexOf(':');
+      if (i <= 0) { ungrouped.push(h('li', {}, pinned(l.name, l))); continue; }
+      const g = l.name.slice(0, i);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(h('li', {}, pinned(l.name.slice(i + 1), l)));
+    }
+    return [...[...groups].map(([g, rows]) =>
+      h('details', { class: 'lib-group' }, h('summary', {}, h('span', { class: 'lib-group-name' }, g), h('span', { class: 'ep-count' }, String(rows.length))), h('ul', {}, rows))),
+      ...(ungrouped.length ? [h('div', { class: 'lib-ungrouped' }, h('h3', {}, 'Ungrouped'), h('ul', {}, ungrouped))] : [])];
+  }
+
   // impactSections lists what a change reaches in two groups, so a rebuild risk reads apart from a runtime risk.
   function impactSections(affects) {
     const row = (kind) => ([k, e]) => h('li', { 'data-impact': kind, 'data-direct': String(e.direct) }, unitLink(k), e.direct ? '' : h('span', { class: 'chip inferred' }, 'indirect'), h('span', { class: 'chip ' + (kind === 'build' ? 'depends' : 'calls') }, kind === 'build' ? 'build-time' : 'runtime'));
@@ -462,7 +478,7 @@
       ...section('Shares a data store', (u.sharesDataStore || []).map((x) => [x.name + ' with ', ...(x.with || []).map((k) => [unitLink(k), ' '])])),
       ...section('Topics', (u.publishesConsumes || []).map((x) => [x.name, prov(x.provenance)])),
       ...section('External systems', (u.externalSystems || []).map((x) => [x.name, h('span', { class: 'sub' }, '  ' + (x.via || []).join(', ')), prov(x.provenance)])),
-      (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), h('ul', {}, u.externalLibraries.map((l) => h('li', {}, l.name + (l.pin ? ' @ ' + l.pin : ''))))) : null,
+      (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), ...libraryGroups(u.externalLibraries)) : null,
       (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map(requirementRow))) : null].filter(Boolean));
   }
 
