@@ -18,7 +18,7 @@
   const state = {
     snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
     edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
-    placed: new Set(), revealDepth: 1, expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
+    placed: new Set(), revealDepth: 1, followDir: 'both', expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
   };
   let cy = null;
 
@@ -96,23 +96,33 @@
     };
     const callers = new Map(units.map((u) => [u.key, []]));
     for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
-    // neighbours[k] are the Units one Relationship away from k, whichever way it points.
-    const neighbours = new Map(units.map((u) => [u.key, new Set()]));
-    const link = (a, b) => { if (a !== b && neighbours.has(a) && neighbours.has(b)) { neighbours.get(a).add(b); neighbours.get(b).add(a); } };
+    // providers[k] are the Units k uses and users[k] the Units that use k, through any Relationship.
+    const providers = new Map(units.map((u) => [u.key, new Set()])), users = new Map(units.map((u) => [u.key, new Set()]));
     for (const u of units) {
-      for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) link(u.key, r.to);
+      for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) {
+        if (r.to === u.key || !byKey.has(r.to)) continue;
+        providers.get(u.key).add(r.to); users.get(r.to).add(u.key);
+      }
     }
-    // within returns the Units at most depth Relationship hops from key, key excluded.
-    const within = (key, depth) => {
+    // follow returns the Units at most depth hops from key in one direction, key excluded.
+    const follow = (key, depth, index) => {
       const seen = new Set([key]);
       let frontier = [key];
       for (let hop = 0; hop < depth && frontier.length; hop++) {
         const next = [];
-        for (const k of frontier) for (const n of neighbours.get(k) || []) if (!seen.has(n)) { seen.add(n); next.push(n); }
+        for (const k of frontier) for (const n of index.get(k) || []) if (!seen.has(n)) { seen.add(n); next.push(n); }
         frontier = next;
       }
       seen.delete(key);
       return seen;
+    };
+    // within returns the Units at most depth hops from key, key excluded: the Units that use it ('users'), the Units
+    // it uses ('providers'), or both walked separately and joined ('both').
+    const within = (key, depth, dir) => {
+      const out = new Set();
+      if (dir !== 'providers') for (const k of follow(key, depth, users)) out.add(k);
+      if (dir !== 'users') for (const k of follow(key, depth, providers)) out.add(k);
+      return out;
     };
     return { ws: body.workspace || {}, units, byKey, impact, callers, within, repos: m.repositories || [] };
   }
@@ -157,19 +167,24 @@
     state.placed.add(key); state.selected = key;
     $('q').value = ''; state.layoutKey = ''; render();
   }
-  // expand places the Units within depth Relationship hops of a placed Unit; Units already placed stay as they are.
-  function expand(key, depth) {
-    for (const k of state.snap.within(key, depth)) state.placed.add(k);
-    state.revealDepth = depth; state.layoutKey = ''; render();
+  // expand places the Units within depth hops of a placed Unit, following dir (users, providers or both); Units already placed stay as they are.
+  function expand(key, depth, dir) {
+    for (const k of state.snap.within(key, depth, dir)) state.placed.add(k);
+    state.revealDepth = depth; state.followDir = dir; state.layoutKey = ''; render();
   }
   const REVEAL_DEPTHS = [1, 2, 3, 4, 5];
-  // revealControls is the depth choice and the Expand button; it applies to a placed Unit on the graph.
+  const FOLLOW_DIRS = [['users', 'Users'], ['providers', 'Providers'], ['both', 'Both']];
+  // revealControls is the depth and Follow choices and the Expand button; they apply to a placed Unit on the graph.
+  // The Follow choice is read when Expand is clicked, so it applies to the next expansion only.
   function revealControls(u) {
     if (state.view !== 'graph' || !state.placed.has(u.key)) return null;
     const depth = h('select', { id: 'reveal-depth', 'aria-label': 'Reveal depth' }, REVEAL_DEPTHS.map((n) => h('option', { value: String(n) }, String(n))));
     depth.value = String(state.revealDepth);
+    const dir = h('select', { id: 'follow-direction', 'aria-label': 'Follow' }, FOLLOW_DIRS.map(([v, label]) => h('option', { value: v }, label)));
+    dir.value = state.followDir;
     return h('span', { class: 'reveal' }, h('label', { for: 'reveal-depth' }, 'Reveal depth '), depth,
-      h('button', { id: 'expand', class: 'btn', onclick: () => expand(u.key, Number(depth.value)) }, 'Expand'));
+      h('label', { for: 'follow-direction' }, ' Follow '), dir,
+      h('button', { id: 'expand', class: 'btn', onclick: () => expand(u.key, Number(depth.value), dir.value) }, 'Expand'));
   }
   // renderPlacement draws the graph's search results and the list of placed Units.
   function renderPlacement(s) {
