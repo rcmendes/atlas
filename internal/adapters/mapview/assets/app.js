@@ -252,9 +252,37 @@
     }), h('span', { class: 'note' }, 'Solid: Extracted · Dashed: Inferred · Orange border: conflicts or unresolved uses · Double-click a Unit to show its Components'));
   }
 
+  // callInterfaces are the Interfaces the Map records for a Call: the provider Interfaces the caller's pinned contracts name.
+  // A Call with none recorded has no Interface to list.
+  function callInterfaces(u, call) {
+    const provided = (state.snap.byKey.get(call.to) || {}).interfaces || [];
+    const names = [...new Set((u.pinnedContracts || []).filter((p) => p.to === call.to && p.interface).map((p) => p.interface))];
+    return names.map((name) => ({ kind: (provided.find((i) => i.name === name) || {}).kind || '', name, direction: '' }));
+  }
+  // topicInterface is the Interface a Publishes / Consumes entry joined on: its Message type, or the Topic where none is named.
+  // Only an entry whose join key names something other than the Topic was joined on a Message type.
+  const topicInterface = (t) => ({ kind: t.joinKey && t.joinKey !== 'topic' ? 'Message type' : 'Topic', name: t.name, direction: t.direction || '' });
+
+  // ---- edge tooltip ----
+  const EDGE_TITLES = { topic: 'Publishes / Consumes' };
+  const edgeTitle = (type) => EDGE_TITLES[type] || (EDGES.find((e) => e.id === type) || { label: type }).label;
+  function hideEdgeTip() { $('edge-tip').hidden = true; }
+  // showEdgeTip lists the Interfaces behind an edge, each with its direction when the Map records one; an edge with none shows its label only.
+  function showEdgeTip(edge, at) {
+    const tip = $('edge-tip'), ifaces = edge.data('ifaces') || [];
+    tip.replaceChildren(h('strong', { class: 'tip-title' }, edgeTitle(edge.data('type'))),
+      ifaces.length ? h('ul', {}, ifaces.map((i) => h('li', { 'data-kind': i.kind, 'data-name': i.name, 'data-direction': i.direction },
+        i.direction ? h('span', { class: 'chip ' + (i.direction === 'publishes' ? 'depends' : 'calls') }, i.direction) : null,
+        (i.kind ? i.kind + ': ' : '') + i.name))) : null);
+    tip.style.left = Math.round(at.x + 14) + 'px';
+    tip.style.top = Math.round(at.y + 14) + 'px';
+    tip.hidden = false;
+  }
+
   function elements(units) {
     const els = [], on = state.edgeOn, keys = new Set(units.map((u) => u.key)), extra = new Set();
-    const edge = (src, dst, type, label, prov, id) => els.push({ data: { id: `${type}:${src}>${dst}:${id || label || ''}`, source: src, target: dst, type, label: label || '', inferred: prov === 'Inferred' } });
+    // ifaces are the Interfaces the Map records behind the edge, for its hover tooltip.
+    const edge = (src, dst, type, label, prov, id, ifaces) => els.push({ data: { id: `${type}:${src}>${dst}:${id || label || ''}`, source: src, target: dst, type, label: label || '', inferred: prov === 'Inferred', ifaces: ifaces || [] } });
     const node = (id, label, cls, parent) => { if (!extra.has(id)) { extra.add(id); els.push({ data: { id, label, parent }, classes: cls }); } };
     for (const r of new Set(units.map((u) => u.repository))) els.push({ data: { id: 'r:' + r, label: r }, classes: 'repo' });
     for (const u of units) {
@@ -263,12 +291,12 @@
     }
     for (const u of units) {
       const from = 'u:' + u.key;
-      if (on.calls) for (const c of u.calls || []) keys.has(c.to) && edge(from, 'u:' + c.to, 'calls', c.via, c.provenance);
+      if (on.calls) for (const c of u.calls || []) keys.has(c.to) && edge(from, 'u:' + c.to, 'calls', c.via, c.provenance, '', callInterfaces(u, c));
       if (on.depends) for (const d of u.dependsOn || []) keys.has(d.to) && edge(from, 'u:' + d.to, 'depends', d.pin, 'Extracted');
       if (on.bundles) for (const b of u.bundles || []) keys.has(b.to) && edge(from, 'u:' + b.to, 'bundles', '', b.provenance || 'Extracted');
       if (on.wraps) for (const w of u.wraps || []) keys.has(w.to) && edge(from, 'u:' + w.to, 'wraps', '', w.provenance);
       if (on.data) for (const d of u.dataStores || []) { node('s:' + d.name, d.name, 'store'); edge(from, 's:' + d.name, 'data', '', d.provenance); }
-      if (on.topic) for (const t of u.publishesConsumes || []) { node('t:' + t.name, t.name, 'topic'); edge(from, 't:' + t.name, 'topic', '', t.provenance); }
+      if (on.topic) for (const t of u.publishesConsumes || []) { node('t:' + t.name, t.name, 'topic'); edge(from, 't:' + t.name, 'topic', '', t.provenance, t.direction || '', [topicInterface(t)]); }
       if (on.external) for (const x of u.externalSystems || []) { node('x:' + x.name, x.name, 'external'); edge(from, 'x:' + x.name, 'external', '', x.provenance); }
     }
     return els;
@@ -312,6 +340,9 @@
       }).observe($('cy'));
       cy.on('tap', 'node', (ev) => { const u = ev.target.data('unit'); if (u) { state.selected = u; renderDrawer(); markSelected(); } });
       cy.on('dbltap', 'node.unit', (ev) => { const k = ev.target.data('unit'); state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); });
+      cy.on('mouseover', 'edge', (ev) => showEdgeTip(ev.target, ev.renderedPosition));
+      cy.on('mousemove', 'edge', (ev) => showEdgeTip(ev.target, ev.renderedPosition));
+      cy.on('mouseout', 'edge', hideEdgeTip);
       cy.on('tap', (ev) => { if (ev.target === cy) { state.selected = null; renderDrawer(); markSelected(); } });
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { state.layoutKey = ''; render(); });
     }
@@ -321,6 +352,7 @@
     cy.style(style());
     if (key !== state.layoutKey) {
       state.layoutKey = key;
+      hideEdgeTip();
       cy.elements().remove();
       cy.add(els);
       const layout = cy.layout({ name: 'fcose', animate: false, randomize: true, quality: 'default', nodeSeparation: 90, idealEdgeLength: 150, nodeRepulsion: 9000, packComponents: true, padding: 40 });
