@@ -32,7 +32,7 @@ var afterLeaseCheck = func() {}
 // results of finished Work items only when the Workspace settings are unchanged; failed and in-flight
 // items go back to pending either way.
 //
-// Lock order: the Lease check and the journal save run under the enrich-journal lock (deps.WithJournalLock),
+// Lock order: the Enrichment activity check and the journal save run under the enrich-journal lock (deps.WithJournalLock),
 // the lock Enrichment's claim also takes, so a claim and a starting scan cannot both proceed: whichever
 // takes the lock second sees the other's journal. The scan takes no other lock inside it.
 func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*scanJournal, error) {
@@ -54,13 +54,13 @@ func startJournal(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*s
 }
 
 func startJournalLocked(wsDir string, cfg core.Workspace, deps Deps, opts Options) (*scanJournal, error) {
-	if deps.LeaseHeld != nil {
-		held, err := deps.LeaseHeld(wsDir)
+	if deps.EnrichmentActive != nil {
+		holder, err := deps.EnrichmentActive(wsDir)
 		if err != nil {
-			return nil, fmt.Errorf("check for agent leases: %w", err)
+			return nil, fmt.Errorf("check for a running Enrichment: %w", err)
 		}
-		if held {
-			return nil, errors.New("an agent holds an unexpired lease on a Unit of an Enrichment run of this Workspace: wait for the agents to finish, or for the lease to expire, before scanning")
+		if holder != "" {
+			return nil, fmt.Errorf("an Enrichment run of this Workspace is active (%s): wait for it to finish, or for its leases to expire, before scanning", holder)
 		}
 	}
 	afterLeaseCheck()
@@ -212,7 +212,7 @@ func (s *scanJournal) interrupt() error {
 // Problem as the reason. A Retryable failure (a busy Repository, a git lock or transient IO error, a
 // rate-limited call) was already tried up to 3 times by the caller; if it outlasted them, extractErr is
 // that error and the item is Failed with it, and the run goes on with the other Repositories. Any other
-// extractErr is a permanent extraction error: the item is Failed and the caller stops the run.
+// extractErr is a permanent extraction error: the item is Failed at once and the run goes on with the others.
 // attempts is how many times the Repository was tried in this run.
 func (s *scanJournal) record(name domain.RepositoryName, res RepositoryScan, attempts int, extractErr error) error {
 	s.mu.Lock()

@@ -3,6 +3,7 @@ package enrich
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/rcmendes/atlas/internal/core"
@@ -42,6 +43,9 @@ func startJournalLocked(ws string, m mapwriter.Map, names []string, opts Options
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseDuringScan(ws, "starting an Enrichment run"); err != nil {
+		return nil, err
+	}
 	j := runjournal.New(path, journalKind, ws, names)
 	old, readErr := runjournal.Read(path)
 	afterJournalRead()
@@ -72,6 +76,41 @@ func startJournalLocked(ws string, m mapwriter.Map, names []string, opts Options
 		return nil, fmt.Errorf("save Run journal: %w", err)
 	}
 	return j, nil
+}
+
+// discardWithoutProvider is --fresh for a user with no provider (no API key, as in Agent mode): it only
+// discards the Run journal, under the enrich-journal lock and refusing while a run is active, and says so.
+// Nothing is run, so the missing provider is reported on stderr rather than as a failure; when there was no
+// journal to discard, the provider error stands.
+func discardWithoutProvider(ws string, providerErr error, stderr io.Writer) error {
+	discarded := false
+	err := WithJournalLock(ws, func() error {
+		path, err := runjournal.Path(ws, journalKind)
+		if err != nil {
+			return err
+		}
+		old, readErr := runjournal.Read(path)
+		if errors.Is(readErr, os.ErrNotExist) {
+			return nil
+		}
+		// An unreadable journal is discarded too: --fresh is how a user gets rid of it.
+		if readErr == nil && old.Active() {
+			return fmt.Errorf("another Enrichment run of this Workspace is running (%s, %s): wait for it to finish", old.Holder(), old.Summary())
+		}
+		if err := runjournal.New(path, journalKind, ws, nil).Remove(); err != nil {
+			return fmt.Errorf("discard the Run journal: %w", err)
+		}
+		discarded = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !discarded {
+		return providerErr
+	}
+	fmt.Fprintf(stderr, "discarded the Run journal of the unfinished Enrichment run; no new run was started: %v\n", providerErr)
+	return nil
 }
 
 // unitsStillInMap keeps the Work items whose Unit is still in the Map and does not state its profile in a
@@ -111,10 +150,8 @@ func queuedUnit(m mapwriter.Map, name string) (pendingUnit, bool) {
 	return pendingUnit{}, false
 }
 
-// errJournalTakenOver is returned when the Run journal on disk is no longer the API run's own.
-func errJournalTakenOver(j *runjournal.Journal) error {
-	return fmt.Errorf("the Run journal %s was taken over by an agent run while this Enrichment run was going: stopping so its Leases are kept", j.Holder())
-}
+// errTakenOver is returned when the Run journal on disk is no longer the API run's own.
+var errTakenOver = errors.New("the Run journal was taken over by an agent run while this Enrichment run was going: stopping so its Leases are kept")
 
 // updateJournal runs one journal update of the API run under the enrich-journal lock: it re-reads the
 // journal on disk first and refuses to write over one an agent run has taken (Agent mode), so a concurrent
@@ -131,7 +168,7 @@ func updateJournal(ws string, j *runjournal.Journal, save func() error) error {
 		case err != nil:
 			return err
 		case disk.Agent:
-			return errJournalTakenOver(disk)
+			return errTakenOver
 		}
 		return save()
 	})

@@ -19,9 +19,22 @@ import (
 
 // journalLock names the lock that makes every read-modify-write of the Enrichment Run journal take turns
 // across processes: agent claim, apply and fail, the API run's journal updates, and a scan's start (its
-// Lease check and its own journal save). Lock order: enrich-journal first, then enrich-map (the Map lock,
-// taken inside by apply), never the reverse; nothing takes enrich-journal while holding enrich-map.
+// Enrichment-activity check and its own journal save; an API run's start also checks for a running scan, and so
+// does an apply). Lock order: enrich-journal first, then enrich-map (the Map lock, taken inside by apply),
+// never the reverse; nothing takes enrich-journal while holding enrich-map. A scan takes enrich-map alone,
+// around its Map write, after it has released enrich-journal.
 const journalLock = "enrich-journal"
+
+// mapLock names the lock that makes every write of the Map by Enrichment (an apply) and by a scan take turns.
+const mapLock = "enrich-map"
+
+// WithMapLock runs fn holding the Map lock of the Workspace in ws: the lock an apply takes around its
+// read-modify-write of the Map. A scan takes it around its Map write, so the two can never interleave.
+// Lock order: enrich-journal first, then enrich-map; a caller of WithMapLock must not take enrich-journal
+// inside fn.
+func WithMapLock(ws string, fn func() error) error {
+	return runjournal.WithLock(ws, mapLock, fn)
+}
 
 // WithJournalLock runs fn holding the Enrichment journal lock of the Workspace in ws. A scan uses it to
 // make its Lease check and its journal save one step against a concurrent claim.
@@ -45,6 +58,19 @@ func scanActive(ws string) (*runjournal.Journal, bool, error) {
 	return j, j.Active(), nil
 }
 
+// refuseDuringScan is the error for something that writes the Map while a scan of the Workspace is running,
+// or nil. Callers hold the enrich-journal lock, which is the lock a starting scan takes to check for them.
+func refuseDuringScan(ws, doing string) error {
+	sj, active, err := scanActive(ws)
+	if err != nil {
+		return err
+	}
+	if active {
+		return fmt.Errorf("a scan of this Workspace is running (%s, %s): wait for it to finish before %s", sj.Holder(), sj.Summary(), doing)
+	}
+	return nil
+}
+
 // defaultLease is how long a claim holds a Unit when the caller names no length.
 const defaultLease = 30 * time.Minute
 
@@ -54,6 +80,12 @@ type AgentOptions struct {
 	Lease time.Duration
 	Retry retry.Policy
 	Now   func() time.Time
+	// Selection widens what claim queues, beyond missing and stale Unit profiles, to every Unit (All) or the
+	// named ones (Units). It applies only when claim creates the agent Run journal.
+	Selection Selection
+	// RetryFailed makes claim put the Units that failed for good in the agent Run journal back in the queue,
+	// with their attempts counted afresh. Without it a failed Unit stays failed, so a claim loop ends.
+	RetryFailed bool
 }
 
 func (o AgentOptions) now() time.Time {
@@ -82,10 +114,8 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if !ok {
 		return ErrNoMap
 	}
-	if sj, active, err := scanActive(ws); err != nil {
+	if err := refuseDuringScan(ws, "claiming a Unit"); err != nil {
 		return err
-	} else if active {
-		return fmt.Errorf("a scan of this Workspace is running (%s, %s): wait for it to finish before claiming a Unit", sj.Holder(), sj.Summary())
 	}
 	now := opts.now()
 	lease := opts.Lease
@@ -96,11 +126,13 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if err != nil {
 		return err
 	}
-	pending, err := pendingUnits(m, Selection{})
+	selected := opts.Selection.All || len(opts.Selection.Units) > 0
+	pending, err := pendingUnits(m, opts.Selection)
 	if err != nil {
 		return err
 	}
 	j, err := runjournal.Read(path)
+	created := false
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if len(pending) == 0 {
@@ -108,6 +140,7 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 		}
 		j = runjournal.New(path, journalKind, ws, nil)
 		j.Agent = true
+		created = true
 	case err != nil:
 		return fmt.Errorf("%w; run atlas enrich --fresh to discard it", err)
 	case !j.Agent:
@@ -118,7 +151,13 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	case j.ProcessRunning():
 		return fmt.Errorf("another Enrichment run of this Workspace is running (%s, %s): wait for it to finish", j.Holder(), j.Summary())
 	}
+	if selected && !created {
+		return fmt.Errorf("--all and --unit choose Units only when a run starts, and an agent Run journal already exists for this Workspace (%s): finish it with atlas enrich claim, or discard it with atlas enrich --fresh and claim again", j.Summary())
+	}
 	j.ExpireLeases(now)
+	if opts.RetryFailed {
+		retryFailedUnits(j)
+	}
 	j.Items = unitsStillInMap(j.Items, m)
 	queued := map[string]bool{}
 	for _, it := range j.Items {
@@ -157,7 +196,22 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if err := j.Save(); err != nil {
 		return fmt.Errorf("save Run journal: %w", err)
 	}
-	return emitClaim(stdout, stderr, nil, nil, nil, failed, "no Unit pending: "+waiting(j))
+	msg := "no Unit pending: " + waiting(j)
+	if len(failed) > 0 {
+		msg += "; atlas enrich claim --retry-failed puts the failed Units back in the queue"
+	}
+	return emitClaim(stdout, stderr, nil, nil, nil, failed, msg)
+}
+
+// retryFailedUnits puts the failed Work items of an agent Run journal back in the queue with their attempts
+// counted afresh, so a Unit that failed for good gets the full retry policy again.
+func retryFailedUnits(j *runjournal.Journal) {
+	for i := range j.Items {
+		if j.Items[i].Status == runjournal.Failed {
+			j.Items[i].Attempts = 0
+		}
+	}
+	j.RetryFailed()
 }
 
 // waiting says what the Work items that are not claimable are doing, for the "no Unit pending" message.
@@ -248,6 +302,9 @@ func readJournal(ws string) (*runjournal.Journal, error) {
 // that is applied completes the Work item, and the last one removes the Run journal when nothing failed.
 func ApplyClaimed(ws string, key domain.UnitKey, token string, now func() time.Time, stdin io.Reader, log *slog.Logger) error {
 	return runjournal.WithLock(ws, journalLock, func() error {
+		if err := refuseDuringScan(ws, "applying a Unit profile"); err != nil {
+			return err
+		}
 		j, err := readJournal(ws)
 		if err != nil {
 			return err
@@ -309,8 +366,23 @@ func Fail(ws string, key domain.UnitKey, token, reason string, retryable bool, o
 	})
 }
 
-// LeaseHeld reports whether an agent holds an unexpired Lease on a Unit of the Workspace, which makes a
-// scan of it wait: a scan rewrites the Map the agents' profiles are being applied to.
+// Active says who keeps an Enrichment run of the Workspace active, for a refusal message, or "" when none
+// does: a running process owns its Run journal (API mode), or an agent holds an unexpired Lease (Agent
+// mode). A scan is refused while one is active, so a scan and Enrichment never write one Map.
+func Active(ws string, now func() time.Time) (string, error) {
+	j, err := readJournal(ws)
+	if err != nil || j == nil {
+		return "", err
+	}
+	at := AgentOptions{Now: now}.now()
+	if !j.ActiveAt(at) {
+		return "", nil
+	}
+	return fmt.Sprintf("%s, %s", j.Holder(), j.Summary()), nil
+}
+
+// LeaseHeld reports whether an agent holds an unexpired Lease on a Unit of the Workspace. A scan asks Active
+// instead, which also covers a running API process.
 func LeaseHeld(ws string, now func() time.Time) (bool, error) {
 	j, err := readJournal(ws)
 	if err != nil || j == nil {

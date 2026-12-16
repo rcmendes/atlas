@@ -38,7 +38,12 @@ func Status(ws string, stdout io.Writer) error {
 		}
 	}
 	fmt.Fprintf(stdout, "pending: %d\nclaimed: %d\ndone: %d\nfailed: %d\n", pending, claimed, done, failed)
-	if !active {
+	switch {
+	case active:
+	case j.Agent:
+		// --resume is API mode's: an Agent mode journal is continued by claiming again.
+		fmt.Fprintln(stdout, "no run is active: the Run journal is unfinished; continue it with atlas enrich claim, try the failed Units again with atlas enrich claim --retry-failed, or discard it with atlas enrich --fresh")
+	default:
 		fmt.Fprintln(stdout, "no run is active: the Run journal is unfinished; resume it with --resume or discard it with --fresh")
 	}
 	return nil

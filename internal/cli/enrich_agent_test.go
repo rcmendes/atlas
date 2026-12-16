@@ -119,3 +119,57 @@ func TestClaimNeedsAMapAndApplyAndFailNeedTheirArguments(t *testing.T) {
 		}
 	}
 }
+
+// A subscription user has no API key: atlas enrich --fresh still discards an unfinished agent Run journal, and a
+// Unit that failed for good comes back with claim --retry-failed.
+func TestSubscriptionUserRecoversAnAgentJournalWithoutAnAPIKey(t *testing.T) {
+	ws := scannedWS(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	unit, token := claimToken(t, ws)
+	if code, _, errs := agentRun(t, ws, "", "fail", unit, "--token", token, "--reason", "model refused"); code != 0 {
+		t.Fatalf("fail: exit %d:\n%s", code, errs)
+	}
+	code, out, errs := agentRun(t, ws, "", "claim")
+	if code != 0 || !strings.Contains(out, `"unit": null`) || !strings.Contains(errs, "claim --retry-failed") {
+		t.Fatalf("claim after a permanent failure: exit %d, want a null unit and the --retry-failed hint:\n%s%s", code, out, errs)
+	}
+	back, backToken := claimToken(t, ws, "--retry-failed")
+	if back != unit {
+		t.Fatalf("claim --retry-failed claimed %q, want %q again", back, unit)
+	}
+	// The retried Unit is held under a live Lease, so a run is active and --fresh must wait for it to end.
+	if code, _, errs := agentRun(t, ws, "", "--fresh"); code == 0 || !strings.Contains(errs, "running") {
+		t.Fatalf("enrich --fresh under a live Lease: exit %d, want a refusal:\n%s", code, errs)
+	}
+	if code, _, errs := agentRun(t, ws, "", "fail", back, "--token", backToken, "--reason", "model refused again"); code != 0 {
+		t.Fatalf("fail: exit %d:\n%s", code, errs)
+	}
+	code, out, errs = agentRun(t, ws, "", "--fresh")
+	if code != 0 || !strings.Contains(errs, "discarded the Run journal") {
+		t.Fatalf("enrich --fresh with no API key: exit %d, want 0 saying the journal was discarded:\n%s%s", code, out, errs)
+	}
+	code, out, errs = agentRun(t, ws, "", "status")
+	if code != 0 || !strings.Contains(out, "no run is active") || strings.Contains(out, "pending:") {
+		t.Errorf("status after --fresh: exit %d, want no run and no journal counts:\n%s%s", code, out, errs)
+	}
+}
+
+func TestClaimTakesAllAndUnitButRefusesThemOnOtherSubcommands(t *testing.T) {
+	ws := scannedWS(t)
+	unit, token := claimToken(t, ws)
+	if code, _, errs := agentRun(t, ws, enrichReply, "apply", unit, "--token", token); code != 0 {
+		t.Fatalf("apply: exit %d:\n%s", code, errs)
+	}
+	// The Unit's profile is current now, so only --all or --unit queue it.
+	if code, out, _ := agentRun(t, ws, "", "claim"); code != 0 || !strings.Contains(out, `"unit": null`) {
+		t.Fatalf("plain claim after the apply: exit %d, want a null unit:\n%s", code, out)
+	}
+	if got, _ := claimToken(t, ws, "--unit", "acme/orders"); got != "acme/orders" {
+		t.Errorf("claim --unit acme/orders claimed %q", got)
+	}
+	for _, args := range [][]string{{"apply", "acme/orders", "--all"}, {"fail", "acme/orders", "--unit", "x"}, {"status", "--all"}, {"apply", "acme/orders", "--retry-failed"}, {"status", "--retry-failed"}, {"pending", "--retry-failed"}} {
+		if code, _, _ := agentRun(t, ws, enrichReply, args...); code == 0 {
+			t.Errorf("atlas enrich %v succeeded, want a usage error", args)
+		}
+	}
+}

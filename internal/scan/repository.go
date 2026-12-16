@@ -89,7 +89,7 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	}
 	desc, err := deps.ReadDescriptor(view)
 	if err != nil {
-		return RepositoryScan{}, err
+		return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
 	}
 	res.View = view
 	knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
@@ -135,7 +135,7 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 		}
 		cs, err := history.Commits()
 		if err != nil {
-			return RepositoryScan{}, err
+			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
 		}
 		res.Commits = append(res.Commits, mappedCommits(cs, ex)...)
 	}

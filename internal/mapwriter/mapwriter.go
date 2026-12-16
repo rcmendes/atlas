@@ -2,6 +2,7 @@ package mapwriter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -489,7 +490,9 @@ func writeFileAtomic(path string, data []byte) error {
 		werr = os.Rename(tmp, path)
 	}
 	if werr != nil {
-		os.Remove(tmp)
+		if rerr := os.Remove(tmp); rerr != nil && !os.IsNotExist(rerr) {
+			werr = errors.Join(werr, fmt.Errorf("remove temporary file: %w", rerr))
+		}
 	}
 	return werr
 }

@@ -76,12 +76,13 @@ func scanDeps() scan.Deps {
 			sort.SliceStable(xs, func(i, j int) bool { return xs[i].Stage() < xs[j].Stage() })
 			return xs
 		},
-		ReadPrevious:    mapwriter.ReadPrevious,
-		WriteMap:        mapwriter.Write,
-		WriteScanTime:   maprepo.WriteLocalScanTime,
-		Retry:           retryPolicy,
-		JournalPath:     func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
-		LeaseHeld:       func(dir string) (bool, error) { return enrich.LeaseHeld(dir, time.Now) },
-		WithJournalLock: enrich.WithJournalLock,
+		ReadPrevious:     mapwriter.ReadPrevious,
+		WriteMap:         mapwriter.Write,
+		WriteScanTime:    maprepo.WriteLocalScanTime,
+		Retry:            retryPolicy,
+		JournalPath:      func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
+		EnrichmentActive: func(dir string) (string, error) { return enrich.Active(dir, time.Now) },
+		WithJournalLock:  enrich.WithJournalLock,
+		WithMapLock:      enrich.WithMapLock,
 	}
 }

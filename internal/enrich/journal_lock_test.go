@@ -3,12 +3,15 @@ package enrich_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/enrich"
+	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
@@ -119,7 +122,11 @@ func TestClaimIsRefusedWhileAScanIsActive(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "scan") {
 		t.Fatalf("enrich.Claim during a scan = %v, want a refusal naming the scan", err)
 	}
-	if enrichPath, _ := runjournal.Path(ws, "enrich"); fileExists(enrichPath) {
+	enrichPath, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(enrichPath) {
 		t.Errorf("a refused claim still created an Enrichment Run journal")
 	}
 }
@@ -127,4 +134,96 @@ func TestClaimIsRefusedWhileAScanIsActive(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// The refusal reads as a sentence whoever holds the taken-over journal: an agent's Leases or a process.
+func TestAPIRunTakenOverMessageReadsCorrectlyForAnAgentJournal(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a", "acme/b")
+	path, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := providerFunc(func(context.Context, []byte) ([]byte, error) {
+		taken := runjournal.New(path, "enrich", ws, []string{"acme/a", "acme/b"})
+		taken.Agent = true
+		taken.Items[1].Status = runjournal.InProgress
+		taken.Items[1].Lease = &runjournal.Lease{Token: "agent-token", Until: time.Now().Add(time.Hour)}
+		if err := enrich.WithJournalLock(ws, taken.Save); err != nil {
+			t.Error(err)
+		}
+		return []byte(profileReply), nil
+	})
+	runErr := enrich.Run(context.Background(), ws, enrich.Selection{}, provide(p), enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if runErr == nil || !strings.HasPrefix(runErr.Error(), "the Run journal was taken over by an agent run while this Enrichment run was going") {
+		t.Errorf("enrich.Run over a taken-over journal = %v, want a sentence starting \"the Run journal was taken over by an agent run while ...\"", runErr)
+	}
+}
+
+func noKey(core.Enrichment) (ports.ProfileProvider, error) {
+	return nil, errors.New("environment variable ANTHROPIC_API_KEY is not set")
+}
+
+// seedAgentJournal leaves an Agent mode journal with one permanently failed Unit and no live run.
+func seedAgentJournal(t *testing.T, ws string) string {
+	t.Helper()
+	clk := newClock()
+	c := claim(t, ws, clk.opts())
+	var out bytes.Buffer
+	if err := enrich.Fail(ws, domainKey(c.Unit.Key), c.Lease.Token, "model refused", false, clk.opts(), &out, quiet); err != nil {
+		t.Fatal(err)
+	}
+	path, err := runjournal.Path(ws, "enrich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A subscription user has no API key: --fresh must still discard an unfinished Run journal.
+func TestFreshDiscardsTheRunJournalWithoutAProvider(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	path := seedAgentJournal(t, ws)
+	var errb bytes.Buffer
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, noKey, enrich.Options{Fresh: true}, &bytes.Buffer{}, &errb, quiet)
+	if err != nil {
+		t.Fatalf("enrich.Run --fresh with no API key = %v, want the journal discarded and no error", err)
+	}
+	if fileExists(path) {
+		t.Errorf("the Run journal still exists after --fresh")
+	}
+	if !strings.Contains(errb.String(), "discarded the Run journal") {
+		t.Errorf("stderr = %q, want it to say the Run journal was discarded", errb.String())
+	}
+}
+
+func TestFreshWithoutAProviderRefusesWhileAnAgentHoldsALease(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	claim(t, ws, enrich.AgentOptions{Lease: time.Hour})
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, noKey, enrich.Options{Fresh: true}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil || !strings.Contains(err.Error(), "running") {
+		t.Errorf("enrich.Run --fresh over a live Lease = %v, want a refusal", err)
+	}
+	path, perr := runjournal.Path(ws, "enrich")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if !fileExists(path) {
+		t.Errorf("the journal of a live run was discarded")
+	}
+}
+
+func TestWithoutAProviderAPlainRunStillFailsAndKeepsTheJournal(t *testing.T) {
+	ownHome(t)
+	ws := workspaceWith(t, "acme/a")
+	path := seedAgentJournal(t, ws)
+	err := enrich.Run(context.Background(), ws, enrich.Selection{}, noKey, enrich.Options{}, &bytes.Buffer{}, &bytes.Buffer{}, quiet)
+	if err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
+		t.Errorf("enrich.Run with no API key = %v, want the missing key", err)
+	}
+	if !fileExists(path) {
+		t.Errorf("a plain run with no provider discarded the Run journal")
+	}
 }

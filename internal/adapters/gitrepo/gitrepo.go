@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -175,17 +176,16 @@ func scannedSHA(dir, head string, exclude []string) (string, error) {
 				}
 			}
 			if mapped {
-				cmd.Process.Kill()
-				cmd.Wait()
+				if err := stopGit(cmd); err != nil {
+					return "", fmt.Errorf("git log: %w", err)
+				}
 				return sha, nil
 			}
 			last = sha
 		}
 		if rerr != nil {
 			if rerr != io.EOF {
-				cmd.Process.Kill()
-				cmd.Wait()
-				return "", fmt.Errorf("git log: %w", busy(rerr))
+				return "", errors.Join(fmt.Errorf("git log: %w", busy(rerr)), stopGit(cmd))
 			}
 			break
 		}
@@ -199,6 +199,20 @@ func scannedSHA(dir, head string, exclude []string) (string, error) {
 		return "", fmt.Errorf("git log: %w", busy(err))
 	}
 	return last, nil
+}
+
+// stopGit kills a git process whose output is no longer needed and reaps it. The exit status of a process
+// that was just killed is expected and not an error; a failure to kill it, or to wait for it for any other
+// reason, is returned.
+func stopGit(cmd *exec.Cmd) error {
+	if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return fmt.Errorf("stop git: %w", err)
+	}
+	var exit *exec.ExitError
+	if err := cmd.Wait(); err != nil && !errors.As(err, &exit) {
+		return fmt.Errorf("wait for git: %w", err)
+	}
+	return nil
 }
 
 // TreeHash is the git tree id of the folder at path in the scanned commit; it changes when any file under it changes.
