@@ -52,7 +52,7 @@ type MapUnit struct {
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
 	// UsedInterfaces are the Interfaces the Unit uses that no other field shows: the Message types its listeners
-	// consume, each with the Topics it travels on, sorted by name.
+	// consume and its publish sites publish (Direction), each with the Topics it travels on, sorted by name.
 	UsedInterfaces []domain.Interface `json:"usedInterfaces,omitempty"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
@@ -398,10 +398,16 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			for _, use := range f.Uses {
 				switch use.Kind {
 				case domain.MessageUse:
-					in := msgs[use.Name]
+					// A consumed Message type has no Direction, as in maps written before publish sites were read.
+					var dir domain.Direction
+					if use.Direction == domain.Publishes {
+						dir = domain.Publishes
+					}
+					mk := string(dir) + " " + use.Name
+					in := msgs[mk]
 					if in == nil {
-						in = &domain.Interface{Kind: domain.Message, Name: use.Name, Provenance: f.Provenance, Source: use.Source}
-						msgs[use.Name] = in
+						in = &domain.Interface{Kind: domain.Message, Name: use.Name, Provenance: f.Provenance, Source: use.Source, Direction: dir}
+						msgs[mk] = in
 					} else if srcBefore(use.Source, in.Source) {
 						in.Source = use.Source
 					}
@@ -409,6 +415,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 					continue
 				case domain.UnresolvedPayloadUse:
 					unresPayloads[use.Name] = true
+					continue
+				case domain.TopicUse:
+					// Joined with the other Units' uses by LinkMessageTypes, which reads the facts.
 					continue
 				case domain.GraphQLSchemaUse:
 					// A schema is matched against GraphQL Interfaces already extracted; one match or it is listed.
@@ -540,7 +549,10 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			sort.Strings(in.Topics)
 			u.UsedInterfaces = append(u.UsedInterfaces, *in)
 		}
-		sort.Slice(u.UsedInterfaces, func(i, j int) bool { return u.UsedInterfaces[i].Name < u.UsedInterfaces[j].Name })
+		sort.Slice(u.UsedInterfaces, func(i, j int) bool {
+			a, b := u.UsedInterfaces[i], u.UsedInterfaces[j]
+			return a.Name+" "+string(a.Direction) < b.Name+" "+string(b.Direction)
+		})
 		for n := range infra {
 			u.InfraUses = append(u.InfraUses, n)
 		}

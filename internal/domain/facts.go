@@ -190,6 +190,9 @@ type Interface struct {
 	Component ComponentKey `json:"component,omitempty"`
 	// Topics are the Topics a Message type travels on, sorted; set on Message Interfaces only.
 	Topics []string `json:"topics,omitempty"`
+	// Direction is Publishes on a Message type the Unit publishes; empty on one it consumes, so maps written before
+	// publishing was read keep their shape.
+	Direction Direction `json:"direction,omitempty"`
 }
 
 type UseKind string
@@ -201,9 +204,12 @@ const (
 	InfraVarUse UseKind = "infra-var"
 	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
 	ContractUse UseKind = "pinned-contract"
-	// MessageUse is a Unit consuming a Message type; Name is the type's qualified name.
+	// MessageUse is a Unit consuming or publishing (Direction) a Message type; Name is the type's qualified name.
 	MessageUse UseKind = "message-type"
-	// UnresolvedPayloadUse is a listener payload type that its own file's package and imports do not resolve; Name
+	// TopicUse is a Unit consuming or publishing (Direction) untyped messages on a Topic its source names by a
+	// string literal; Name is the Topic. It joins Units only when no Message type is named.
+	TopicUse UseKind = "topic"
+	// UnresolvedPayloadUse is a listener or publish-site payload type that its own file's package and imports do not resolve; Name
 	// is the type as written. It is an Unresolved use, never a Relationship.
 	UnresolvedPayloadUse UseKind = "unresolved-payload"
 	// GraphQLSchemaUse is a Unit generating a client from a GraphQL schema a codegen config names; Name is the
@@ -259,6 +265,8 @@ type InterfaceUse struct {
 	Pin      string         `json:"pin,omitempty"`
 	// Topics are the Topics a MessageUse travels on, as the listener source names them.
 	Topics []string `json:"topics,omitempty"`
+	// Direction is Consumes (or empty) on a listener's use and Publishes on a publish site's.
+	Direction Direction `json:"direction,omitempty"`
 }
 
 // Direction says which way a Unit's messages travel on a Topic.
@@ -282,8 +290,11 @@ type TopicGrant struct {
 }
 
 // JoinKey says what a Publishes / Consumes Relationship joined its Units on (ADR-0017): the Message type when the
-// ecosystem names one, else the Topic. Only the Topic join exists so far.
+// ecosystem names one, else the Topic.
 type JoinKey string
+
+// JoinMessageType joins Units on a Message type both sides name, whatever Topic each side names or leaves to config.
+const JoinMessageType JoinKey = "message-type"
 
 // JoinTopic joins Units on the Topic, because no Message type is named.
 const JoinTopic JoinKey = "topic"

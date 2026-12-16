@@ -69,7 +69,7 @@ const (
 // resolve turns a payload type as written into a qualified name from its own file's package and imports only:
 // an explicit import wins, a type the file declares resolves in the file's package, a qualified name is itself, and
 // a bare name is in the file's package only when the file has no wildcard import (else it could come from there).
-func resolve(f File, l Listener, written string) (string, resolution) {
+func resolve(f File, class string, typeParams []string, written string) (string, resolution) {
 	t := strings.TrimSpace(strings.TrimSuffix(written, "[]"))
 	if i := strings.Index(t, "<"); i >= 0 { // a generic type that is not a wrapper we unwrap: use its raw type
 		t = strings.TrimSpace(t[:i])
@@ -78,7 +78,7 @@ func resolve(f File, l Listener, written string) (string, resolution) {
 		return written, unresolved
 	}
 	first, rest, nested := strings.Cut(t, ".")
-	if slices.Contains(l.TypeParams, t) {
+	if slices.Contains(typeParams, t) {
 		return t, unresolved
 	}
 	qualify := func(base string) string {
@@ -88,7 +88,7 @@ func resolve(f File, l Listener, written string) (string, resolution) {
 		return base
 	}
 	// A declared type, then an explicit import, win over the defaults of the language.
-	for scope := l.Class; ; {
+	for scope := class; ; {
 		name := t
 		if scope != "" {
 			name = scope + "." + t

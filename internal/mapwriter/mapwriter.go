@@ -133,6 +133,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			}
 			for _, in := range u.UsedInterfaces {
 				s := fmt.Sprintf("%s `%s` (%s)", in.Kind, in.Name, in.Provenance)
+				if in.Direction != "" {
+					s += " - " + string(in.Direction)
+				}
 				if len(in.Topics) > 0 {
 					s += " - Topics: " + strings.Join(in.Topics, ", ")
 				}
@@ -183,7 +186,11 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 		})
 		section("Publishes / Consumes", len(u.PublishesConsumes), func(i int) string {
 			r := u.PublishesConsumes[i]
-			line := fmt.Sprintf("Topic `%s` (%s)", r.Name, r.Provenance)
+			what := "Topic"
+			if r.JoinKey == domain.JoinMessageType {
+				what = "Message type"
+			}
+			line := fmt.Sprintf("%s `%s` (%s)", what, r.Name, r.Provenance)
 			if r.Direction != "" {
 				line += fmt.Sprintf(" %s, joined on %s", r.Direction, r.JoinKey)
 			}

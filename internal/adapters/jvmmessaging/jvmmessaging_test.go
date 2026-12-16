@@ -25,9 +25,14 @@ type cannedParser struct {
 	calls *int
 	// annotations, when set, collects the annotation list each Parse call was given.
 	annotations *[][]string
+	// publishers, when set, collects the publisher type list each Parse call was given.
+	publishers *[][]string
 }
 
-func (p cannedParser) Parse(src []byte, annotations []string) (jvmmessaging.File, error) {
+func (p cannedParser) Parse(src []byte, annotations, publisherTypes []string) (jvmmessaging.File, error) {
+	if p.publishers != nil {
+		*p.publishers = append(*p.publishers, publisherTypes)
+	}
 	if p.calls != nil {
 		*p.calls++
 	}
@@ -78,6 +83,9 @@ func uses(facts []domain.UnitFact) []string {
 			line := string(u.Kind) + " " + u.Name
 			if len(u.Topics) > 0 {
 				line += " [" + strings.Join(u.Topics, ",") + "]"
+			}
+			if u.Direction == domain.Publishes {
+				line += " (publishes)"
 			}
 			out = append(out, line)
 		}

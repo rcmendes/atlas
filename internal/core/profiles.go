@@ -58,6 +58,10 @@ func fingerprint(u MapUnit) string {
 		add("interface", string(i.Kind)+" "+i.Name)
 	}
 	for _, in := range u.UsedInterfaces {
+		if in.Direction == domain.Publishes { // a consumed type keeps its old fingerprint, so profiles made before do not go stale
+			add("published message", in.Name)
+			continue
+		}
 		add("message", in.Name)
 	}
 	for _, d := range u.DependsOn {

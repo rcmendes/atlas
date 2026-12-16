@@ -21,7 +21,7 @@ type cannedJava map[string]jvmmessaging.File
 // parsedWith collects the annotation list each canned Parse call was given; messagingScan resets it.
 var parsedWith [][]string
 
-func (c cannedJava) Parse(src []byte, annotations []string) (jvmmessaging.File, error) {
+func (c cannedJava) Parse(src []byte, annotations, publisherTypes []string) (jvmmessaging.File, error) {
 	parsedWith = append(parsedWith, annotations)
 	if f, ok := c[string(src)]; ok {
 		return f, nil

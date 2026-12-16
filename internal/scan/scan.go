@@ -100,8 +100,8 @@ type RepositorySummary struct {
 	ZeroUnitReason string
 	// Retries counts the times this Repository's work was tried again after a Retryable failure in this run.
 	Retries int
-	// MessageTypes and UnresolvedMessageUses count the Message types this Repository's Units consume and the
-	// listener payload types its source named but its files' imports did not resolve.
+	// MessageTypes and UnresolvedMessageUses count the Message types this Repository's Units consume or publish and the
+	// listener or publish-site payload types its source named but its files' imports did not resolve.
 	MessageTypes, UnresolvedMessageUses int
 	// Partial says an Extractor stopped before reading the whole Repository; its warnings say why.
 	Partial bool
@@ -237,6 +237,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
 	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
 	unmatched, ambiguous := core.LinkTopicGrants(units, grants)
+	core.LinkMessageTypes(units)
 	if len(unmatched) > 0 {
 		log.Info("topic ACL files name no Service of this Workspace", "names", strings.Join(unmatched, ","))
 	}
