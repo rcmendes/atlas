@@ -1,6 +1,7 @@
 package conventions
 
 import (
+	"fmt"
 	"path"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // Extractor applies the Workspace's Convention rules: a matching file becomes a used Interface with a Pin.
-// shortcut: top-level keys of JSON/YAML files only; add dotted paths when a house convention nests them.
+// Keys are top-level or dotted paths into nested objects of JSON/YAML files.
 type Extractor struct{ Rules []domain.ConventionRule }
 
 func (Extractor) Name() string       { return "conventions" }
@@ -20,6 +21,9 @@ func (Extractor) Stage() ports.Stage { return ports.Surface }
 func (x Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error) {
 	var out []domain.UnitFact
 	for _, rule := range x.Rules {
+		if rule.Kind != domain.PinnedContractKind {
+			return nil, fmt.Errorf("convention rule %q: unknown kind %q", rule.Name, rule.Kind)
+		}
 		for _, file := range v.Files() {
 			if ok, _ := path.Match(rule.File, path.Base(file)); !ok {
 				continue
@@ -30,8 +34,8 @@ func (x Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 			if !ok || yaml.Unmarshal(raw, &doc) != nil {
 				continue
 			}
-			provider, err := domain.RepositoryNameFrom(str(doc[rule.Provider]))
-			tag, asset := str(doc[rule.Tag]), str(doc[rule.Asset])
+			provider, err := domain.RepositoryNameFrom(str(lookup(doc, rule.Provider)))
+			tag, asset := str(lookup(doc, rule.Tag)), str(lookup(doc, rule.Asset))
 			if err != nil || tag == "" || asset == "" {
 				continue
 			}
@@ -49,4 +53,22 @@ func (x Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 func str(v any) string {
 	s, _ := v.(string)
 	return strings.TrimSpace(s)
+}
+
+// lookup finds key in doc: a literal top-level key first, else a dotted path through nested objects.
+func lookup(doc map[string]any, key string) any {
+	if v, ok := doc[key]; ok {
+		return v
+	}
+	var cur any = doc
+	for _, seg := range strings.Split(key, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		if cur, ok = m[seg]; !ok {
+			return nil
+		}
+	}
+	return cur
 }

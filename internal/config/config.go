@@ -54,6 +54,7 @@ func Load(dir string) (Workspace, error) {
 		Exclude     []string `yaml:"exclude"`
 		Conventions []struct {
 			Name   string `yaml:"name"`
+			Kind   string `yaml:"kind"`
 			File   string `yaml:"file"`
 			Fields struct {
 				Provider string `yaml:"provider"`
@@ -100,7 +101,7 @@ func Load(dir string) (Workspace, error) {
 		w.Exclude = append(w.Exclude, p)
 	}
 	for i, c := range doc.Conventions {
-		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		r, err := domain.ConventionRuleOfKind(c.Kind, c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: conventions[%d]: %w", i, err)
 		}
