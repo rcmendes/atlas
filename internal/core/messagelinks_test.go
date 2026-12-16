@@ -143,3 +143,16 @@ func TestAnUnresolvedPublishedPayloadIsAnUnresolvedUse(t *testing.T) {
 		t.Errorf("UnresolvedUses = %+v, want the payload as an Unresolved use", u.UnresolvedUses)
 	}
 }
+
+func TestADirectedEntryReplacesTheUndirectedDeploymentEntryOfTheSameTopic(t *testing.T) {
+	orders := messaging("acme/a/orders", "orders", topicUse(domain.Publishes, "orders.raw"))
+	orders.Deployments = []domain.Deployment{{Tool: "Docker Compose", Unit: "acme/a/orders", Topics: []string{"orders.raw", "audit.log"}, Source: jvmSource("compose.yaml")}}
+	units := unitsOf(t, orders, messaging("acme/b/billing", "billing", topicUse(domain.Consumes, "orders.raw")))
+	if got, want := relations(byKey(units, "acme/a/orders")), []string{"audit.log  ", "orders.raw  "}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("before linking, orders = %q, want the two undirected deployment entries %q", got, want)
+	}
+	core.LinkMessageTypes(units)
+	if got, want := relations(byKey(units, "acme/a/orders")), []string{"audit.log  ", "orders.raw publishes topic"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("orders = %q, want %q: the directed entry replaces the undirected one of the same Topic and leaves other Topics alone", got, want)
+	}
+}
