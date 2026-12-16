@@ -77,6 +77,17 @@ type Extractor interface {
 	Extract(view RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error)
 }
 
+// Settings are one Extractor's keyed values from the Workspace configuration's extractors section.
+type Settings map[string]any
+
+// ConfigurableExtractor is implemented by an Extractor that reads Settings. It declares every key it accepts,
+// so the scan can refuse a setting that names a key it does not know; an Extractor without it accepts none.
+type ConfigurableExtractor interface {
+	SettingKeys() []string
+	// WithSettings returns the Extractor configured with s; it does not change the receiver.
+	WithSettings(s Settings) Extractor
+}
+
 // GrantExtractor is implemented by an Extractor whose files name Topics for Units it cannot see: per-service
 // Topic ACL files can sit in a Repository with none of those Units, so it returns grants for the core to
 // match to Units across the Workspace. It may return Warnings next to its grants, like Extract does.

@@ -155,7 +155,10 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	commits := map[domain.RepositoryName][]domain.Commit{}
 	views := map[domain.RepositoryName]ports.RepositoryView{}
 	viaPR, viaCommit, truncated := 0, 0, 0
-	xs := deps.Extractors(cfg.Conventions)
+	xs, err := withExtractorSettings(deps.Extractors(cfg.Conventions), cfg.ExtractorSettings)
+	if err != nil {
+		return Summary{}, err
+	}
 	rows := make([]RepositorySummary, len(cfg.Repositories))
 	rowOf := map[domain.RepositoryName]int{}
 	for i, name := range cfg.Repositories {

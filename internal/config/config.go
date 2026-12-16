@@ -51,7 +51,9 @@ func Load(dir string) (Workspace, error) {
 			Model     string `yaml:"model"`
 			APIKeyEnv string `yaml:"api_key_env"`
 		} `yaml:"enrichment"`
-		Exclude     []string `yaml:"exclude"`
+		Exclude []string `yaml:"exclude"`
+		// Extractors holds each Extractor's settings by its name; the scan validates the names and keys.
+		Extractors  map[string]map[string]any `yaml:"extractors"`
 		Conventions []struct {
 			Name   string `yaml:"name"`
 			Kind   string `yaml:"kind"`
@@ -92,6 +94,7 @@ func Load(dir string) (Workspace, error) {
 	}
 	e := doc.Enrichment
 	w.Enrichment = Enrichment{Provider: e.Provider, Model: strings.TrimSpace(e.Model), APIKeyEnv: e.APIKeyEnv}
+	w.ExtractorSettings = doc.Extractors
 	for i, p := range doc.Exclude {
 		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
 		if p == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") {

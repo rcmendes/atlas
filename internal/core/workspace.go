@@ -21,6 +21,9 @@ type Workspace struct {
 	// Exclude lists Repository-relative paths (prefixes or path.Match globs) Atlas never maps, in every Repository.
 	Exclude     []string
 	Conventions []domain.ConventionRule
+	// ExtractorSettings holds the extractors section: each Extractor's settings by its name, then by key.
+	// The scan checks the names and keys against the Extractors it runs; nil when the section is absent.
+	ExtractorSettings map[string]map[string]any
 	// Enrichment holds what workspace.yaml's enrichment block sets; zero when it has none. The
 	// API key is never stored here.
 	Enrichment Enrichment
