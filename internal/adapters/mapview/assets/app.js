@@ -35,10 +35,61 @@
   };
 
   // ---- token and polling ----
-  const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+  // The fragment holds the session token on first open and the view's state on a reload or a shared link.
+  // The token goes to sessionStorage and is never written back; syncUrl rewrites the fragment with state only.
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  const fromHash = hashParams.get('token');
+  hashParams.delete('token');
   if (fromHash) sessionStorage.setItem('atlas.token', fromHash);
   state.token = sessionStorage.getItem('atlas.token');
   history.replaceState(null, '', location.pathname);
+
+  // ---- URL state ----
+  // The fragment never reaches the server, a log or a Referer. Unit keys that the Map no longer has are dropped
+  // when the first snapshot arrives; filter values wait for that snapshot too, since the selects fill from it.
+  const list = (v) => (v ? v.split(',').filter(Boolean) : []);
+  const pick = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+  const urlFilters = { 'f-kind': hashParams.get('kind') || '', 'f-repo': hashParams.get('repo') || '', 'f-domain': hashParams.get('domain') || '', 'f-profile': hashParams.get('profile') || '' };
+  state.view = pick(hashParams.get('view'), ['graph', 'index'], 'graph');
+  state.placed = new Set(list(hashParams.get('placed')));
+  state.expanded = new Set(list(hashParams.get('expanded')));
+  state.selected = hashParams.get('selected') || null;
+  state.impactOf = hashParams.get('impact') || null;
+  state.followDir = pick(hashParams.get('dir'), ['users', 'providers', 'both'], 'both');
+  state.revealDepth = pick(Number(hashParams.get('depth')), [1, 2, 3, 4, 5], 1);
+  state.theme = pick(hashParams.get('theme'), ['light', 'dark'], '');
+  if (hashParams.has('edges')) { const on = list(hashParams.get('edges')); for (const id of Object.keys(state.edgeOn)) state.edgeOn[id] = on.includes(id); }
+  let urlApplied = false;
+
+  function applyTheme() {
+    if (state.theme) document.documentElement.setAttribute('data-theme', state.theme); else document.documentElement.removeAttribute('data-theme');
+    $('theme').value = state.theme;
+  }
+  // applyUrlState runs once, on the first snapshot: it drops Units the Map does not have and sets the filter selects.
+  function applyUrlState(s) {
+    if (urlApplied) return; urlApplied = true;
+    for (const set of [state.placed, state.expanded]) for (const k of [...set]) if (!s.byKey.has(k)) set.delete(k);
+    if (state.selected && !s.byKey.has(state.selected)) state.selected = null;
+    if (state.impactOf && !s.byKey.has(state.impactOf)) state.impactOf = null;
+    for (const [id, v] of Object.entries(urlFilters)) { const sel = $(id); sel.value = v; if (sel.value !== v) sel.value = ''; }
+  }
+  function syncUrl() {
+    if (!state.snap) return;
+    const p = new URLSearchParams();
+    if (state.view !== 'graph') p.set('view', state.view);
+    if (state.placed.size) p.set('placed', [...state.placed].join(','));
+    if (state.expanded.size) p.set('expanded', [...state.expanded].join(','));
+    if (state.selected) p.set('selected', state.selected);
+    if (state.impactOf) p.set('impact', state.impactOf);
+    if (state.followDir !== 'both') p.set('dir', state.followDir);
+    if (state.revealDepth !== 1) p.set('depth', String(state.revealDepth));
+    if (state.theme) p.set('theme', state.theme);
+    for (const [name, id] of [['kind', 'f-kind'], ['repo', 'f-repo'], ['domain', 'f-domain'], ['profile', 'f-profile']]) if ($(id).value) p.set(name, $(id).value);
+    const on = Object.keys(state.edgeOn).filter((id) => state.edgeOn[id]);
+    if (on.join() !== Object.keys(state.edgeOn).filter((id) => ['calls', 'depends', 'bundles', 'wraps'].includes(id)).join()) p.set('edges', on.join(','));
+    const frag = p.toString();
+    history.replaceState(null, '', location.pathname + (frag ? '#' + frag : ''));
+  }
 
   function setStatus(text, bad) { const s = $('status'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 
@@ -225,7 +276,9 @@
       fillSelect($('f-kind'), 'Any kind', s.units.map((u) => u.kind));
       fillSelect($('f-repo'), 'Any repository', s.units.map((u) => u.repository));
       fillSelect($('f-domain'), 'Any domain', s.units.flatMap(domainsOf));
+      applyUrlState(s);
     }
+    applyTheme();
     const chip = $('impact-chip');
     chip.hidden = !state.impactOf;
     if (state.impactOf) chip.textContent = 'Impact of ' + (s.byKey.get(state.impactOf) || { displayName: state.impactOf }).displayName + ' ✕';
@@ -240,6 +293,7 @@
     renderPlacement(s);
     if (state.view === 'graph') renderGraph(units); else renderIndex(units);
     renderDrawer();
+    syncUrl();
   }
 
   // ---- graph ----
@@ -526,6 +580,7 @@
   $('tab-index').addEventListener('click', () => { state.view = 'index'; render(); });
   $('q').addEventListener('keydown', (e) => { const first = e.key === 'Enter' && state.view === 'graph' ? searchResults()[0] : null; if (first) place(first.key); });
   for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
+  $('theme').addEventListener('input', () => { state.theme = $('theme').value; state.layoutKey = ''; render(); });
   $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
 
