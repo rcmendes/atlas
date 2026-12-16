@@ -437,3 +437,46 @@ func TestShowImpactListsATopicConsumerReachedBuildTimeOnceAsBuildInBrowser(t *te
 		t.Errorf("impact of Base = %+v, want %+v", got, want)
 	}
 }
+
+func TestShowImpactDoesNotTreatAnUndirectedTopicEntryAsAConsumerInBrowser(t *testing.T) {
+	// Cfg names T in deployment config only; it is no consumer of what Pub publishes.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "Pub", kind: "Service", topics: publishes("T")},
+		unitSpec{name: "Cfg", kind: "Service", topics: []topicSpec{{"T", ""}}},
+	))
+	showImpact(ctx, t, "Pub")
+
+	if got := impactEntries(ctx, t); len(got) != 0 {
+		t.Errorf("impact of Pub = %+v, want none", got)
+	}
+}
+
+func TestShowImpactDoesNotFollowACallsUsersTopicsInBrowser(t *testing.T) {
+	// B calls A (runtime, one hop) and publishes T; C consumes T, which is a second runtime hop.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "A", kind: "Service"},
+		unitSpec{name: "B", kind: "Service", calls: []string{"A"}, topics: publishes("T")},
+		unitSpec{name: "C", kind: "Service", topics: consumes("T")},
+	))
+	showImpact(ctx, t, "A")
+
+	want := []impactEntry{{"B", "runtime", "true", impactRuntimeGroup}}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of A = %+v, want %+v", got, want)
+	}
+}
+
+func TestShowImpactDoesNotFollowATopicConsumersCallsUsersInBrowser(t *testing.T) {
+	// C consumes what A publishes (one hop); D calls C, which is a second runtime hop.
+	ctx := impactPage(t, specMap(t,
+		unitSpec{name: "A", kind: "Service", topics: publishes("T")},
+		unitSpec{name: "C", kind: "Service", topics: consumes("T")},
+		unitSpec{name: "D", kind: "Service", calls: []string{"C"}},
+	))
+	showImpact(ctx, t, "A")
+
+	want := []impactEntry{{"C", "runtime", "true", impactRuntimeGroup}}
+	if got := impactEntries(ctx, t); !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of A = %+v, want %+v", got, want)
+	}
+}
