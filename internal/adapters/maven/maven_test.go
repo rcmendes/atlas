@@ -405,3 +405,62 @@ func TestDeployedAndPublishedModuleIsServiceUnitProvidingPackage(t *testing.T) {
 	}
 	t.Fatalf("no api unit in %v", keys(got))
 }
+
+func depVersioned(group, artifact, version string) string {
+	return `<dependency><groupId>` + group + `</groupId><artifactId>` + artifact + `</artifactId><version>` + version + `</version></dependency>`
+}
+
+func mergedOrders(t *testing.T, ordersPom string) core.MapUnit {
+	t.Helper()
+	facts := append(scanned(t, "acme/shop", shopTree), scanned(t, "acme/orders", map[string]string{"pom.xml": ordersPom})...)
+	for _, u := range core.MergeFacts(facts, core.Classifier{Prefixes: []string{"com.acme"}}) {
+		if u.Key == "acme/orders" {
+			return u
+		}
+	}
+	t.Fatal("no orders unit")
+	return core.MapUnit{}
+}
+
+func TestInternalDependencyBecomesDependsOnWithItsPin(t *testing.T) {
+	direct := mergedOrders(t, pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "1.2.3")+"</dependencies>"))
+	if want := []core.DependsOn{{To: "acme/shop/client", Pin: "1.2.3"}}; !reflect.DeepEqual(direct.DependsOn, want) {
+		t.Fatalf("depends on %+v, want %+v", direct.DependsOn, want)
+	}
+	// the property is declared after the dependency that uses it
+	viaProp := mergedOrders(t, pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "${shop.version}")+"</dependencies><properties><shop.version>2.0.1</shop.version></properties>"))
+	if want := []core.DependsOn{{To: "acme/shop/client", Pin: "2.0.1"}}; !reflect.DeepEqual(viaProp.DependsOn, want) {
+		t.Fatalf("depends on %+v, want %+v", viaProp.DependsOn, want)
+	}
+	// a property the module's own pom does not define leaves no Pin, never the raw placeholder
+	missing := mergedOrders(t, pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "${inherited.version}")+"</dependencies>"))
+	if want := []core.DependsOn{{To: "acme/shop/client"}}; !reflect.DeepEqual(missing.DependsOn, want) {
+		t.Fatalf("depends on %+v, want %+v", missing.DependsOn, want)
+	}
+}
+
+func TestInternalLookingDependencyWithoutProviderIsUnresolvedUse(t *testing.T) {
+	u := mergedOrders(t, pom("orders", "", "<dependencies>"+depVersioned("com.acme", "ghost", "0.9")+"</dependencies>"))
+	if want := []core.UnresolvedUse{{Name: "com.acme:ghost", Pin: "0.9"}}; !reflect.DeepEqual(u.UnresolvedUses, want) {
+		t.Fatalf("unresolved uses %+v, want %+v", u.UnresolvedUses, want)
+	}
+	if len(u.DependsOn) != 0 {
+		t.Fatalf("depends on %+v, want none", u.DependsOn)
+	}
+}
+
+func TestDependenciesBetweenModulesOfOneUnitAreNotRelationships(t *testing.T) {
+	for _, u := range core.MergeFacts(scanned(t, "acme/shop", shopTree), core.Classifier{Prefixes: []string{"com.acme"}}) {
+		if len(u.DependsOn) != 0 || len(u.UnresolvedUses) != 0 {
+			t.Fatalf("%s depends on %+v, unresolved %+v, want none", u.Key, u.DependsOn, u.UnresolvedUses)
+		}
+	}
+}
+
+func TestRescanOfVersionedDependenciesIsIdentical(t *testing.T) {
+	p := pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "${v}")+depVersioned("org.third", "lib", "3")+"</dependencies><properties><v>1</v></properties>")
+	a, b := scanned(t, "acme/orders", map[string]string{"pom.xml": p}), scanned(t, "acme/orders", map[string]string{"pom.xml": p})
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("scans differ:\n%+v\n%+v", a, b)
+	}
+}
