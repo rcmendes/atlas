@@ -457,10 +457,57 @@ func TestDependenciesBetweenModulesOfOneUnitAreNotRelationships(t *testing.T) {
 	}
 }
 
+func TestModulesOfTheSameRepositoryProduceNoDependencies(t *testing.T) {
+	// shop-api, shop-client and shop-core are built by this Repository, so no module reports them as registry Dependencies
+	for _, u := range scanned(t, "acme/shop", shopTree) {
+		if len(u.Dependencies) != 0 {
+			t.Fatalf("%s reports dependencies %+v, want none", u.UnitKey, u.Dependencies)
+		}
+	}
+}
+
+func TestPinIsEmptyWhenAPlaceholderRemains(t *testing.T) {
+	for name, version := range map[string]string{"property valued by a placeholder": "${shop.version}", "embedded placeholder": "1.${x}"} {
+		body := "<dependencies>" + depVersioned("com.acme", "shop-client", version) + "</dependencies><properties><shop.version>${revision}</shop.version><x>2</x></properties>"
+		u := mergedOrders(t, pom("orders", "", body))
+		if want := []core.DependsOn{{To: "acme/shop/client"}}; !reflect.DeepEqual(u.DependsOn, want) {
+			t.Fatalf("%s: depends on %+v, want %+v", name, u.DependsOn, want)
+		}
+	}
+}
+
+func TestEachInternalDependencyKeepsItsOwnPin(t *testing.T) {
+	body := "<dependencies>" + depVersioned("com.acme", "shop-client", "1.0") + depVersioned("com.acme", "shop-api", "2.0") + depVersioned("com.acme", "ghost", "3.0") + "</dependencies>"
+	u := mergedOrders(t, pom("orders", "", body))
+	wantDeps := []core.DependsOn{{To: "acme/shop/api", Pin: "2.0"}, {To: "acme/shop/client", Pin: "1.0"}}
+	if !reflect.DeepEqual(u.DependsOn, wantDeps) {
+		t.Fatalf("depends on %+v, want %+v", u.DependsOn, wantDeps)
+	}
+	if want := []core.UnresolvedUse{{Name: "com.acme:ghost", Pin: "3.0"}}; !reflect.DeepEqual(u.UnresolvedUses, want) {
+		t.Fatalf("unresolved uses %+v, want %+v", u.UnresolvedUses, want)
+	}
+}
+
 func TestRescanOfVersionedDependenciesIsIdentical(t *testing.T) {
-	p := pom("orders", "", "<dependencies>"+depVersioned("com.acme", "shop-client", "${v}")+depVersioned("org.third", "lib", "3")+"</dependencies><properties><v>1</v></properties>")
-	a, b := scanned(t, "acme/orders", map[string]string{"pom.xml": p}), scanned(t, "acme/orders", map[string]string{"pom.xml": p})
-	if !reflect.DeepEqual(a, b) {
-		t.Fatalf("scans differ:\n%+v\n%+v", a, b)
+	var deps string
+	var want []string
+	for i := 0; i < 12; i++ {
+		name, ver := "lib"+string(rune('a'+i)), "1."+string(rune('a'+i))
+		deps += depVersioned("org.third", name, ver)
+		want = append(want, "org.third:"+name+"@"+ver)
+	}
+	p := pom("orders", "", "<dependencies>"+deps+"</dependencies>")
+	first := scanned(t, "acme/orders", map[string]string{"pom.xml": p})
+	var got []string
+	for _, d := range first[0].Dependencies {
+		got = append(got, d.Name+"@"+d.Pin)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("dependencies %v, want %v in declaration order", got, want)
+	}
+	for i := 0; i < 20; i++ {
+		if again := scanned(t, "acme/orders", map[string]string{"pom.xml": p}); !reflect.DeepEqual(first, again) {
+			t.Fatalf("scans differ:\n%+v\n%+v", first, again)
+		}
 	}
 }

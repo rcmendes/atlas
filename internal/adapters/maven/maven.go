@@ -61,7 +61,7 @@ type module struct {
 // pin resolves a dependency version against the module's own properties; a placeholder it cannot resolve is no Pin.
 func (m *module) pin(version string) string {
 	if name, ok := strings.CutPrefix(version, "${"); ok && strings.HasSuffix(name, "}") {
-		return m.props[strings.TrimSuffix(name, "}")]
+		version = m.props[strings.TrimSuffix(name, "}")]
 	}
 	if strings.Contains(version, "${") {
 		return ""
