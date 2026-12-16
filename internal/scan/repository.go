@@ -187,7 +187,7 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	return res, nil
 }
 
-// countMessageUses counts the distinct Message types and the distinct unresolved listener payloads the facts name,
+// countMessageUses counts the distinct Message types and the distinct unresolved listener and publish-site payloads the facts name,
 // per Unit, so a type consumed in several files of one Unit counts once.
 func countMessageUses(facts []domain.UnitFact) (messageTypes, unresolved int) {
 	type key struct {

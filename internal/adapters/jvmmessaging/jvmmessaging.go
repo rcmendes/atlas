@@ -1,6 +1,7 @@
-// Package jvmmessaging reads production Java source for message listeners: a method carrying an annotation named in
-// the Extractor settings, whose payload type is a Message type its Unit consumes (ADR-0017). It reads files only,
-// through an injected Parser, and runs no build.
+// Package jvmmessaging reads production Java source for message listeners and publish sites: a method carrying an
+// annotation named in the Extractor settings, or a call on a publisher type named there, whose payload type is a
+// Message type its Unit consumes or publishes (ADR-0017). It reads files only, through an injected Parser, and runs
+// no build.
 package jvmmessaging
 
 import (
@@ -18,8 +19,8 @@ import (
 // Name is the Extractor's name, the key of its section under extractors in workspace.yaml.
 const Name = "jvmmessaging"
 
-// Extractor finds the Message types the Units of a Repository consume. Listener annotations come only from its
-// settings, so with none configured it reads nothing. The payload type is resolved from its own file's package and
+// Extractor finds the Message types the Units of a Repository consume and publish. Listener annotations and
+// publisher types come only from its settings, so with none configured it reads nothing. The payload type is resolved from its own file's package and
 // imports alone; one that cannot be resolved is reported as an Unresolved use, never guessed.
 type Extractor struct {
 	// NewParser builds a Parser for one Extract call. Nil means this binary has no parser build.
@@ -28,6 +29,7 @@ type Extractor struct {
 	Now func() time.Time
 
 	annotations []string
+	publishers  []string
 	topicAttrs  []string
 	maxBytes    int
 	budget      time.Duration
@@ -51,13 +53,14 @@ func (Extractor) Stage() ports.Stage { return ports.Surface }
 
 // SettingKeys lists the settings the Extractor accepts.
 func (Extractor) SettingKeys() []string {
-	return []string{"listenerAnnotations", "maxFileBytes", "timeBudget", "topicAttributes"}
+	return []string{"listenerAnnotations", "maxFileBytes", "publisherTypes", "timeBudget", "topicAttributes"}
 }
 
 // WithSettings returns the Extractor configured with s.
 func (e Extractor) WithSettings(s ports.Settings) ports.Extractor {
-	e.annotations, e.topicAttrs, e.maxBytes, e.budget, e.badSetting = nil, nil, 0, 0, nil
+	e.annotations, e.publishers, e.topicAttrs, e.maxBytes, e.budget, e.badSetting = nil, nil, nil, 0, 0, nil
 	e.annotations = names(s["listenerAnnotations"])
+	e.publishers = names(s["publisherTypes"])
 	e.topicAttrs = names(s["topicAttributes"])
 	if n, ok := s["maxFileBytes"].(int); ok {
 		if n <= 0 {
@@ -109,12 +112,19 @@ func (e Extractor) topics(l Listener) []string {
 	if len(attrs) == 0 {
 		attrs = defaultTopicAttrs
 	}
-	var out []string
+	var lits []string
 	for _, a := range attrs {
-		for _, v := range l.Args[a] {
-			if v != "" && !strings.Contains(v, "${") && !strings.Contains(v, "#{") && !slices.Contains(out, v) {
-				out = append(out, v)
-			}
+		lits = append(lits, l.Args[a]...)
+	}
+	return literalTopics(lits)
+}
+
+// literalTopics keeps the distinct Topic names among string literals, sorted; a placeholder is no name.
+func literalTopics(lits []string) []string {
+	var out []string
+	for _, v := range lits {
+		if v != "" && !strings.Contains(v, "${") && !strings.Contains(v, "#{") && !slices.Contains(out, v) {
+			out = append(out, v)
 		}
 	}
 	sort.Strings(out)
@@ -126,7 +136,7 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 	if e.badSetting != nil {
 		return nil, e.badSetting
 	}
-	if len(e.annotations) == 0 {
+	if len(e.annotations) == 0 && len(e.publishers) == 0 {
 		return nil, nil
 	}
 	now, maxBytes, budget := e.Now, e.maxBytes, e.budget
@@ -175,7 +185,7 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 		if parser == nil {
 			parser = e.NewParser()
 		}
-		parsed, err := parser.Parse(raw, e.annotations)
+		parsed, err := parser.Parse(raw, e.annotations, e.publishers)
 		if err != nil {
 			warns = append(warns, fmt.Sprintf("%s: not parsed: %v", file, err))
 			continue
@@ -183,23 +193,10 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 		if parsed.SyntaxError {
 			warns = append(warns, file+": syntax error, read what parsed")
 		}
-		for _, l := range parsed.Listeners {
-			written, ok := payloadType(l.Params)
-			if !ok {
-				continue
-			}
-			name, res := resolve(parsed, l, written)
-			if res == notMessage {
-				continue
-			}
-			use := domain.InterfaceUse{Kind: domain.MessageUse, Name: name, Source: ports.Source(v, Name, file)}
-			use.Source.Line = l.Line
-			if res == unresolved {
-				use.Kind = domain.UnresolvedPayloadUse
-			} else {
-				use.Topics = e.topics(l)
-			}
-			k := string(use.Kind) + " " + use.Name + " " + string(unit.UnitKey) + " " + file
+		for _, use := range e.fileUses(parsed) {
+			use.Source = ports.Source(v, Name, file)
+			use.Source.Line = use.line
+			k := string(use.Kind) + " " + string(use.Direction) + " " + use.Name + " " + string(unit.UnitKey) + " " + file
 			if seen[k] {
 				continue
 			}
@@ -210,7 +207,7 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 					Provenance: domain.Extracted, Source: ports.Source(v, Name, file)}
 				byUnit[unit.UnitKey] = f
 			}
-			f.Uses = append(f.Uses, use)
+			f.Uses = append(f.Uses, use.InterfaceUse)
 		}
 	}
 	keys := make([]domain.UnitKey, 0, len(byUnit))
@@ -222,7 +219,8 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 	for _, k := range keys {
 		sort.Slice(byUnit[k].Uses, func(i, j int) bool {
 			a, b := byUnit[k].Uses[i], byUnit[k].Uses[j]
-			return a.Kind+"/"+domain.UseKind(a.Name)+"/"+domain.UseKind(a.Source.Location) < b.Kind+"/"+domain.UseKind(b.Name)+"/"+domain.UseKind(b.Source.Location)
+			return a.Kind+"/"+domain.UseKind(a.Direction)+"/"+domain.UseKind(a.Name)+"/"+domain.UseKind(a.Source.Location) <
+				b.Kind+"/"+domain.UseKind(b.Direction)+"/"+domain.UseKind(b.Name)+"/"+domain.UseKind(b.Source.Location)
 		})
 		out = append(out, *byUnit[k])
 	}
@@ -233,4 +231,51 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 		return out, warns
 	}
 	return out, nil
+}
+
+// lineUse is a use with the line it was read at, which the caller turns into a Source.
+type lineUse struct {
+	domain.InterfaceUse
+	line int
+}
+
+// fileUses turns the listeners and publish sites of one parsed file into uses, without their Source. A payload that
+// is no Message type (a primitive, a java.lang type) is untyped: it is a use of the Topic only when the site states
+// a Topic literal, so that untyped messages still join on the Topic.
+func (e Extractor) fileUses(parsed File) []lineUse {
+	var out []lineUse
+	add := func(dir domain.Direction, class string, typeParams []string, written string, topics []string, line int) {
+		name, res := resolve(parsed, class, typeParams, written)
+		switch res {
+		case notMessage:
+			for _, t := range topics {
+				out = append(out, lineUse{domain.InterfaceUse{Kind: domain.TopicUse, Name: t, Direction: dir}, line})
+			}
+		case unresolved:
+			out = append(out, lineUse{domain.InterfaceUse{Kind: domain.UnresolvedPayloadUse, Name: name, Direction: dir}, line})
+		default:
+			out = append(out, lineUse{domain.InterfaceUse{Kind: domain.MessageUse, Name: name, Direction: dir, Topics: topics}, line})
+		}
+	}
+	for _, l := range parsed.Listeners {
+		written, ok := payloadType(l.Params)
+		if !ok {
+			continue
+		}
+		add(domain.Consumes, l.Class, l.TypeParams, written, e.topics(l), l.Line)
+	}
+	for _, p := range parsed.Publishes {
+		written := ""
+		if strings.TrimSpace(p.Payload) != "" {
+			written, _ = payloadType([]string{p.Payload})
+		}
+		if written == "" {
+			// shortcut: the name says where the unknown payload is sent from, not what it is.
+			out = append(out, lineUse{domain.InterfaceUse{Kind: domain.UnresolvedPayloadUse, Direction: domain.Publishes,
+				Name: "payload sent in " + p.Class + "." + p.Method}, p.Line})
+			continue
+		}
+		add(domain.Publishes, p.Class, p.TypeParams, written, literalTopics(p.Topics), p.Line)
+	}
+	return out
 }

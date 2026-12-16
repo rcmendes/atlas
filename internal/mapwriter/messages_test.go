@@ -61,3 +61,25 @@ func TestMapWithoutMessageTypesLoadsAndGainsNoNewKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitPageShowsPublishedMessageTypesAndRelationshipsNamedByTheirJoinKey(t *testing.T) {
+	dir := t.TempDir()
+	src := domain.Source{Location: "src/main/java/P.java"}
+	u := core.MapUnit{Key: "acme/orders", DisplayName: "orders", Kind: domain.Service, Repository: "acme/orders",
+		UsedInterfaces: []domain.Interface{{Kind: domain.Message, Name: "p.OrderPlaced", Direction: domain.Publishes, Provenance: domain.Extracted, Source: src}},
+		PublishesConsumes: []core.TopicRelationship{
+			{Name: "audit.raw", Provenance: domain.Extracted, Direction: domain.Publishes, JoinKey: domain.JoinTopic, Source: &src},
+			{Name: "p.OrderPlaced", Provenance: domain.Extracted, Direction: domain.Publishes, JoinKey: domain.JoinMessageType, Source: &src}}}
+	if err := mapwriter.Write(dir, []mapwriter.Repository{{Name: "acme/orders", DefaultBranch: "main", SHA: "abc"}}, []core.MapUnit{u}, nil); err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(filepath.Join(dir, "units", mapwriter.UnitFile(u.Key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"message `p.OrderPlaced` (Extracted) - publishes", "Topic `audit.raw` (Extracted) publishes, joined on topic", "Message type `p.OrderPlaced` (Extracted) publishes, joined on message-type"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("unit page lacks %q:\n%s", want, page)
+		}
+	}
+}

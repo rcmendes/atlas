@@ -5,9 +5,10 @@ package jvmmessaging
 // A Parser need not be safe for concurrent use: the Extractor builds one per Extract call.
 type Parser interface {
 	// Parse returns the facts of src. Only a listener whose annotation is one of annotations is reported; an
-	// annotation matches by its simple name or its qualified name as written. A source with a syntax error returns
+	// annotation matches by its simple name or its qualified name as written. Only a publish site is reported
+	// whose receiver's declared type is one of publisherTypes, matched the same way. A source with a syntax error returns
 	// the facts it could read with SyntaxError set; a failure to parse at all is returned as an error, never a panic.
-	Parse(src []byte, annotations []string) (File, error)
+	Parse(src []byte, annotations, publisherTypes []string) (File, error)
 }
 
 // File holds what the Extractor needs from one Java source file, as written in the source.
@@ -17,8 +18,10 @@ type File struct {
 	// Imports are the single-type and wildcard imports as written ("a.b.C", "a.b.*"); static imports are left out.
 	Imports []string
 	// Types are the types the file declares, nested ones joined with dots ("Outer", "Outer.Inner").
-	Types       []string
-	Listeners   []Listener
+	Types     []string
+	Listeners []Listener
+	// Publishes are the calls on a receiver of a configured publisher type.
+	Publishes   []PublishSite
 	SyntaxError bool
 }
 
@@ -36,5 +39,23 @@ type Listener struct {
 	// TypeParams are the type parameter names in scope (class and method), so a payload named T is not a type.
 	TypeParams []string
 	// Line is the 1-based line of the annotation.
+	Line int
+}
+
+// PublishSite is a call on a receiver whose declared type is a configured publisher type, such as a template that
+// sends a message to a broker.
+type PublishSite struct {
+	// Class is the declaring class, nested ones joined with dots; Method is the calling method.
+	Class, Method string
+	// Publisher is the receiver's declared type as written.
+	Publisher string
+	// Payload is the type of the message the call sends, as written, generic arguments kept. It is empty when the
+	// parser could not tell the type, for example a payload built by a call it cannot follow.
+	Payload string
+	// TypeParams are the type parameter names in scope (class and method), so a payload named T is not a type.
+	TypeParams []string
+	// Topics are the string-literal Topic arguments of the call; arguments that are not literals are left out.
+	Topics []string
+	// Line is the 1-based line of the call.
 	Line int
 }
