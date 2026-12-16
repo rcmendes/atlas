@@ -100,6 +100,11 @@ type RepositorySummary struct {
 	ZeroUnitReason string
 	// Retries counts the times this Repository's work was tried again after a Retryable failure in this run.
 	Retries int
+	// MessageTypes and UnresolvedMessageUses count the Message types this Repository's Units consume and the
+	// listener payload types its source named but its files' imports did not resolve.
+	MessageTypes, UnresolvedMessageUses int
+	// Partial says an Extractor stopped before reading the whole Repository; its warnings say why.
+	Partial bool
 }
 
 // Summary is the scan outcome rendered for people; structured logs remain the machine interface.
