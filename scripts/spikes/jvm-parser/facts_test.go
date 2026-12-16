@@ -1,6 +1,7 @@
 package jvmparser
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,15 +75,21 @@ func TestFixtureFacts(t *testing.T) {
 	}
 }
 
-func readFixture(t *testing.T, file string) []byte {
+func readFixture(t testing.TB, file string) []byte {
 	t.Helper()
 	var found string
-	_ = filepath.WalkDir("fixtures", func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && d.Name() == file {
+	walkErr := filepath.WalkDir("fixtures", func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("walk %s: %w", p, err)
+		}
+		if !d.IsDir() && d.Name() == file {
 			found = p
 		}
 		return nil
 	})
+	if walkErr != nil {
+		t.Fatalf("searching fixtures for %s: %v", file, walkErr)
+	}
 	if found == "" {
 		t.Fatalf("fixture %s not found", file)
 	}

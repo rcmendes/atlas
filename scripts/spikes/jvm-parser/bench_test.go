@@ -18,7 +18,7 @@ func syntheticSource(n int) []byte {
 }
 
 func BenchmarkParse(b *testing.B) {
-	small := readFixture(&testing.T{}, "OrderListener.java")
+	small := readFixture(b, "OrderListener.java")
 	for name, ex := range Extractors() {
 		for _, c := range []struct {
 			label string
