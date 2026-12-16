@@ -108,6 +108,9 @@ type TopicRelationship struct {
 	JoinKey    domain.JoinKey    `json:"joinKey,omitempty"`
 	// Source is the file that states the Direction.
 	Source *domain.Source `json:"source,omitempty"`
+	// Configuration is set on an Extracted entry when a Topic ACL file names the Unit: confirmed when it lists the Topic
+	// with this direction, mismatch when it does not. It is empty where no configuration speaks to the entry.
+	Configuration domain.ConfigStatus `json:"configuration,omitempty"`
 }
 
 // SharedStore says other Units are linked to the same data store.

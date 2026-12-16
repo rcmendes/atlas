@@ -298,3 +298,13 @@ const JoinMessageType JoinKey = "message-type"
 
 // JoinTopic joins Units on the Topic, because no Message type is named.
 const JoinTopic JoinKey = "topic"
+
+// ConfigStatus says how configuration (a Topic ACL file) stands toward a Publishes / Consumes Relationship that source
+// code evidences (ADR-0017). Configuration only annotates: it never overrides or removes the source evidence.
+type ConfigStatus string
+
+// ConfigConfirmed means configuration lists the Topic with the same direction, for the same Unit.
+const ConfigConfirmed ConfigStatus = "confirmed"
+
+// ConfigMismatch means configuration names the Unit but does not list the Topic with that direction.
+const ConfigMismatch ConfigStatus = "mismatch"

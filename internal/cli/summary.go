@@ -87,6 +87,9 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	if len(joins) > 0 {
 		fmt.Fprintf(w, "Publishes / Consumes: %s.\n", strings.Join(joins, ", "))
 	}
+	if s.ConfigConfirmed > 0 || s.ConfigMismatches > 0 {
+		fmt.Fprintf(w, "Configuration: %d confirmed, %d mismatched.\n", s.ConfigConfirmed, s.ConfigMismatches)
+	}
 	need := fmt.Sprintf("%d Units lack a Unit profile", s.UnitsMissingProfile)
 	if s.UnitsMissingProfile == 1 {
 		need = "1 Unit lacks a Unit profile"

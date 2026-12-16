@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/mapwriter"
 )
@@ -69,12 +71,55 @@ func TestMapInTheOldPublishesConsumesShapeStillLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{`"direction"`, `"joinKey"`} {
+	for _, k := range []string{`"direction"`, `"joinKey"`, `"configuration"`} {
 		if strings.Contains(string(raw), k) {
 			t.Errorf("an undirected entry serialised %s:\n%s", k, raw)
 		}
 	}
 	if !strings.Contains(string(raw), `"name": "orders.events"`) {
 		t.Errorf("rewritten map lost the old entry:\n%s", raw)
+	}
+}
+
+// The configuration annotation is additive: a Map holding it reads and writes it back, and an entry without it
+// serialises no such field.
+func TestMapKeepsTheConfigurationAnnotationOfPublishesConsumesEntries(t *testing.T) {
+	dir := t.TempDir()
+	src := domain.Source{Repository: "acme/orders", SHA: "abc", Extractor: "jvmmessaging", Location: "Pub.java", Line: 3}
+	units := []core.MapUnit{{Key: "acme/orders", DisplayName: "orders", Kind: domain.Service, Repository: "acme/orders",
+		PublishesConsumes: []core.TopicRelationship{
+			{Name: "a", Provenance: domain.Extracted, Direction: domain.Publishes, JoinKey: domain.JoinTopic, Source: &src, Configuration: domain.ConfigConfirmed},
+			{Name: "b", Provenance: domain.Extracted, Direction: domain.Publishes, JoinKey: domain.JoinTopic, Source: &src, Configuration: domain.ConfigMismatch},
+			{Name: "c", Provenance: domain.Extracted, Direction: domain.Publishes, JoinKey: domain.JoinTopic, Source: &src}}}}
+	if err := mapwriter.Write(dir, nil, units, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), `"configuration"`); n != 2 {
+		t.Errorf("map.json has %d configuration fields, want 2 (none on the unannotated entry):\n%s", n, raw)
+	}
+	m, ok := mapwriter.Read(dir)
+	if !ok || len(m.Units) != 1 {
+		t.Fatalf("map unreadable: %v", ok)
+	}
+	var got []domain.ConfigStatus
+	for _, r := range m.Units[0].PublishesConsumes {
+		got = append(got, r.Configuration)
+	}
+	if want := []domain.ConfigStatus{domain.ConfigConfirmed, domain.ConfigMismatch, ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("read back configuration = %q, want %q", got, want)
+	}
+	if err := mapwriter.Write(dir, m.Repositories, m.Units, m.History); err != nil {
+		t.Fatal(err)
+	}
+	again, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != string(again) {
+		t.Errorf("round trip changed map.json:\n%s\n%s", raw, again)
 	}
 }
