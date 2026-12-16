@@ -252,12 +252,19 @@
     }), h('span', { class: 'note' }, 'Solid: Extracted · Dashed: Inferred · Orange border: conflicts or unresolved uses · Double-click a Unit to show its Components'));
   }
 
-  // callInterfaces are the Interfaces the Map records for a Call: the provider Interfaces the caller's pinned contracts name.
+  // callInterfaces are the Interfaces the Map records for a Call: the provider Interfaces the caller's pinned contracts name,
+  // and, for an Extracted Call, the provider's Interfaces whose baseHosts contain the host the Call was recognised by (its via).
   // A Call with none recorded has no Interface to list.
   function callInterfaces(u, call) {
     const provided = (state.snap.byKey.get(call.to) || {}).interfaces || [];
     const names = [...new Set((u.pinnedContracts || []).filter((p) => p.to === call.to && p.interface).map((p) => p.interface))];
-    return names.map((name) => ({ kind: (provided.find((i) => i.name === name) || {}).kind || '', name, direction: '' }));
+    const out = names.map((name) => ({ kind: (provided.find((i) => i.name === name) || {}).kind || '', name, direction: '' }));
+    if (call.provenance === 'Extracted') {
+      for (const i of provided) {
+        if ((i.baseHosts || []).includes(call.via) && !out.some((o) => o.name === i.name)) out.push({ kind: i.kind || '', name: i.name, direction: '' });
+      }
+    }
+    return out;
   }
   // topicInterface is the Interface a Publishes / Consumes entry joined on: its Message type, or the Topic where none is named.
   // Only an entry whose join key names something other than the Topic was joined on a Message type.

@@ -16,6 +16,7 @@ type tipRow struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Direction string `json:"direction"`
+	Text      string `json:"text"` // what the row shows
 }
 
 // tipState is the edge tooltip as the page shows it.
@@ -31,6 +32,10 @@ type tipState struct {
 //	Orders Svc calls Audit Svc, with no Interface recorded
 //	Orders Svc publishes the Message type OrderPlaced and consumes the Message type PaymentSettled
 //	Orders Svc consumes the Topic orders-feed, with no direction recorded (a Map written before Direction existed)
+//	Orders Svc publishes the Topic billing-events, joined on the Topic itself (joinKey "topic")
+//	Orders Svc both publishes and consumes the Message type Refunded
+//	Orders Svc calls Search Svc by a host its HTTP Interface declares, with no pinned contract (an Extracted Call)
+//	Orders Svc has an HTTP Interface of its own named billing-graphql, the name Billing Svc gives its GraphQL one
 func edgeHoverMap(t *testing.T) []byte {
 	t.Helper()
 	key := func(n string) string { return "acme-co/hover::" + n }
@@ -46,6 +51,7 @@ func edgeHoverMap(t *testing.T) []byte {
 			"calls": []map[string]any{
 				{"to": key("Billing Svc"), "via": "BILLING_URL", "provenance": "Extracted"},
 				{"to": key("Audit Svc"), "via": "AUDIT_URL", "provenance": "Inferred"},
+				{"to": key("Search Svc"), "via": "search.internal", "provenance": "Extracted"},
 			},
 			"pinnedContracts": []map[string]any{
 				{"provider": "acme-co/hover", "asset": "billing.graphql", "pin": "v3", "to": key("Billing Svc"), "interface": "billing-graphql"},
@@ -54,12 +60,22 @@ func edgeHoverMap(t *testing.T) []byte {
 				{"name": "OrderPlaced", "provenance": "Extracted", "direction": "publishes", "joinKey": "messageType"},
 				{"name": "PaymentSettled", "provenance": "Extracted", "direction": "consumes", "joinKey": "messageType"},
 				{"name": "orders-feed", "provenance": "Inferred"},
+				{"name": "billing-events", "provenance": "Extracted", "direction": "publishes", "joinKey": "topic"},
+				{"name": "Refunded", "provenance": "Extracted", "direction": "publishes", "joinKey": "messageType"},
+				{"name": "Refunded", "provenance": "Extracted", "direction": "consumes", "joinKey": "messageType"},
 			},
+			"interfaces": []map[string]any{{"kind": "HTTP", "name": "billing-graphql", "provenance": "Extracted"}},
 		}),
 		unit("Billing Svc", map[string]any{
 			"interfaces": []map[string]any{{"kind": "GraphQL", "name": "billing-graphql", "provenance": "Extracted"}},
 		}),
 		unit("Audit Svc", nil),
+		unit("Search Svc", map[string]any{
+			"interfaces": []map[string]any{
+				{"kind": "HTTP", "name": "search-api", "baseHosts": []string{"search.internal"}, "provenance": "Extracted"},
+				{"kind": "HTTP", "name": "admin-api", "baseHosts": []string{"admin.internal"}, "provenance": "Extracted"},
+			},
+		}),
 	}
 	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/hover"}}, "units": units})
 	if err != nil {
@@ -86,7 +102,7 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('cy').getAttribute('data-units') === '3'`)); err != nil {
+	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('cy').getAttribute('data-units') === '4'`)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -104,25 +120,29 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 
 	// hover moves the mouse onto the one edge of the given type that ends at the node labelled target, and reads the tooltip.
 	// The layout settles over a few frames, so it aims again until the tooltip shows.
-	hover := func(t *testing.T, typ, target string) tipState {
+	hover := func(t *testing.T, typ, target string, dir ...string) tipState {
 		t.Helper()
+		suffix := ""
+		if len(dir) > 0 {
+			suffix = ":" + dir[0] // a Topic edge id ends with its direction
+		}
 		leave(t) // so a tooltip left by the last hover cannot be read for this one
 		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('edge-tip').hidden`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
 			t.Fatalf("the edge tooltip stays visible with the mouse off the edges: %v", err)
 		}
 		aim := fmt.Sprintf(`(() => {
 		  const cy = document.getElementById('cy')._cyreg.cy;
-		  const es = cy.edges().filter(e => e.data('type') === %q && e.target().data('label') === %q);
+		  const es = cy.edges().filter(e => e.data('type') === %q && e.target().data('label') === %q && e.id().endsWith(%q));
 		  if (es.length !== 1) return null;
 		  const m = es[0].midpoint(), r = document.getElementById('cy').getBoundingClientRect();
 		  if (!m || !isFinite(m.x) || !isFinite(m.y)) return null;
 		  return {x: r.left + cy.pan().x + m.x * cy.zoom(), y: r.top + cy.pan().y + m.y * cy.zoom()};
-		})()`, typ, target)
+		})()`, typ, target, suffix)
 		const read = `(() => {
 		  const tip = document.getElementById('edge-tip');
 		  if (!tip) return {visible: false, title: '', rows: []};
 		  return {visible: !tip.hidden, title: (tip.querySelector('.tip-title') || {textContent: ''}).textContent,
-		    rows: [...tip.querySelectorAll('li')].map(li => ({kind: li.dataset.kind, name: li.dataset.name, direction: li.dataset.direction}))};
+		    rows: [...tip.querySelectorAll('li')].map(li => ({kind: li.dataset.kind, name: li.dataset.name, direction: li.dataset.direction, text: li.textContent}))};
 		})()`
 		deadline := time.Now().Add(10 * time.Second)
 		aimed := false
@@ -156,25 +176,50 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 
 	t.Run("Publishes / Consumes edge lists its Message type with direction", func(t *testing.T) {
 		got := hover(t, "topic", "OrderPlaced")
-		if want := []tipRow{{"Message type", "OrderPlaced", "publishes"}}; !reflect.DeepEqual(got.Rows, want) {
+		if want := []tipRow{{"Message type", "OrderPlaced", "publishes", "publishesMessage type: OrderPlaced"}}; !reflect.DeepEqual(got.Rows, want) {
 			t.Errorf("hover topic edge to OrderPlaced: rows = %+v, want %+v", got.Rows, want)
 		}
 		got = hover(t, "topic", "PaymentSettled")
-		if want := []tipRow{{"Message type", "PaymentSettled", "consumes"}}; !reflect.DeepEqual(got.Rows, want) {
+		if want := []tipRow{{"Message type", "PaymentSettled", "consumes", "consumesMessage type: PaymentSettled"}}; !reflect.DeepEqual(got.Rows, want) {
 			t.Errorf("hover topic edge to PaymentSettled: rows = %+v, want %+v", got.Rows, want)
+		}
+	})
+
+	t.Run("a Message type both published and consumed has an edge for each direction", func(t *testing.T) {
+		got := hover(t, "topic", "Refunded", "publishes")
+		if want := []tipRow{{"Message type", "Refunded", "publishes", "publishesMessage type: Refunded"}}; !reflect.DeepEqual(got.Rows, want) {
+			t.Errorf("hover the publishes edge to Refunded: rows = %+v, want %+v", got.Rows, want)
+		}
+		got = hover(t, "topic", "Refunded", "consumes")
+		if want := []tipRow{{"Message type", "Refunded", "consumes", "consumesMessage type: Refunded"}}; !reflect.DeepEqual(got.Rows, want) {
+			t.Errorf("hover the consumes edge to Refunded: rows = %+v, want %+v", got.Rows, want)
+		}
+	})
+
+	t.Run("an entry joined on the Topic lists a Topic with its direction", func(t *testing.T) {
+		got := hover(t, "topic", "billing-events")
+		if want := []tipRow{{"Topic", "billing-events", "publishes", "publishesTopic: billing-events"}}; !reflect.DeepEqual(got.Rows, want) {
+			t.Errorf("hover topic edge to billing-events: rows = %+v, want %+v", got.Rows, want)
+		}
+	})
+
+	t.Run("an Extracted Call with no pinned contract lists the provider Interface that declares its host", func(t *testing.T) {
+		got := hover(t, "calls", "Search Svc")
+		if want := []tipRow{{"HTTP", "search-api", "", "HTTP: search-api"}}; !reflect.DeepEqual(got.Rows, want) {
+			t.Errorf("hover Calls edge to Search Svc: rows = %+v, want %+v", got.Rows, want)
 		}
 	})
 
 	t.Run("a Topic with no recorded direction lists the Topic and no direction", func(t *testing.T) {
 		got := hover(t, "topic", "orders-feed")
-		if want := []tipRow{{"Topic", "orders-feed", ""}}; !reflect.DeepEqual(got.Rows, want) {
+		if want := []tipRow{{"Topic", "orders-feed", "", "Topic: orders-feed"}}; !reflect.DeepEqual(got.Rows, want) {
 			t.Errorf("hover topic edge to orders-feed: rows = %+v, want %+v", got.Rows, want)
 		}
 	})
 
 	t.Run("Calls edge lists the Interface the Map records for it", func(t *testing.T) {
 		got := hover(t, "calls", "Billing Svc")
-		if want := []tipRow{{"GraphQL", "billing-graphql", ""}}; !reflect.DeepEqual(got.Rows, want) {
+		if want := []tipRow{{"GraphQL", "billing-graphql", "", "GraphQL: billing-graphql"}}; !reflect.DeepEqual(got.Rows, want) {
 			t.Errorf("hover Calls edge to Billing Svc: rows = %+v, want %+v", got.Rows, want)
 		}
 	})
