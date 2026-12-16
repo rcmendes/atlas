@@ -1,3 +1,5 @@
+//go:build cgo
+
 package jvmparser
 
 import (
@@ -102,12 +104,4 @@ func (w *tsWalker) hasAnnotation(m *sitter.Node) bool {
 		}
 	}
 	return false
-}
-
-// typeBase drops generic arguments: BaseHandler<String> -> BaseHandler.
-func typeBase(t string) string {
-	if i := strings.IndexByte(t, '<'); i >= 0 {
-		return t[:i]
-	}
-	return t
 }

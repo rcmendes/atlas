@@ -1,6 +1,6 @@
 # Spike: parser build for the JVM messaging Extractor
 
-Status: **partial**. The cgo tree-sitter build is measured. The pure-Go candidate is named but not yet fetched or measured (it needs the maintainer's go-ahead to download third-party code), so the choice below is provisional and the install docs are unchanged.
+Status: **final**. Chosen build: the pure-Go tree-sitter runtime `github.com/odvcencio/gotreesitter`, built with `CGO_ENABLED=0` and the `grammar_subset grammar_subset_java` tags.
 
 ## Question
 
@@ -49,25 +49,52 @@ Release matrix cost (measured from darwin/arm64):
 - `go install` and `go build ./cmd/atlas` from a checkout then need a C compiler; the documented `CGO_ENABLED=0 go build ./cmd/atlas` stops working.
 - Supply chain: `tree-sitter-java`'s go.mod pulls ten sibling grammar modules into the module graph (only Java is compiled in).
 
-## Pure-Go candidates: not measured
+## Candidate selection
 
-Found by web search only; nothing fetched or built.
+The maintainer's rule: take the candidate with the most GitHub stars, read with `gh api repos/<owner>/<repo> --jq .stargazers_count` on 2026-12-16 (the ANTLR option is compared by its Go runtime repo).
 
-| Candidate | Source | Note |
+| Candidate | Repository | Stars |
 | --- | --- | --- |
-| `github.com/odvcencio/gotreesitter` | https://pkg.go.dev/github.com/odvcencio/gotreesitter | Pure-Go tree-sitter runtime with a Java grammar. Same grammar tables as the cgo build, so the same node shapes and the same walker would apply. Performance claims are the project's own. |
-| `github.com/xo/transit` | https://pkg.go.dev/github.com/xo/transit | Pure-Go port of tree-sitter with a tree-sitter-java v0.23.5 module. |
-| `github.com/antlr4-go/antlr/v4` with the Java grammar from `antlr/grammars-v4` | https://github.com/antlr/grammars-v4 | ANTLR generates Go code; the runtime is pure Go. A different tree shape, so the walker would be rewritten, and the generated parser is large. |
+| Pure-Go tree-sitter runtime with a Java grammar | `odvcencio/gotreesitter` | 607 |
+| ANTLR Go runtime (Java grammar from `antlr/grammars-v4`) | `antlr4-go/antlr` | 152 |
+| Pure-Go tree-sitter port | `xo/transit` | 0 |
 
-The same harness runs them: add one file that registers an extractor, and the existing fixture facts and benchmarks apply unchanged.
+Only the winner, `github.com/odvcencio/gotreesitter` v0.59.0 (MIT), was fetched, into the throwaway module under `scripts/spikes/jvm-parser/` (never atlas's `go.mod`). ANTLR and `xo/transit` were not fetched or measured. Because the winner is a tree-sitter runtime, its Java node shapes match the cgo build and the walker (`treesitter_purego.go`) is the cgo walker with the API differences only; no ANTLR rewrite was needed.
 
-## Choice (provisional)
+## Results: gotreesitter (pure Go)
 
-Not final. If the pure-Go tree-sitter runtime passes the fixture facts and is within a small factor of the cgo timings above, choose it: it keeps the single static `CGO_ENABLED=0` binary, the four-target release script, `install.sh` and the install docs unchanged. If it does not, choose cgo tree-sitter, whose correctness and speed are measured above, and do the follow-on release work below.
+Parse correctness: all five fixtures report exactly the expected facts under `CGO_ENABLED=0` (same 7 harness tests as the cgo build, both with and without the subset tags). The broken file is flagged by `HasError`.
+
+Speed (parse plus the fact walk; Go benchmark, 20 iterations, subset build; the synthetic 5,000-line figure varied between 18 and 25 ms across runs):
+
+| Input | cgo tree-sitter | gotreesitter |
+| --- | --- | --- |
+| fixture (about 1 KB) | 0.24 ms | 0.19 ms |
+| synthetic, about 5,000 lines | 40 ms | 18-25 ms |
+| synthetic, about 50,000 lines | 410 ms | 182 ms |
+
+Pure Go is about 2x faster than the cgo build on this walk, because the cgo build pays a cgo call per node. Memory is higher: about 67 MB allocated for the 50,000-line file against 26 MB for cgo. A `Parser` is not safe for concurrent use; the Extractor needs one parser per goroutine. Cold start (grammar load plus parse of the five fixtures) is 34 ms wall.
+
+Binary size of the spike binary, stripped (`-trimpath -ldflags="-s -w"`), `CGO_ENABLED=0`:
+
+| Build | darwin/arm64 | darwin/amd64 | linux/amd64 | linux/arm64 |
+| --- | --- | --- | --- | --- |
+| all bundled grammars (default tags) | 29.9 MB | 30.6 MB | 30.3 MB | 29.6 MB |
+| `grammar_subset grammar_subset_java` | 9.4 MB | 10.1 MB | 10.0 MB | 9.2 MB |
+
+The same imports with no parser are 1.57 MB, so the parser adds about 7.8 MB with the subset tags and about 28 MB without them; the tags are required. The cgo build adds about 0.7 MB (see above). On atlas's 9.82 MB binary that is roughly 17.6 MB with the subset tags.
+
+Build matrix: all four release targets build from one host with `CGO_ENABLED=0` and no C toolchain; the linux/amd64 output is `ELF 64-bit, statically linked`. `scripts/build-release.sh`, the single `ubuntu-latest` runner, `install.sh` and `go build ./cmd/atlas` keep working. `go build ./cmd/atlas` in the checkout still succeeds.
+
+Licence and supply chain: gotreesitter is MIT. Its README lists a few copyleft grammars (caddy, disassembly, jq, nim); the subset build does not embed them. Its `go.mod` has two requirements, against the cgo path's ten sibling grammar modules. The project is young (created 2026-02-20) and moves fast (v0.59.0, last push 2026-12-16), so pin the version.
+
+## Choice
+
+**gotreesitter, pure Go, `CGO_ENABLED=0`, subset tags.** It passes every fixture fact the cgo build does, parses about 2x faster, and keeps the single static binary, the one-runner four-target release and the documented build commands, which the cgo build would break (no Linux cross-compile from macOS here, glibc linking, a C compiler for `go install`). The costs are about 7.8 MB of binary instead of 0.7 MB, higher memory per parse, and dependence on a young project. The maintainer reviews this choice in the pull request.
 
 ## Follow-on work
 
-- Measure the pure-Go candidate on this harness (needs the maintainer to approve fetching it) and finalise the choice here.
-- If cgo is chosen: change `scripts/build-release.sh` and `.github/workflows/release.yml` to a native-runner or cross-toolchain matrix; decide static versus dynamic Linux linking; update `docs/install.md` ("From source" and "Cutting a release") and ADR-0005's Decisions; add a C-compiler note to the contributor docs.
-- If pure Go is chosen: update ADR-0005's Consequences and the `go-tree-sitter` mention in `docs/design.md`.
-- Either way: record the third-party licence of the chosen parser under "Third-party code in the binary" in `docs/install.md`.
+- ISSUES-35 adds `github.com/odvcencio/gotreesitter` v0.59.0 (pinned) to atlas's `go.mod`, one parser per goroutine, and a per-file size cap to bound memory.
+- Release build: add `-tags 'grammar_subset grammar_subset_java'` to `scripts/build-release.sh` and to any CI build or test job that compiles the Extractor; add a check that the release binary stays under an agreed size (about 18 MB expected).
+- Update ADR-0005's Consequences (pure-Go parser chosen, cgo not needed) and the `go-tree-sitter` mention in `docs/design.md`.
+- Re-measure when a newer gotreesitter release is adopted, and when the Extractor reads a Kotlin or Scala grammar, since each grammar adds a blob.
