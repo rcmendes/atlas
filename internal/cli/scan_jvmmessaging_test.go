@@ -153,3 +153,22 @@ func TestScanRecordsARepositoryOverItsTimeBudgetAsPartialWithAWarning(t *testing
 		t.Errorf("summary lacks the budget warning:\n%s", errOut)
 	}
 }
+
+func TestScanWithConfiguredListenersButNoParserBuildWarnsAndRecordsRepositoryPartial(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	withTerminalStderr(t)
+	root, ws := t.TempDir(), t.TempDir()
+	summaryClone(t, root, "orders", map[string]string{"Cargo.toml": messagingPom, "Dockerfile": "FROM scratch\n", messagingMain: "main listener"})
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n"+messagingSettings)
+	var errb bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {
+		t.Fatalf("scan exit %d:\n%s", code, errb.String())
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errb.String(), "no Java parser") || !strings.Contains(string(raw), `"partial": true`) {
+		t.Errorf("want a no-parser warning and a partial Repository:\n%s\n%s", errb.String(), raw)
+	}
+}

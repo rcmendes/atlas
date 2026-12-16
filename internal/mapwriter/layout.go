@@ -86,6 +86,9 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 		for _, d := range r.Docs {
 			fmt.Fprintf(&b, "- Docs: %s\n", d)
 		}
+		if r.Partial {
+			b.WriteString("- Partial: an Extractor stopped before reading the whole Repository, so some facts may be missing\n")
+		}
 		if len(r.Skipped) > 0 {
 			b.WriteString("\n## Skipped path groups\n\n")
 			for _, g := range r.Skipped {
