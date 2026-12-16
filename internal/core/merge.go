@@ -156,18 +156,22 @@ type Claim struct {
 type DependsOn struct {
 	To  domain.UnitKey `json:"to"`
 	Pin string         `json:"pin,omitempty"`
+	// PinUnresolved is set when the Pin is inherited and its source is outside the Workspace; the Pin is never guessed.
+	PinUnresolved bool `json:"pinUnresolved,omitempty"`
 }
 
 // ExternalLibrary is recorded by name and Pin only; it is never scanned.
 type ExternalLibrary struct {
-	Name string `json:"name"`
-	Pin  string `json:"pin,omitempty"`
+	Name          string `json:"name"`
+	Pin           string `json:"pin,omitempty"`
+	PinUnresolved bool   `json:"pinUnresolved,omitempty"`
 }
 
 // UnresolvedUse is a dependency that looks Internal but has no provider in the Workspace.
 type UnresolvedUse struct {
-	Name string `json:"name"`
-	Pin  string `json:"pin,omitempty"`
+	Name          string `json:"name"`
+	Pin           string `json:"pin,omitempty"`
+	PinUnresolved bool   `json:"pinUnresolved,omitempty"`
 	// Kind says what was unresolved when it is not a dependency: "message-type" for a listener payload type.
 	Kind string `json:"kind,omitempty"`
 }
@@ -251,6 +255,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for _, f := range facts {
 		byKey[f.UnitKey] = append(byKey[f.UnitKey], f)
 	}
+	pins := newPinIndex(byKey)
 	units := make([]MapUnit, 0, len(byKey))
 	providers := map[string]domain.UnitKey{}
 	provide := func(name string, k domain.UnitKey) {
@@ -485,13 +490,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		deps, ext, unres := map[DependsOn]bool{}, map[ExternalLibrary]bool{}, map[UnresolvedUse]bool{}
 		for _, f := range u.Facts {
 			for _, d := range f.Dependencies {
+				pin, pinUnresolved := pins.pinOf(d)
 				switch to, ok := providers[d.Name]; {
 				case !c.Internal(d):
-					ext[ExternalLibrary{d.Name, d.Pin}] = true
+					ext[ExternalLibrary{Name: d.Name, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case !ok:
-					unres[UnresolvedUse{Name: d.Name, Pin: d.Pin}] = true
+					unres[UnresolvedUse{Name: d.Name, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case to != u.Key:
-					deps[DependsOn{to, d.Pin}] = true
+					deps[DependsOn{To: to, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				}
 			}
 		}

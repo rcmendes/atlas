@@ -44,6 +44,9 @@ type plugin struct {
 	mainClass  bool
 }
 
+// managedDep is one entry of a dependencyManagement section as the pom states it.
+type managedDep struct{ group, artifact, version, scope, typ string }
+
 type module struct {
 	file, dir           string
 	groupID, artifactID string
@@ -52,6 +55,8 @@ type module struct {
 	deps                []string // group:artifact
 	depVersions         []string // the version of deps[i] as the pom states it, possibly a ${property}
 	props               map[string]string
+	parentGA            string // group:artifact of the pom this one inherits from, empty when none
+	managed             []managedDep
 	plugins             []plugin
 	running             bool
 	parent              *module
@@ -67,6 +72,27 @@ func (m *module) pin(version string) string {
 		return ""
 	}
 	return version
+}
+
+// pinScope is what this pom offers to the poms that inherit from it, resolved against its own group.
+func (m *module) pinScope() domain.PinScope {
+	s := domain.PinScope{ID: m.gav(), Parent: m.parentGA, Props: m.props}
+	for _, d := range m.managed {
+		group := d.group
+		if group == "" || group == "${project.groupId}" || group == "${pom.groupId}" {
+			group = m.groupID
+		}
+		name := group + ":" + d.artifact
+		if d.scope == "import" && d.typ == "pom" {
+			s.Imports = append(s.Imports, name)
+		} else if d.version != "" {
+			if s.Managed == nil {
+				s.Managed = map[string]string{}
+			}
+			s.Managed[name] = d.version
+		}
+	}
+	return s
 }
 
 func (m *module) gav() string { return m.groupID + ":" + m.artifactID }
@@ -114,6 +140,8 @@ func readPom(file string, raw []byte) (*module, error) {
 	var stack []string
 	var text []strings.Builder
 	var dGroup, dArtifact, dVersion string
+	var pGroup, pArtifact string
+	var md managedDep
 	var cur plugin
 	for {
 		tok, err := dec.Token()
@@ -135,6 +163,8 @@ func readPom(file string, raw []byte) (*module, error) {
 				dGroup, dArtifact, dVersion = "", "", ""
 			case "project/build/plugins/plugin":
 				cur = plugin{}
+			case "project/dependencyManagement/dependencies/dependency":
+				md = managedDep{}
 			}
 		case xml.CharData:
 			if len(text) > 0 {
@@ -148,9 +178,24 @@ func readPom(file string, raw []byte) (*module, error) {
 			case "project/groupId":
 				m.groupID = v
 			case "project/parent/groupId":
+				pGroup = v
 				if m.groupID == "" {
 					m.groupID = v
 				}
+			case "project/parent/artifactId":
+				pArtifact = v
+			case "project/dependencyManagement/dependencies/dependency/groupId":
+				md.group = v
+			case "project/dependencyManagement/dependencies/dependency/artifactId":
+				md.artifact = v
+			case "project/dependencyManagement/dependencies/dependency/version":
+				md.version = v
+			case "project/dependencyManagement/dependencies/dependency/scope":
+				md.scope = v
+			case "project/dependencyManagement/dependencies/dependency/type":
+				md.typ = v
+			case "project/dependencyManagement/dependencies/dependency":
+				m.managed = append(m.managed, md)
 			case "project/artifactId":
 				m.artifactID = v
 			case "project/packaging":
@@ -191,6 +236,9 @@ func readPom(file string, raw []byte) (*module, error) {
 	}
 	if m.packaging == "" {
 		m.packaging = "jar"
+	}
+	if pGroup != "" && pArtifact != "" {
+		m.parentGA = pGroup + ":" + pArtifact
 	}
 	return m, nil
 }
@@ -394,6 +442,15 @@ func treeUnits(v ports.RepositoryView, root *module, byGAV map[string]*module) (
 		})
 		reportModule(v, units[u], m, key, byGAV)
 	}
+	// every pom of the tree offers its Pin scope; one Unit carries them all, and the core finds them by ID
+	for _, m := range all {
+		if !strings.Contains(m.gav(), "\x00") && m.artifactID != "" {
+			units[running[0]].PinScopes = append(units[running[0]].PinScopes, m.pinScope())
+		}
+	}
+	sort.SliceStable(units[running[0]].PinScopes, func(i, j int) bool {
+		return units[running[0]].PinScopes[i].ID < units[running[0]].PinScopes[j].ID
+	})
 	for _, u := range running {
 		reportModule(v, units[u], u, "", byGAV)
 		sort.SliceStable(units[u].Provides, func(i, j int) bool { return units[u].Provides[i].Name < units[u].Provides[j].Name })
@@ -415,7 +472,12 @@ func reportModule(v ports.RepositoryView, u *domain.UnitFact, m *module, comp do
 			continue
 		}
 		seen[d] = true
-		u.Dependencies = append(u.Dependencies, domain.Dependency{Component: comp, Name: d, Kind: domain.RegistryDependency, Pin: m.pin(m.depVersions[i]), Source: src})
+		dep := domain.Dependency{Component: comp, Name: d, Kind: domain.RegistryDependency, Pin: m.pin(m.depVersions[i]), Source: src}
+		if dep.Pin == "" && !strings.Contains(m.gav(), "\x00") {
+			// the pom states no usable version: the core looks for it in the poms this one inherits from
+			dep.PinScope, dep.PinExpr = m.gav(), m.depVersions[i]
+		}
+		u.Dependencies = append(u.Dependencies, dep)
 	}
 }
 
