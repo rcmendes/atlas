@@ -153,6 +153,7 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 	var parser Parser
 	started := now()
 	partial := false
+	var files []parsedFile
 	byUnit := map[domain.UnitKey]*domain.UnitFact{}
 	seen := map[string]bool{}
 	for _, file := range v.Files() {
@@ -193,19 +194,23 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 		if parsed.SyntaxError {
 			warns = append(warns, file+": syntax error, read what parsed")
 		}
-		for _, use := range e.fileUses(parsed) {
-			use.Source = ports.Source(v, Name, file)
+		files = append(files, parsedFile{file: file, unit: unit, parsed: parsed})
+	}
+	inherited := newChains(files)
+	for _, rec := range files {
+		for _, use := range e.fileUses(rec.parsed, inherited) {
+			use.Source = ports.Source(v, Name, rec.file)
 			use.Source.Line = use.line
-			k := string(use.Kind) + " " + string(use.Direction) + " " + use.Name + " " + string(unit.UnitKey) + " " + file
+			k := string(use.Kind) + " " + string(use.Direction) + " " + use.Name + " " + string(rec.unit.UnitKey) + " " + rec.file
 			if seen[k] {
 				continue
 			}
 			seen[k] = true
-			f := byUnit[unit.UnitKey]
+			f := byUnit[rec.unit.UnitKey]
 			if f == nil {
-				f = &domain.UnitFact{UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: unit.Kind,
-					Provenance: domain.Extracted, Source: ports.Source(v, Name, file)}
-				byUnit[unit.UnitKey] = f
+				f = &domain.UnitFact{UnitKey: rec.unit.UnitKey, Path: rec.unit.Path, DisplayName: rec.unit.DisplayName, Kind: rec.unit.Kind,
+					Provenance: domain.Extracted, Source: ports.Source(v, Name, rec.file)}
+				byUnit[rec.unit.UnitKey] = f
 			}
 			f.Uses = append(f.Uses, use.InterfaceUse)
 		}
@@ -233,6 +238,13 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 	return out, nil
 }
 
+// parsedFile is one read Java file with the Unit it belongs to.
+type parsedFile struct {
+	file   string
+	unit   domain.UnitFact
+	parsed File
+}
+
 // lineUse is a use with the line it was read at, which the caller turns into a Source.
 type lineUse struct {
 	domain.InterfaceUse
@@ -242,7 +254,7 @@ type lineUse struct {
 // fileUses turns the listeners and publish sites of one parsed file into uses, without their Source. A payload that
 // is no Message type (a primitive, a java.lang type) is untyped: it is a use of the Topic only when the site states
 // a Topic literal, so that untyped messages still join on the Topic.
-func (e Extractor) fileUses(parsed File) []lineUse {
+func (e Extractor) fileUses(parsed File, inherited chains) []lineUse {
 	var out []lineUse
 	add := func(dir domain.Direction, class string, typeParams []string, written string, topics []string, line int) {
 		name, res := resolve(parsed, class, typeParams, written)
@@ -265,6 +277,16 @@ func (e Extractor) fileUses(parsed File) []lineUse {
 		add(domain.Consumes, l.Class, l.TypeParams, written, e.topics(l), l.Line)
 	}
 	for _, p := range parsed.Publishes {
+		if p.Publisher == "" {
+			switch inherited.publisherOf(parsed, p) {
+			case notPublisher:
+				continue
+			case unknownPublisher:
+				out = append(out, lineUse{domain.InterfaceUse{Kind: domain.UnresolvedPayloadUse, Direction: domain.Publishes,
+					Name: "publisher " + p.Receiver + " inherited by " + p.Class + "." + p.Method}, p.Line})
+				continue
+			}
+		}
 		written := ""
 		if strings.TrimSpace(p.Payload) != "" {
 			written, _ = payloadType([]string{p.Payload})
