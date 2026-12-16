@@ -4,12 +4,18 @@
   --warn: #c2570c; --ext: #b54708; --store: #6941c6; --focus: #2f6fed;
   --calls: #2f6fed; --depends: #475467; --bundles: #7a4fd6; --wraps: #0e9384; --data: #6941c6; --topic: #c11574; --external: #b54708;
 }
+/* The Theme select sets data-theme; without it the system's colour scheme decides. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #11141a; --panel: #1a1e26; --ink: #e8eaf0; --muted: #98a2b3; --line: #2f3542; --repo: #1f242e;
     --service: #6b9bff; --library: #2ec4b0; --tool: #98a2b3; --app: #a98bf0; --warn: #f0903c; --focus: #6b9bff;
     --calls: #6b9bff; --depends: #98a2b3; --bundles: #a98bf0; --wraps: #2ec4b0; --data: #a98bf0; --topic: #f06aa8; --external: #f0903c;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #11141a; --panel: #1a1e26; --ink: #e8eaf0; --muted: #98a2b3; --line: #2f3542; --repo: #1f242e;
+  --service: #6b9bff; --library: #2ec4b0; --tool: #98a2b3; --app: #a98bf0; --warn: #f0903c; --focus: #6b9bff;
+  --calls: #6b9bff; --depends: #98a2b3; --bundles: #a98bf0; --wraps: #2ec4b0; --data: #a98bf0; --topic: #f06aa8; --external: #f0903c;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
