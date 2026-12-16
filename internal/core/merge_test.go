@@ -266,7 +266,7 @@ func TestRelationshipsFromDeploymentsExternalSystemsAndClientLibraries(t *testin
 		!reflect.DeepEqual(w.SharesDataStore[0].With, []domain.UnitKey{"acme/api"}) {
 		t.Fatalf("shares %+v / %+v", a.SharesDataStore, w.SharesDataStore)
 	}
-	if len(a.PublishesConsumes) != 2 || a.PublishesConsumes[0].Name != "KAFKA_BROKERS" || a.PublishesConsumes[1].Name != "bus" || a.PublishesConsumes[1].Provenance != domain.Inferred {
+	if len(a.PublishesConsumes) != 1 || a.PublishesConsumes[0].Name != "bus" || a.PublishesConsumes[0].Provenance != domain.Inferred {
 		t.Fatalf("topics %+v", a.PublishesConsumes)
 	}
 	if len(a.ExternalSystems) != 1 || a.ExternalSystems[0].Name != "stripe" || !reflect.DeepEqual(a.ExternalSystems[0].Via, []string{"STRIPE_API_URL", "api.stripe.com"}) {
@@ -307,5 +307,26 @@ func TestMergeKeepsGRPCAndGraphQLInterfacesOutOfRelationships(t *testing.T) {
 				t.Errorf("web called a non-HTTP Interface: %+v", u.Calls)
 			}
 		}
+	}
+}
+
+// A broker image in compose or a broker env var names no Topic and no direction: it is a Deployment fact only.
+func TestBrokerLevelHintsAreDeploymentFactsOnly(t *testing.T) {
+	src := domain.Source{Repository: "acme", Location: "deploy/compose.yml"}
+	envSrc := domain.Source{Repository: "acme", Location: "api/app.yml"}
+	api := domain.UnitFact{UnitKey: "acme/api", DisplayName: "api", Kind: domain.Service, Provenance: domain.Extracted, Source: src,
+		Deployments: []domain.Deployment{{Tool: "Docker Compose", Unit: "acme/api", Topics: []string{"bus"}, BrokerLevel: true, Source: src}},
+		Uses: []domain.InterfaceUse{{Kind: domain.InfraVarUse, Name: "KAFKA_BOOTSTRAP_HOST", Source: envSrc},
+			{Kind: domain.InfraVarUse, Name: "DATABASE_URL", Source: envSrc}}}
+	got := core.MergeFacts([]domain.UnitFact{api}, core.Classifier{})
+	if len(got) != 1 || len(got[0].PublishesConsumes) != 0 {
+		t.Fatalf("publishes/consumes %+v", got)
+	}
+	want := []domain.Deployment{
+		{Tool: "Docker Compose", Unit: "acme/api", Topics: []string{"bus"}, BrokerLevel: true, Source: src},
+		{Tool: "Environment variable", Unit: "acme/api", Topics: []string{"KAFKA_BOOTSTRAP_HOST"}, BrokerLevel: true, Source: envSrc},
+	}
+	if !reflect.DeepEqual(got[0].Deployments, want) {
+		t.Fatalf("deployments %+v", got[0].Deployments)
 	}
 }
