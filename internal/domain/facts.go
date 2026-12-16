@@ -137,7 +137,10 @@ type Deployment struct {
 	Unit       UnitKey  `json:"unit"`
 	Topics     []string `json:"topics,omitempty"`
 	DataStores []string `json:"dataStores,omitempty"`
-	Source     Source   `json:"source"`
+	// BrokerLevel says Topics holds broker-level hints (a compose broker service, a broker env var name): they name
+	// no Topic and no direction, so they stay a Deployment fact and never become Publishes / Consumes.
+	BrokerLevel bool   `json:"brokerLevel,omitempty"`
+	Source      Source `json:"source"`
 }
 
 // Bundle says the Unit packages the build output of another Unit.
