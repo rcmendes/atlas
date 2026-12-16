@@ -13,7 +13,11 @@ import (
 
 func main() {
 	root, build := os.Args[1], os.Args[2]
-	ex := jvmparser.Extractors()[build]
+	parser, ok := jvmparser.Parsers()[build]
+	if !ok {
+		fmt.Fprintln(os.Stderr, "unknown parser build", build)
+		os.Exit(2)
+	}
 	n, files := 0, 0
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".java") {
@@ -23,7 +27,7 @@ func main() {
 		if err != nil {
 			return err
 		}
-		f, _, err := ex(b, jvmparser.DefaultSettings)
+		f, _, err := parser.Parse(b, jvmparser.DefaultSettings)
 		n += len(f)
 		files++
 		return err

@@ -12,5 +12,15 @@ type Settings struct {
 // DefaultSettings are the settings the fixtures use.
 var DefaultSettings = Settings{ListenerAnnotation: "Listen", PublishMethod: "send"}
 
-// Extractor turns Java source into sorted, comparable fact lines.
-type Extractor func(src []byte, s Settings) (facts []string, hasError bool, err error)
+// JavaParser is the seam between the JVM messaging Extractor and a parser build. It turns
+// Java source bytes into the sorted fact lines the shared fixture test compares, and says
+// whether the source had a syntax error. Any implementation must pass TestFixtureFacts.
+type JavaParser interface {
+	Parse(src []byte, s Settings) (facts []string, hasSyntaxError bool, err error)
+}
+
+// ParserFunc adapts a function to JavaParser.
+type ParserFunc func(src []byte, s Settings) ([]string, bool, error)
+
+// Parse calls f.
+func (f ParserFunc) Parse(src []byte, s Settings) ([]string, bool, error) { return f(src, s) }

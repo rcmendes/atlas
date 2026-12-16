@@ -19,7 +19,7 @@ func syntheticSource(n int) []byte {
 
 func BenchmarkParse(b *testing.B) {
 	small := readFixture(b, "OrderListener.java")
-	for name, ex := range Extractors() {
+	for name, p := range Parsers() {
 		for _, c := range []struct {
 			label string
 			src   []byte
@@ -28,7 +28,7 @@ func BenchmarkParse(b *testing.B) {
 				b.SetBytes(int64(len(c.src)))
 				b.ReportAllocs()
 				for i := 0; i < b.N; i++ {
-					if _, _, err := ex(c.src, DefaultSettings); err != nil {
+					if _, _, err := p.Parse(c.src, DefaultSettings); err != nil {
 						b.Fatal(err)
 					}
 				}

@@ -8,7 +8,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-func init() { registered["gotreesitter-purego"] = extractGoTreeSitter }
+func init() { Register("gotreesitter-purego", ParserFunc(extractGoTreeSitter)) }
 
 func extractGoTreeSitter(src []byte, s Settings) ([]string, bool, error) {
 	lang := grammars.JavaLanguage()

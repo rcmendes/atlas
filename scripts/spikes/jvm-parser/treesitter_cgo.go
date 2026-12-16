@@ -10,7 +10,7 @@ import (
 	java "github.com/tree-sitter/tree-sitter-java/bindings/go"
 )
 
-func init() { registered["tree-sitter-cgo"] = extractTreeSitterCgo }
+func init() { Register("tree-sitter-cgo", ParserFunc(extractTreeSitterCgo)) }
 
 func extractTreeSitterCgo(src []byte, s Settings) ([]string, bool, error) {
 	p := sitter.NewParser()

@@ -47,11 +47,11 @@ var want = map[string][]string{
 }
 
 func TestFixtureFacts(t *testing.T) {
-	for name, ex := range Extractors() {
+	for name, p := range Parsers() {
 		for file, wantFacts := range want {
 			t.Run(name+"/"+file, func(t *testing.T) {
 				src := readFixture(t, file)
-				got, hasErr, err := ex(src, DefaultSettings)
+				got, hasErr, err := p.Parse(src, DefaultSettings)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -64,7 +64,7 @@ func TestFixtureFacts(t *testing.T) {
 			})
 		}
 		t.Run(name+"/Broken.java", func(t *testing.T) {
-			_, hasErr, err := ex(readFixture(t, "Broken.java"), DefaultSettings)
+			_, hasErr, err := p.Parse(readFixture(t, "Broken.java"), DefaultSettings)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,27 @@ func readFixture(t testing.TB, file string) []byte {
 }
 
 func TestParserBuildsAreRegistered(t *testing.T) {
-	if len(Extractors()) == 0 {
+	if len(Parsers()) == 0 {
 		t.Fatal("no parser build is compiled in")
+	}
+}
+
+func TestRegisterRejectsDuplicateAndNil(t *testing.T) {
+	name := "test-duplicate-build"
+	p := ParserFunc(func([]byte, Settings) ([]string, bool, error) { return nil, false, nil })
+	Register(name, p)
+	defer delete(registered, name)
+	for label, fn := range map[string]func(){
+		"duplicate": func() { Register(name, p) },
+		"nil":       func() { Register("test-nil-build", nil) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s registration did not panic", label)
+				}
+			}()
+			fn()
+		}()
 	}
 }
