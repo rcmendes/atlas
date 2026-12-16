@@ -166,6 +166,9 @@ type Interface struct {
 	BaseHosts  []Host        `json:"baseHosts,omitempty"`
 	Provenance Provenance    `json:"provenance"`
 	Source     Source        `json:"source"`
+	// Component is set on a package Interface that belongs to one Component of the Unit (a published Maven module
+	// inside a service's build); empty when the Unit as a whole provides it.
+	Component ComponentKey `json:"component,omitempty"`
 }
 
 type UseKind string

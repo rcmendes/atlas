@@ -25,9 +25,11 @@ const (
 // Extractor reads pom.xml files. A module that runs as a long-lived process (an executable packaging or plugin,
 // or a Dockerfile entry point) is a Service unit; every other module is a Component of the Unit whose build it serves.
 // A module tree with no running module is one Library unit at its root, holding the other modules as Components.
+// Every module that is not a pom aggregator is reported as a published package Interface (its group:artifact), and
+// the dependencies on artifacts outside the Repository are reported as registry Dependencies. Whether another
+// Repository consumes a module is decided in the core merge, which promotes such a Component to a Library unit.
 // shortcut: a module served by several running modules attaches to the first of them by path, and a module no
-// running module depends on attaches to the first running module of its tree; revisit when ADR-0018's
-// Library units for published client modules land.
+// running module depends on attaches to the first running module of its tree. Dependencies carry no version Pin.
 type Extractor struct{}
 
 // Name returns the Extractor's name.
@@ -367,11 +369,31 @@ func treeUnits(v ports.RepositoryView, root *module, byGAV map[string]*module) (
 		units[u].Components = append(units[u].Components, domain.Component{
 			Key: key, Path: rel, DisplayName: m.name(v), Provenance: domain.Extracted, Source: ports.Source(v, "maven", m.file),
 		})
+		reportModule(v, units[u], m, key, byGAV)
 	}
 	for _, u := range running {
+		reportModule(v, units[u], u, "", byGAV)
+		sort.SliceStable(units[u].Provides, func(i, j int) bool { return units[u].Provides[i].Name < units[u].Provides[j].Name })
 		out = append(out, *units[u])
 	}
 	return out, nil
+}
+
+// reportModule adds the package Interface m publishes and the Dependencies it declares on artifacts that no module of
+// the Repository builds. comp is m's Component key, empty when m is the Unit itself.
+func reportModule(v ports.RepositoryView, u *domain.UnitFact, m *module, comp domain.ComponentKey, byGAV map[string]*module) {
+	src := ports.Source(v, "maven", m.file)
+	if m.packaging != "pom" && m.artifactID != "" && !strings.Contains(m.gav(), "\x00") {
+		u.Provides = append(u.Provides, domain.Interface{Kind: domain.Package, Name: m.gav(), Provenance: domain.Extracted, Source: src, Component: comp})
+	}
+	seen := map[string]bool{}
+	for _, d := range m.deps {
+		if seen[d] || byGAV[d] != nil || strings.Contains(d, "\x00") || strings.Contains(d, "${") || strings.HasSuffix(d, ":") {
+			continue
+		}
+		seen[d] = true
+		u.Dependencies = append(u.Dependencies, domain.Dependency{Component: comp, Name: d, Kind: domain.RegistryDependency, Source: src})
+	}
 }
 
 func (m *module) name(v ports.RepositoryView) string {
