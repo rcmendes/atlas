@@ -1,11 +1,15 @@
 package conventions_test
 
 import (
+	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/adapters/conventions"
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/testutil"
 )
 
@@ -144,5 +148,89 @@ func TestInvalidTopicACLRulesAreRejectedNamingThem(t *testing.T) {
 	}
 	if _, err := domain.TopicACLRuleOf("acls", "a/{unit}.yaml", "r", ""); err != nil {
 		t.Errorf("a rule listing only reads is valid: %v", err)
+	}
+}
+
+var aclRule, _ = domain.TopicACLRuleOf("acls", "acls/{unit}.yaml", "reads", "writes")
+
+func TestTopicACLFileYieldsOneGrantPerListedTopicWithItsDirection(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/deploy", Rev: "abc", Tree: map[string]string{
+		"acls/orders.yaml":    "reads: [payments.events, inventory.updates]\nwrites: [orders.events]\n",
+		"acls/payments.yaml":  "reads: [orders.events]\nwrites: [payments.events]\n",
+		"acls/notes.txt":      "reads: [ignored]\n",
+		"other/orders.yaml":   "reads: [ignored]\n",
+		"acls/sub/extra.yaml": "reads: [ignored]\n",
+	}}
+	x := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}
+	got, err := x.ExtractGrants(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := func(f string) domain.Source {
+		return domain.Source{Repository: "acme/deploy", SHA: "abc", Extractor: "conventions", Location: f}
+	}
+	want := []domain.TopicGrant{
+		{Unit: "orders", Topic: "inventory.updates", Direction: domain.Consumes, Source: src("acls/orders.yaml")},
+		{Unit: "orders", Topic: "orders.events", Direction: domain.Publishes, Source: src("acls/orders.yaml")},
+		{Unit: "orders", Topic: "payments.events", Direction: domain.Consumes, Source: src("acls/orders.yaml")},
+		{Unit: "payments", Topic: "orders.events", Direction: domain.Consumes, Source: src("acls/payments.yaml")},
+		{Unit: "payments", Topic: "payments.events", Direction: domain.Publishes, Source: src("acls/payments.yaml")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExtractGrants = %+v, want %+v", got, want)
+	}
+}
+
+func TestTopicACLRecordsOnlyTopicNamesNeverOtherKeysOrConnectionStrings(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/deploy", Rev: "abc", Tree: map[string]string{
+		"acls/orders.yaml": "password: hunter2\nbootstrap: \"broker.internal:9092\"\n" +
+			"reads: [\"kafka://svc:s3cret@broker:9092/payments\", 42, ok.topic]\nwrites: [orders.events]\n",
+	}}
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}.ExtractGrants(v)
+	var warns ports.Warnings
+	if !errors.As(err, &warns) || len(warns) == 0 {
+		t.Fatalf("want a skipped-entry warning, got %v", err)
+	}
+	for _, text := range []string{fmt.Sprintf("%+v", got), err.Error()} {
+		for _, secret := range []string{"hunter2", "s3cret", "broker", "kafka://"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("%q leaked into %s", secret, text)
+			}
+		}
+	}
+	var topics []string
+	for _, g := range got {
+		topics = append(topics, string(g.Direction)+" "+g.Topic)
+	}
+	if want := []string{"consumes ok.topic", "publishes orders.events"}; !reflect.DeepEqual(topics, want) {
+		t.Fatalf("grants %v, want %v", topics, want)
+	}
+}
+
+func TestTopicACLWarnsAboutAMalformedFileAndKeepsTheRest(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/deploy", Tree: map[string]string{
+		"acls/bad.yaml":  "reads: [unclosed\n",
+		"acls/good.yaml": "writes: [t.one]\n",
+	}}
+	got, err := conventions.Extractor{Rules: []domain.ConventionRule{aclRule}}.ExtractGrants(v)
+	var warns ports.Warnings
+	if !errors.As(err, &warns) || len(warns) != 1 || !strings.Contains(warns[0], "acls/bad.yaml") || len(got) != 1 || got[0].Unit != "good" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestTopicACLRuleYieldsNoFactsAndPinnedRulesYieldNoGrants(t *testing.T) {
+	v := testutil.FileTree{Repo: "acme/web", Rev: "abc", Tree: map[string]string{
+		"acls/web.yaml":     "writes: [web.events]\n",
+		"contract.pin.json": `{"provider":"acme/billing","tag":"v1","asset":"openapi.yaml"}`,
+	}}
+	x := conventions.Extractor{Rules: []domain.ConventionRule{aclRule, rule}}
+	facts, err := x.Extract(v, prior)
+	if err != nil || len(facts) != 1 || len(facts[0].Uses) != 1 {
+		t.Fatal(facts, err)
+	}
+	grants, err := x.ExtractGrants(v)
+	if err != nil || len(grants) != 1 || grants[0].Topic != "web.events" {
+		t.Fatal(grants, err)
 	}
 }

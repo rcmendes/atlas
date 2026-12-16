@@ -226,3 +226,23 @@ type InterfaceUse struct {
 	Provider RepositoryName `json:"provider,omitempty"`
 	Pin      string         `json:"pin,omitempty"`
 }
+
+// Direction says which way a Unit's messages travel on a Topic.
+type Direction string
+
+const (
+	// Publishes means the Unit sends messages to the Topic.
+	Publishes Direction = "publishes"
+	// Consumes means the Unit receives messages from the Topic.
+	Consumes Direction = "consumes"
+)
+
+// TopicGrant says a Unit, named only by the name a Convention rule's placeholder matched, reads or writes a Topic.
+// The file that states it may sit in a Repository other than the Unit's, so the Extractor cannot name the Unit:
+// the core merge matches the name to the Units of the Workspace. A grant is Inferred, and holds the Topic name only.
+type TopicGrant struct {
+	Unit      string    `json:"unit"`
+	Topic     string    `json:"topic"`
+	Direction Direction `json:"direction"`
+	Source    Source    `json:"source"`
+}
