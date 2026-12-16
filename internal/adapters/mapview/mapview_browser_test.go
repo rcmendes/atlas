@@ -2,11 +2,15 @@ package mapview
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,5 +165,123 @@ func TestDrawerEntryPointsInBrowser(t *testing.T) {
 	}
 	if r, ok := reqs["LED-3 · <img src=x onerror=alert(1)>"]; !ok || r[0] != "" || got.HintImgs != 0 {
 		t.Errorf("javascript: URL or hostile hint mishandled; all = %v imgs=%d", got.Reqs, got.HintImgs)
+	}
+}
+
+// manyUnitsMap is a Map of n Units named "Unit 000", "Unit 001", and so on.
+func manyUnitsMap(t *testing.T, n int) []byte {
+	t.Helper()
+	units := make([]map[string]any, n)
+	for i := range units {
+		units[i] = map[string]any{
+			"key": fmt.Sprintf("acme-co/many::u%03d", i), "displayName": fmt.Sprintf("Unit %03d", i),
+			"kind": "Service", "repository": "acme-co/many", "path": fmt.Sprintf("u%03d", i),
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/many"}}, "units": units})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
+	chrome := chromeAvailable()
+	if chrome == "" {
+		t.Skip("Chrome or Chromium not found: skipping the Map view browser test")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), manyUnitsMap(t, 300), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: Handler(dir, "tok", ln.Addr().(*net.TCPAddr).Port), ReadHeaderTimeout: time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	}()
+	defer srv.Close()
+
+	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
+		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chrome))...)
+	defer cancelAlloc()
+	ctx, cancel := chromedp.NewContext(alloc)
+	defer cancel()
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank")); err != nil { // starts the browser, which a timeout must not wrap
+		t.Fatal(err)
+	}
+	ctx, cancelT := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelT()
+
+	text := func(sel string) string {
+		s, err := chromedp.Run(ctx, chromedp.Text(sel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	// place searches for q and chooses the result named name.
+	place := func(q, name string) {
+		t.Helper()
+		if err := chromedp.Do(ctx,
+			chromedp.SendKeys(`#q`, q),
+			chromedp.WaitVisible(`#results`),
+			chromedp.Click(fmt.Sprintf(`//ul[@id="results"]//button[normalize-space(.)=%q]`, name)),
+			chromedp.WaitNotVisible(`#results`),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+		chromedp.WaitVisible(`#placed-count`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('placed-count').textContent.includes('of 300')`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(`#placed-count`); got != "0 of 300 Units placed" {
+		t.Errorf("on load: %q, want no Unit placed", got)
+	}
+	if got := text(`#empty`); !strings.Contains(got, "Search") {
+		t.Errorf("empty graph should tell the developer to search, got %q", got)
+	}
+	drawn := func() string {
+		v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`String(document.getElementById('cy').getAttribute('data-units'))`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got := drawn(); got != "0" {
+		t.Errorf("drawn Units on load = %s, want 0", got)
+	}
+
+	place("Unit 007", "Unit 007")
+	if got := drawn(); got != "1" {
+		t.Errorf("drawn Units after the first placement = %s, want 1", got)
+	}
+	if got := text(`#placed-count`); got != "1 of 300 Units placed" {
+		t.Errorf("after the first search: %q, want 1 placed", got)
+	}
+	if got := text(`#placed`); !strings.Contains(got, "Unit 007") {
+		t.Errorf("placed Units = %q, want Unit 007", got)
+	}
+
+	place("Unit 250", "Unit 250")
+	if got := text(`#placed-count`); got != "2 of 300 Units placed" {
+		t.Errorf("after the second search: %q, want 2 placed", got)
+	}
+	if got := drawn(); got != "2" {
+		t.Errorf("drawn Units after the second placement = %s, want 2", got)
+	}
+	if got := text(`#placed`); !strings.Contains(got, "Unit 007") || !strings.Contains(got, "Unit 250") {
+		t.Errorf("placed Units = %q, want the first Unit kept and the second added", got)
 	}
 }

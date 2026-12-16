@@ -1,0 +1,402 @@
+// Package maven reads Maven pom files into Units and Components. It never runs Maven, never resolves
+// external entities and makes no network calls.
+package maven
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
+)
+
+// Caps on what the pom reader accepts; a pom over either is skipped with a warning.
+const (
+	maxPomBytes = 1 << 20
+	maxPomDepth = 64
+)
+
+// Extractor reads pom.xml files. A module that runs as a long-lived process (an executable packaging or plugin,
+// or a Dockerfile entry point) is a Service unit; every other module is a Component of the Unit whose build it serves.
+// A module tree with no running module is one Library unit at its root, holding the other modules as Components.
+// shortcut: a module served by several running modules attaches to the first of them by path, and a module no
+// running module depends on attaches to the first running module of its tree; revisit when ADR-0018's
+// Library units for published client modules land.
+type Extractor struct{}
+
+// Name returns the Extractor's name.
+func (Extractor) Name() string { return "maven" }
+
+// Stage returns the Structure stage.
+func (Extractor) Stage() ports.Stage { return ports.Structure }
+
+type plugin struct {
+	artifactID string
+	mainClass  bool
+}
+
+type module struct {
+	file, dir           string
+	groupID, artifactID string
+	packaging           string
+	modules             []string
+	deps                []string // group:artifact
+	plugins             []plugin
+	running             bool
+	parent              *module
+	children            []*module
+}
+
+func (m *module) gav() string { return m.groupID + ":" + m.artifactID }
+
+// executablePlugins make a module run no matter how its jar is configured.
+var executablePlugins = map[string]bool{"spring-boot-maven-plugin": true, "quarkus-maven-plugin": true, "appassembler-maven-plugin": true}
+
+// mainClassPlugins make a module run when they configure a mainClass.
+var mainClassPlugins = map[string]bool{"maven-jar-plugin": true, "maven-shade-plugin": true, "maven-assembly-plugin": true}
+
+func (m *module) runsByBuild() bool {
+	if m.packaging == "war" {
+		return true
+	}
+	for _, p := range m.plugins {
+		if executablePlugins[p.artifactID] || (mainClassPlugins[p.artifactID] && p.mainClass) {
+			return true
+		}
+	}
+	return false
+}
+
+// customEntity matches a reference to a declared entity such as &xxe;, but not the five predefined ones.
+// readPom drops them before parsing: nothing ever expands them, and an undefined reference would fail the file.
+var customEntity = regexp.MustCompile(`&[A-Za-z_][A-Za-z0-9_.-]*;`)
+
+func dropEntityRefs(raw []byte) []byte {
+	return customEntity.ReplaceAllFunc(raw, func(ref []byte) []byte {
+		switch string(ref) {
+		case "&amp;", "&lt;", "&gt;", "&quot;", "&apos;":
+			return ref
+		}
+		return nil
+	})
+}
+
+// readPom parses one pom without resolving entities: encoding/xml never reads external entities, and the
+// references to declared ones are removed first. A DOCTYPE with entity declarations is read as an ignored directive.
+func readPom(file string, raw []byte) (*module, error) {
+	if len(raw) > maxPomBytes {
+		return nil, fmt.Errorf("larger than the %d byte cap", maxPomBytes)
+	}
+	dec := xml.NewDecoder(bytes.NewReader(dropEntityRefs(raw)))
+	m := &module{file: file, dir: strings.TrimSuffix(path.Dir(file), ".")}
+	var stack []string
+	var text []strings.Builder
+	var dGroup, dArtifact string
+	var cur plugin
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			stack = append(stack, t.Name.Local)
+			text = append(text, strings.Builder{})
+			if len(stack) > maxPomDepth {
+				return nil, fmt.Errorf("nested deeper than the %d level cap", maxPomDepth)
+			}
+			switch strings.Join(stack, "/") {
+			case "project/dependencies/dependency":
+				dGroup, dArtifact = "", ""
+			case "project/build/plugins/plugin":
+				cur = plugin{}
+			}
+		case xml.CharData:
+			if len(text) > 0 {
+				text[len(text)-1].Write(t)
+			}
+		case xml.EndElement:
+			p := strings.Join(stack, "/")
+			v := strings.TrimSpace(text[len(text)-1].String())
+			stack, text = stack[:len(stack)-1], text[:len(text)-1]
+			switch p {
+			case "project/groupId":
+				m.groupID = v
+			case "project/parent/groupId":
+				if m.groupID == "" {
+					m.groupID = v
+				}
+			case "project/artifactId":
+				m.artifactID = v
+			case "project/packaging":
+				m.packaging = v
+			case "project/modules/module":
+				if v != "" {
+					m.modules = append(m.modules, v)
+				}
+			case "project/dependencies/dependency/groupId":
+				dGroup = v
+			case "project/dependencies/dependency/artifactId":
+				dArtifact = v
+			case "project/dependencies/dependency":
+				switch dGroup {
+				case "", "${project.groupId}", "${pom.groupId}":
+					dGroup = "\x00own"
+				}
+				m.deps = append(m.deps, dGroup+":"+dArtifact)
+			case "project/build/plugins/plugin/artifactId":
+				cur.artifactID = v
+			case "project/build/plugins/plugin":
+				m.plugins = append(m.plugins, cur)
+			default:
+				if strings.HasPrefix(p, "project/build/plugins/plugin/configuration/") && strings.HasSuffix(p, "/mainClass") {
+					cur.mainClass = true
+				}
+			}
+		}
+	}
+	if m.packaging == "" {
+		m.packaging = "jar"
+	}
+	return m, nil
+}
+
+func isPomFile(file string) bool {
+	if path.Base(file) != "pom.xml" {
+		return false
+	}
+	for _, seg := range strings.Split(path.Dir(file), "/") {
+		if seg == "src" || seg == "target" {
+			return false // test data and build output, not a module
+		}
+	}
+	return true
+}
+
+// Extract builds the Units. It returns ports.Warnings next to the facts when it skipped a pom.
+func (Extractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	var mods []*module
+	var warns ports.Warnings
+	byDir := map[string]*module{}
+	for _, file := range v.Files() {
+		if !isPomFile(file) {
+			continue
+		}
+		raw, _ := v.Read(file)
+		m, err := readPom(file, raw)
+		if err != nil {
+			warns = append(warns, fmt.Sprintf("%s: pom skipped: %v", file, err))
+			continue
+		}
+		mods = append(mods, m)
+		byDir[m.dir] = m
+	}
+	sort.SliceStable(mods, func(i, j int) bool { return mods[i].dir < mods[j].dir })
+	for _, m := range mods {
+		if m.groupID == "" {
+			m.groupID = "\x00own"
+		}
+		for i, d := range m.deps {
+			m.deps[i] = strings.Replace(d, "\x00own", m.groupID, 1)
+		}
+		for _, name := range m.modules {
+			dir := path.Clean(path.Join(m.dir, name))
+			if strings.HasSuffix(dir, ".xml") {
+				dir = path.Dir(dir)
+			}
+			if dir == "." {
+				dir = ""
+			}
+			if c := byDir[dir]; c != nil && c != m && c.parent == nil {
+				c.parent = m
+				m.children = append(m.children, c)
+			}
+		}
+	}
+	markRunning(v, mods)
+	byGAV := map[string]*module{}
+	for _, m := range mods {
+		if _, dup := byGAV[m.gav()]; !dup {
+			byGAV[m.gav()] = m
+		}
+	}
+	var out []domain.UnitFact
+	for _, root := range mods {
+		if root.parent != nil {
+			continue
+		}
+		facts, err := treeUnits(v, root, byGAV)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	if len(warns) > 0 {
+		return out, warns
+	}
+	return out, nil
+}
+
+// markRunning sets running on modules that run by build config or by a Dockerfile entry point in their folder.
+func markRunning(v ports.RepositoryView, mods []*module) {
+	for _, m := range mods {
+		m.running = m.runsByBuild()
+	}
+	for _, file := range v.Files() {
+		if !ports.IsDockerfile(file) {
+			continue
+		}
+		// only a module whose own folder holds the Dockerfile owns it, and a packaging=pom aggregator never runs
+		var owner *module
+		for _, m := range mods {
+			if m.dir == path.Dir(file) || (m.dir == "" && path.Dir(file) == ".") {
+				owner = m
+			}
+		}
+		if owner != nil && owner.packaging == "pom" {
+			continue
+		}
+		if raw, _ := v.Read(file); owner != nil && hasEntryPoint(raw) {
+			owner.running = true
+		}
+	}
+}
+
+func hasEntryPoint(dockerfile []byte) bool {
+	for _, line := range strings.Split(string(dockerfile), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 1 && (strings.EqualFold(f[0], "ENTRYPOINT") || strings.EqualFold(f[0], "CMD")) {
+			return true
+		}
+	}
+	return false
+}
+
+func walk(m *module, visit func(*module)) {
+	visit(m)
+	for _, c := range m.children {
+		walk(c, visit)
+	}
+}
+
+// treeUnits turns one module tree into Units.
+func treeUnits(v ports.RepositoryView, root *module, byGAV map[string]*module) ([]domain.UnitFact, error) {
+	var all, running []*module
+	inTree := map[*module]bool{}
+	walk(root, func(m *module) { all = append(all, m); inTree[m] = true })
+	sort.SliceStable(all, func(i, j int) bool { return all[i].dir < all[j].dir })
+	for _, m := range all {
+		if m.running {
+			running = append(running, m)
+		}
+	}
+	if len(running) == 0 {
+		running = []*module{root}
+	}
+	isUnit := map[*module]bool{}
+	for _, m := range running {
+		isUnit[m] = true
+	}
+	owner := map[*module]*module{}
+	for _, u := range running {
+		seen := map[*module]bool{u: true}
+		queue := []*module{u}
+		for len(queue) > 0 {
+			m := queue[0]
+			queue = queue[1:]
+			for _, d := range m.deps {
+				c := byGAV[d]
+				if c == nil || seen[c] || !inTree[c] || isUnit[c] {
+					continue
+				}
+				seen[c] = true
+				if owner[c] == nil {
+					owner[c] = u
+				}
+				queue = append(queue, c)
+			}
+		}
+	}
+	units := map[*module]*domain.UnitFact{}
+	var out []domain.UnitFact
+	for _, u := range running {
+		key, err := domain.UnitKeyOf(v.Name(), u.dir)
+		if err != nil {
+			return nil, err
+		}
+		kind := domain.Service
+		if !u.running {
+			kind = domain.Library
+		}
+		units[u] = &domain.UnitFact{
+			UnitKey: key, Path: u.dir, DisplayName: u.name(v), Kind: kind, Provenance: domain.Extracted,
+			Source: ports.Source(v, "maven", u.file),
+		}
+	}
+	for _, m := range all {
+		if isUnit[m] || m.packaging == "pom" {
+			continue // aggregators and parents only organise the build
+		}
+		u := owner[m]
+		if u == nil {
+			u = running[0]
+		}
+		rel, up := relPath(u.dir, m.dir)
+		key, err := domain.ComponentKeyOf(units[u].UnitKey, rel)
+		if err != nil {
+			return nil, err
+		}
+		if up {
+			// a module outside the Unit's folder is keyed by its own Repository path, so the key stays clean
+			uk, err := domain.UnitKeyOf(v.Name(), m.dir)
+			if err != nil {
+				return nil, err
+			}
+			key = domain.ComponentKey(uk)
+		}
+		units[u].Components = append(units[u].Components, domain.Component{
+			Key: key, Path: rel, DisplayName: m.name(v), Provenance: domain.Extracted, Source: ports.Source(v, "maven", m.file),
+		})
+	}
+	for _, u := range running {
+		out = append(out, *units[u])
+	}
+	return out, nil
+}
+
+func (m *module) name(v ports.RepositoryView) string {
+	switch {
+	case m.artifactID != "":
+		return m.artifactID
+	case m.dir == "":
+		return v.Name().Folder()
+	}
+	return path.Base(m.dir)
+}
+
+// relPath is dir relative to unitDir, and whether it climbs out of it ("../x").
+func relPath(unitDir, dir string) (string, bool) {
+	if unitDir == "" {
+		return dir, false
+	}
+	if strings.HasPrefix(dir, unitDir+"/") {
+		return strings.TrimPrefix(dir, unitDir+"/"), false
+	}
+	// strip the common leading folders
+	a, b := strings.Split(unitDir, "/"), strings.Split(dir, "/")
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	return strings.Repeat("../", len(a)-i) + strings.Join(b[i:], "/"), true
+}
