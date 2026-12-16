@@ -167,6 +167,19 @@ func TestDockerfileEntryPointMarksModuleRunningWhenPackagingDoesNot(t *testing.T
 	}
 }
 
+func TestDockerfileNeverMarksAnAggregatorOrAFolderWithoutAModule(t *testing.T) {
+	entry := "FROM eclipse-temurin:21-jre\nENTRYPOINT [\"java\", \"-jar\", \"/app.jar\"]\n"
+	for _, path := range []string{"Dockerfile", "docker/Dockerfile"} {
+		tree := multiModule()
+		tree["api/pom.xml"] = pom("shop-api", "", dep("shop-persistence"))
+		tree[path] = entry
+		got := extract(t, tree)
+		if len(got) != 1 || got[0].Kind != domain.Library || got[0].UnitKey != "acme/shop" || len(got[0].Components) != 4 {
+			t.Fatalf("%s must mark no module running: %+v", path, got)
+		}
+	}
+}
+
 func TestExternalEntityIsNeverResolved(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(secret, []byte("TOP-SECRET-CONTENT"), 0o600); err != nil {

@@ -256,11 +256,15 @@ func markRunning(v ports.RepositoryView, mods []*module) {
 		if !ports.IsDockerfile(file) {
 			continue
 		}
+		// only a module whose own folder holds the Dockerfile owns it, and a packaging=pom aggregator never runs
 		var owner *module
 		for _, m := range mods {
-			if (m.dir == "" || strings.HasPrefix(file, m.dir+"/")) && (owner == nil || len(m.dir) > len(owner.dir)) {
+			if m.dir == path.Dir(file) || (m.dir == "" && path.Dir(file) == ".") {
 				owner = m
 			}
+		}
+		if owner != nil && owner.packaging == "pom" {
+			continue
 		}
 		if raw, _ := v.Read(file); owner != nil && hasEntryPoint(raw) {
 			owner.running = true

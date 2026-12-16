@@ -29,7 +29,10 @@ func TestScanMapsMavenRunningModuleAsServiceUnitWithComponentsAndSkipsHostilePom
 	if code != 0 || !strings.Contains(errOut+out, "big/pom.xml") {
 		t.Fatalf("exit %d, want success with a warning naming the oversized pom:\n%s%s", code, out, errOut)
 	}
-	first, _ := os.ReadFile(filepath.Join(ws, "map.json"))
+	first, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var m struct {
 		Units []struct {
 			Key, Kind  string
@@ -55,7 +58,11 @@ func TestScanMapsMavenRunningModuleAsServiceUnitWithComponentsAndSkipsHostilePom
 	if code, _, _ := scanCLI(root, ws); code != 0 {
 		t.Fatal(code)
 	}
-	if second, _ := os.ReadFile(filepath.Join(ws, "map.json")); string(first) != string(second) {
+	second, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
 		t.Error("two scans of the same SHAs differ")
 	}
 }
