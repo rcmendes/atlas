@@ -67,7 +67,10 @@ func TestNestedKeyPathResolvesInPinnedContractRule(t *testing.T) {
 }
 
 func TestLiteralDottedTopLevelKeyStillWins(t *testing.T) {
-	r, _ := domain.ConventionRuleOf("pin", "contract.pin.json", "a.provider", "tag", "asset")
+	r, err := domain.ConventionRuleOf("pin", "contract.pin.json", "a.provider", "tag", "asset")
+	if err != nil {
+		t.Fatal(err)
+	}
 	v := testutil.FileTree{Repo: "acme/web", Tree: map[string]string{
 		"contract.pin.json": `{"a.provider":"acme/billing","tag":"v1","asset":"x"}`,
 	}}
