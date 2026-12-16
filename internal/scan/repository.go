@@ -1,0 +1,159 @@
+package scan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/rcmendes/atlas/internal/core"
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
+)
+
+// RepositoryInput is what extracting one Repository needs: where it lives, the Workspace settings and the adapters.
+type RepositoryInput struct {
+	// Root is the folder holding the clones; WorkspaceDir is the Map folder, which may sit inside a clone.
+	Root, WorkspaceDir string
+	Config             core.Workspace
+	Extractors         []ports.Extractor
+	Deps               Deps
+	Log                *slog.Logger
+}
+
+// RepositoryScan is one Repository's facts, warnings and summary row, ready to be merged into the Map.
+type RepositoryScan struct {
+	// Repository is nil when the Repository could not be opened; Problem then says why.
+	Repository *core.Repository
+	// View is not saved in the Run journal: a resumed scan opens the Repository again.
+	View ports.RepositoryView `json:"-"`
+	// Facts holds the Descriptor's facts, then the Extractors' facts, of this Repository only.
+	Facts   []domain.UnitFact
+	Areas   []domain.ProductArea
+	Commits []domain.Commit
+	Summary RepositorySummary
+	Problem string
+	// ViaPR, ViaCommit and Truncated count how Requirement history was read for this Repository.
+	ViaPR, ViaCommit, Truncated int
+}
+
+// locate returns where a Repository is cloned, the paths to leave out of it (the Workspace's exclusions
+// plus the Map folder when it lives inside the clone), and that Map folder's path in the clone.
+func locate(in RepositoryInput, name domain.RepositoryName) (dir string, exclude []string, mapFolder string) {
+	dir = filepath.Join(in.Root, name.Folder())
+	exclude = in.Config.Exclude
+	mapFolder, _ = mapFolderIn(dir, in.WorkspaceDir)
+	if mapFolder != "" {
+		exclude = append(slices.Clone(in.Config.Exclude), mapFolder)
+	}
+	return dir, exclude, mapFolder
+}
+
+// openView opens a cloned Repository; ok is false when it has no clone or cannot be opened.
+func openView(in RepositoryInput, name domain.RepositoryName) (view ports.RepositoryView, ok bool) {
+	dir, ex, _ := locate(in, name)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, false
+	}
+	view, err := in.Deps.OpenRepository(dir, name, ex)
+	return view, err == nil
+}
+
+// ScanRepository extracts the facts of one Repository. It never reads another Repository's facts:
+// each Extractor receives only the facts of this Repository. A Retryable failure is returned as an
+// error for the caller to try again; a missing clone or a Repository that cannot be opened is a
+// permanent failure, reported in Problem. A rate-limited pull request history call is retried here,
+// and falls back to commit messages when it still fails.
+func ScanRepository(ctx context.Context, in RepositoryInput, name domain.RepositoryName) (RepositoryScan, error) {
+	cfg, deps, log := in.Config, in.Deps, in.Log
+	res := RepositoryScan{Summary: RepositorySummary{Name: name}}
+	dir, ex, mapFolder := locate(in, name)
+	if _, err := os.Stat(dir); err != nil {
+		res.Problem = fmt.Sprintf("%s: no clone found under %s", name, in.Root)
+		res.Summary.ZeroUnitReason = "not cloned"
+		return res, nil
+	}
+	view, err := deps.OpenRepository(dir, name, ex)
+	if err != nil {
+		err = retry.TransientIO(err)
+		if retry.IsRetryable(err) {
+			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
+		}
+		res.Problem = err.Error()
+		res.Summary.Warnings = append(res.Summary.Warnings, err.Error())
+		return res, nil
+	}
+	desc, err := deps.ReadDescriptor(view)
+	if err != nil {
+		return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
+	}
+	res.View = view
+	knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
+	repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
+	if rm, ok := view.(ports.Remoter); ok {
+		repo.WebBase = core.WebBase(rm.Remote())
+	}
+	if knowledge {
+		repo.Glossary = deps.ReadGlossary(view)
+		res.Areas = deps.ReadProductAreas(view)
+	}
+	res.Repository = &repo
+	res.Facts = append(res.Facts, desc.Facts...)
+	if cfg.RequirementPattern != nil {
+		// Pull request titles and bodies are read when GitHub access works; default-branch commit
+		// messages are always read too, so IDs cited only by direct pushes are not lost.
+		var prs []ports.PullRequest
+		prRetries, prErr := deps.Retry.Do(ctx, func() error {
+			var err error
+			prs, err = deps.PullRequests(name, view.DefaultBranch())
+			return retry.TransientIO(err)
+		})
+		res.Summary.Retries += prRetries
+		if cerr := ctx.Err(); cerr != nil && prErr != nil {
+			return RepositoryScan{}, cerr
+		}
+		if prErr == nil {
+			for _, pr := range prs {
+				if pr.FilesTruncated {
+					res.Truncated++
+				}
+				res.Commits = append(res.Commits, mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
+			}
+			res.ViaPR++
+		} else {
+			log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "retries", prRetries, "error", prErr)
+			res.Summary.Warnings = append(res.Summary.Warnings, "pull request history unavailable; using commit messages")
+			res.ViaCommit++
+		}
+		history, ok := view.(ports.CommitHistory)
+		if !ok {
+			return RepositoryScan{}, fmt.Errorf("%s: %s cannot list commits", name, dir)
+		}
+		cs, err := history.Commits()
+		if err != nil {
+			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
+		}
+		res.Commits = append(res.Commits, mappedCommits(cs, ex)...)
+	}
+	filtered := ports.Filtered(view, ex)
+	for _, x := range in.Extractors {
+		fx, err := x.Extract(filtered, res.Facts)
+		var warns ports.Warnings
+		if errors.As(err, &warns) {
+			for _, w := range warns {
+				log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
+			}
+			res.Summary.Warnings = append(res.Summary.Warnings, warns...)
+			err = nil
+		}
+		if err != nil {
+			return RepositoryScan{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
+		}
+		res.Facts = append(res.Facts, fx...)
+	}
+	return res, nil
+}

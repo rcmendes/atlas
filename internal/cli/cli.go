@@ -8,8 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
@@ -63,14 +66,17 @@ func (e scanFailureError) Unwrap() error { return e.err }
 
 var (
 	errUsage = errors.New("usage: atlas [-C <dir>] <command> ...; -C runs the command as if started in <dir>\n" +
-		"       atlas scan [<workspace>] [--root <dir>]\n" +
+		"       atlas scan [<workspace>] [--root <dir>] [--resume | --fresh] [--jobs <n>]\n" +
 		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>]\n" +
-		"       atlas enrich [<workspace>] [--all] [--unit <key>]...\n" +
+		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>] [--resume | --fresh]\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
-		"       atlas enrich apply <unit> [<workspace>] < profile.json\n" +
+		"       atlas enrich claim [<workspace>] [--lease <duration>] [--all] [--unit <key>]... [--retry-failed]\n" +
+		"       atlas enrich apply <unit> [<workspace>] [--token <token>] < profile.json\n" +
+		"       atlas enrich fail <unit> [<workspace>] --token <token> --reason <text> [--retryable]\n" +
+		"       atlas enrich status [<workspace>]\n" +
 		"       atlas install [--harness claude|codex|devin]\n" +
 		"       atlas view [<workspace>] [--port <n>] [--no-open]\n" +
 		"       atlas version\n" +
@@ -156,27 +162,41 @@ func parseFlags(name string, args []string, extra func(*flag.FlagSet)) (*flag.Fl
 // parseScanFlags parses scan's flags around an optional Workspace name. The Map folder comes
 // from resolveWorkspace; the folder of clones from --root, else from the scan root this
 // machine recorded (scanRootFor).
-func parseScanFlags(args []string) (rootAbs, wsAbs string, err error) {
+func parseScanFlags(args []string) (rootAbs, wsAbs string, opts scan.Options, err error) {
 	for _, a := range args {
 		if a == "--commit" || a == "-commit" {
-			return "", "", errScanCommitFlag
+			return "", "", opts, errScanCommitFlag
 		}
 	}
 	fs := newFlagSet("scan")
 	root := fs.String("root", "", "folder holding a clone of each Repository (default: the recorded scan root)")
+	fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished scan from its Run journal, scanning again only Repositories that changed or did not finish")
+	fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished scan's Run journal and scan every Repository")
+	fs.IntVar(&opts.Jobs, "jobs", 0, "Repositories scanned at once (default: the smaller of the CPU count and 4)")
 	name, err := parseNamed(fs, args)
 	if err != nil {
-		return "", "", err
+		return "", "", opts, err
+	}
+	if opts.Resume && opts.Fresh {
+		return "", "", opts, errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished scan, --fresh discards it")
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "jobs" && opts.Jobs < 1 {
+			err = fmt.Errorf("--jobs must be at least 1, got %d", opts.Jobs)
+		}
+	})
+	if err != nil {
+		return "", "", opts, err
 	}
 	if wsAbs, err = resolveWorkspace(name); err != nil {
-		return "", "", err
+		return "", "", opts, err
 	}
 	if *root != "" {
 		rootAbs, err = filepath.Abs(*root)
 	} else {
 		rootAbs, err = scanRootFor(wsAbs)
 	}
-	return rootAbs, wsAbs, err
+	return rootAbs, wsAbs, opts, err
 }
 
 var errScanCommitFlag = errors.New("scan no longer takes --commit: it commits by itself in a dedicated Map repository, and never in an In-Repository Map's host Repository")
@@ -216,11 +236,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "install":
 		return install(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "scan":
-		rootAbs, wsAbs, err := parseScanFlags(args[1:])
+		rootAbs, wsAbs, opts, err := parseScanFlags(args[1:])
 		if err != nil {
 			return err
 		}
-		summary, scanErr := scan.RunWithSummary(rootAbs, wsAbs, log, scanDeps())
+		// Ctrl-C stops the scan between Repositories and keeps its Run journal for --resume.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		deps := scanDeps()
+		view := newProgress(stderr, stderrIsTerminal(stderr), "scan")
+		// A panic must not leave the region on screen; Close is safe to call twice.
+		defer view.Close()
+		deps.Progress = scanProgress(view)
+		// Log lines go through the display, so they do not tear the redrawn region, and one lock guards
+		// the writer whether or not it is a terminal.
+		log = slog.New(slog.NewTextHandler(view, nil))
+		summary, scanErr := scan.RunWithOptions(ctx, rootAbs, wsAbs, log, deps, opts)
+		view.Close()
 		if scanErr != nil {
 			return scanFailureError{err: scanErr, summary: summary}
 		}
@@ -242,11 +274,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	case len(args) > 0 && args[0] == "enrich":
 		// Bare enrich is API mode; run stays an alias for workflows already copied into Map repositories.
 		sub, rest := "run", args[1:]
-		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run") {
+		if len(rest) > 0 && (rest[0] == "pending" || rest[0] == "apply" || rest[0] == "run" || rest[0] == "claim" || rest[0] == "fail" || rest[0] == "status") {
 			sub, rest = rest[0], rest[1:]
 		}
 		unit := ""
-		if sub == "apply" {
+		if sub == "apply" || sub == "fail" {
 			switch {
 			case len(rest) != 0 && !strings.HasPrefix(rest[0], "-"):
 				unit, rest = rest[0], rest[1:]
@@ -255,26 +287,83 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			}
 		}
 		var sel enrich.Selection
+		var opts enrich.Options
+		var agent agentFlags
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
-			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
-			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
+			agent.register(fs)
+			fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished run from its Run journal, trying again only the Units that did not finish")
+			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again (with no API key it only discards the journal)")
+			fs.IntVar(&opts.Jobs, "jobs", 0, "Units enriched at once (default: 4)")
+			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles (claim queues them when it starts the agent run)")
+			fs.Func("unit", "a Unit key to rewrite (repeatable; claim queues it when it starts the agent run)", func(k string) error {
 				sel.Units = append(sel.Units, domain.UnitKey(k))
 				return nil
 			})
 		})
-		if err != nil || fs.NArg() > 0 || (sub == "apply" && (sel.All || len(sel.Units) > 0)) {
+		if err == nil && opts.Resume && opts.Fresh {
+			return errors.New("--resume and --fresh cannot be used together: --resume continues the unfinished run, --fresh discards it")
+		}
+		if err == nil && sub != "run" && (opts.Resume || opts.Fresh) {
+			return errUsage
+		}
+		if err == nil {
+			fs.Visit(func(f *flag.Flag) {
+				switch {
+				case f.Name != "jobs":
+				case sub != "run":
+					err = errUsage
+				case opts.Jobs < 1:
+					err = fmt.Errorf("--jobs must be at least 1, got %d", opts.Jobs)
+				}
+			})
+		}
+		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
 		switch sub {
+		case "claim":
+			claimOpts := agent.options()
+			claimOpts.Selection = sel
+			return enrich.Claim(wsAbs, claimOpts, stdout, stderr, log)
+		case "fail":
+			return enrich.Fail(wsAbs, domain.UnitKey(unit), agent.token, agent.reason, agent.retryable, agent.options(), stdout, log)
+		case "status":
+			return enrich.Status(wsAbs, stdout)
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
-			if err := enrich.Run(context.Background(), wsAbs, sel, newProvider, stdout, stderr, log); err != nil {
+			// Ctrl-C stops Enrichment between Units and keeps its Run journal for --resume.
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			view := newProgress(stderr, stderrIsTerminal(stderr), "enrich")
+			// A panic that Run raises again must not leave the region on screen; Close is safe to call twice.
+			defer view.Close()
+			opts.Progress = enrichProgress(view)
+			opts.Retry = retryPolicy
+			// Log lines go through the display, so they do not tear the redrawn region.
+			log = slog.New(slog.NewTextHandler(view, nil))
+			out := stdout
+			if stdoutIsTerminal(stdout) && stderrIsTerminal(stderr) {
+				// The enriched lines always go to stdout; when both streams are terminals they share the screen with
+				// the region, so each line is written between a clear and a redraw of it.
+				out = view.Through(stdout)
+			}
+			runErr := enrich.Run(ctx, wsAbs, sel, newProvider, opts, out, view, log)
+			view.Close()
+			if err := runErr; err != nil {
+				var partial *enrich.UnitsFailedError
+				if !errors.As(err, &partial) {
+					return err
+				}
+				// The Units that succeeded are still committed; the failed ones stay in the Run journal.
+				if cerr := commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout); cerr != nil {
+					return errors.Join(err, cerr)
+				}
 				return err
 			}
 			return commitRefresh(wsAbs, "atlas enrich: refresh Unit profiles", stdout)
 		}
-		return enrich.Apply(wsAbs, domain.UnitKey(unit), stdin, log)
+		return enrich.ApplyClaimed(wsAbs, domain.UnitKey(unit), agent.token, time.Now, stdin, log)
 	}
 	return errUsage
 }

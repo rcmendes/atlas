@@ -35,16 +35,33 @@ func ReadPrevious(dir string) []core.MapUnit {
 	return m.Units
 }
 
-// writeLayout puts repositories/<name>.md and domains/<domain>.md into dir.
-func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
-	for _, d := range []string{"repositories", "domains"} {
-		if err := os.RemoveAll(filepath.Join(dir, d)); err != nil {
+// pruneExcept removes what is in folder and not in keep (the pages of Repositories and Domains the Map no
+// longer has), once every page of the new Map has been written.
+func pruneExcept(folder string, keep map[string]bool) error {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if keep[e.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(folder, e.Name())); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// writeLayout puts repositories/<name>.md and domains/<domain>.md into dir. Each page is replaced atomically
+// and the pages the new Map no longer has are removed last, so a failure part-way leaves the last good pages.
+func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
+	for _, d := range []string{"repositories", "domains"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			return err
 		}
 	}
+	repoPages, domainPages := map[string]bool{}, map[string]bool{}
 	for _, r := range repos {
 		var b strings.Builder
 		fmt.Fprintf(&b, "# %s\n\n- Default branch: %s\n- Last scanned SHA: %s\n", r.Name, r.DefaultBranch, r.SHA)
@@ -103,9 +120,11 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 				}
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, "repositories", UnitFile(domain.UnitKey(r.Name))), []byte(b.String()), 0o644); err != nil {
+		page := UnitFile(domain.UnitKey(r.Name))
+		if err := writeFileAtomic(filepath.Join(dir, "repositories", page), []byte(b.String())); err != nil {
 			return err
 		}
+		repoPages[page] = true
 	}
 	type entry struct{ comps, units []string }
 	doms := map[string]*entry{}
@@ -146,9 +165,14 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 				b.WriteString("- " + it + "\n")
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, "domains", UnitFile(domain.UnitKey(d))), []byte(b.String()), 0o644); err != nil {
+		page := UnitFile(domain.UnitKey(d))
+		if err := writeFileAtomic(filepath.Join(dir, "domains", page), []byte(b.String())); err != nil {
 			return err
 		}
+		domainPages[page] = true
 	}
-	return nil
+	if err := pruneExcept(filepath.Join(dir, "repositories"), repoPages); err != nil {
+		return err
+	}
+	return pruneExcept(filepath.Join(dir, "domains"), domainPages)
 }
