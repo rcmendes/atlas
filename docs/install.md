@@ -48,7 +48,9 @@ CGO_ENABLED=0 go build ./cmd/atlas                    # from a checkout
 
 `go install` compiles from source on every machine; the release binaries are the fast path and are what CI should use.
 
-Atlas needs no C compiler: the JVM source parser is the pure-Go tree-sitter runtime `github.com/odvcencio/gotreesitter` (docs/spikes/jvm-parser-build.md), so the build stays `CGO_ENABLED=0` and the binary stays static. Once the JVM messaging Extractor lands, the build adds `-tags 'grammar_subset grammar_subset_java'` so only the Java grammar is embedded (without those tags every bundled grammar is embedded and the binary grows by about 20 MB); `scripts/build-release.sh` sets them, and a from-source build copies them.
+Today the atlas binary contains no source parser, `scripts/build-release.sh` sets no build tags, and the build needs no C compiler.
+
+Future work: the JVM messaging Extractor will need a Java parser. The spike (docs/spikes/jvm-parser-build.md) chose ANTLR, behind a small parser interface, but the ANTLR build has not been generated or measured yet, so its effect on the build, the binary size and the release matrix is unknown. Until it is measured, treat the build commands above as the only supported ones. When the Extractor ships, this section will be updated with whatever build step the chosen parser needs. This choice supersedes the go-tree-sitter/cgo Consequences in ADR-0005; the update to that ADR is pending follow-on work.
 
 ## Cutting a release
 
@@ -63,5 +65,3 @@ The build stamps version and commit with `-ldflags -X` into `internal/buildinfo`
 ## Third-party code in the binary
 
 `atlas view` embeds Cytoscape.js 3.35.1, cytoscape-fcose 2.2.0, cose-base 2.2.0 and layout-base 2.0.1, all MIT-licensed. Their licence files sit beside them in `internal/adapters/mapview/assets/vendor/` (ADR-0009).
-
-The JVM messaging Extractor parses Java with `github.com/odvcencio/gotreesitter` (MIT licence, a pure-Go tree-sitter runtime) and its embedded Java grammar. It is not in the binary until that Extractor ships; the choice and measurements are in `docs/spikes/jvm-parser-build.md`.
