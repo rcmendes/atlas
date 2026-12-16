@@ -381,8 +381,8 @@ func Active(ws string, now func() time.Time) (string, error) {
 	return fmt.Sprintf("%s, %s", j.Holder(), j.Summary()), nil
 }
 
-// LeaseHeld reports whether an agent holds an unexpired Lease on a Unit of the Workspace, which makes a
-// scan of it wait: a scan rewrites the Map the agents' profiles are being applied to.
+// LeaseHeld reports whether an agent holds an unexpired Lease on a Unit of the Workspace. A scan asks Active
+// instead, which also covers a running API process.
 func LeaseHeld(ws string, now func() time.Time) (bool, error) {
 	j, err := readJournal(ws)
 	if err != nil || j == nil {

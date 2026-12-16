@@ -167,7 +167,7 @@ func TestClaimTakesAllAndUnitButRefusesThemOnOtherSubcommands(t *testing.T) {
 	if got, _ := claimToken(t, ws, "--unit", "acme/orders"); got != "acme/orders" {
 		t.Errorf("claim --unit acme/orders claimed %q", got)
 	}
-	for _, args := range [][]string{{"apply", "acme/orders", "--all"}, {"fail", "acme/orders", "--unit", "x"}, {"status", "--all"}, {"apply", "acme/orders", "--retry-failed"}, {"status", "--retry-failed"}} {
+	for _, args := range [][]string{{"apply", "acme/orders", "--all"}, {"fail", "acme/orders", "--unit", "x"}, {"status", "--all"}, {"apply", "acme/orders", "--retry-failed"}, {"status", "--retry-failed"}, {"pending", "--retry-failed"}} {
 		if code, _, _ := agentRun(t, ws, enrichReply, args...); code == 0 {
 			t.Errorf("atlas enrich %v succeeded, want a usage error", args)
 		}

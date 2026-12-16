@@ -153,8 +153,8 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name
 		deps.emit(Event{Kind: Failed, Repository: name, Attempt: attempts, Reason: scanErr.Error(), Prior: prior})
 		return outcome{
 			done:    true,
-			failure: scanErr.Error(),
-			warning: scanErr.Error(),
+			failure: scanErr.Error() + " (not retried: permanent failure)",
+			warning: scanErr.Error() + " (not retried: permanent failure)",
 			retries: retries,
 		}
 	}

@@ -179,7 +179,9 @@ func (r *runState) enrichOne(ctx context.Context, i int, m mapwriter.Map, glossa
 // is how many times the Unit was asked again after its first attempt.
 func failureLine(key domain.UnitKey, err error, retries int) string {
 	switch {
-	case retries > 0:
+	case retries == 1:
+		return fmt.Sprintf("%s: failed after 2 attempts, retried once: %v", key, err)
+	case retries > 1:
 		return fmt.Sprintf("%s: failed after %d attempts, retried %d times: %v", key, retries+1, retries, err)
 	case retry.IsRetryable(err):
 		return fmt.Sprintf("%s: failed on its first attempt, not retried: %v", key, err)
