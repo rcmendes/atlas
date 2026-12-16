@@ -16,6 +16,9 @@ type Repository struct {
 	DocHashes map[string]string `json:"docHashes,omitempty"`
 	// Skipped lists the folders and exclude entries that hid files from every Extractor, with the rule that matched; never files.
 	Skipped []SkippedGroup `json:"skipped,omitempty"`
+	// Partial says an Extractor stopped before reading the whole Repository (a time budget ran out, or no reader was
+	// available), so its facts may be missing; the scan summary shows the warning.
+	Partial bool `json:"partial,omitempty"`
 	// Glossary holds the terms of a Knowledge repository, so Enrichment can use the Workspace's vocabulary.
 	Glossary []domain.GlossaryTerm `json:"glossary,omitempty"`
 }

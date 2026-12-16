@@ -115,7 +115,7 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return fmt.Sprintf("%s %s (%s)", in.Kind, in.Name, in.Source.Location)
 		})
 		// Interfaces used: the HTTP Interfaces and pinned contracts this Unit calls, with how each use was recognised.
-		if n := len(u.Calls) + len(u.PinnedContracts); n > 0 {
+		if n := len(u.Calls) + len(u.PinnedContracts) + len(u.UsedInterfaces); n > 0 {
 			b.WriteString("\n## Interfaces used\n\n")
 			for _, c := range u.Calls {
 				fmt.Fprintf(&b, "- `%s` via `%s` (%s)\n", c.To, c.Via, c.Provenance)
@@ -124,6 +124,13 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 				s := fmt.Sprintf("`%s` `%s` pin `%s`", pc.Provider, pc.Asset, pc.Pin)
 				if pc.To != "" {
 					s += fmt.Sprintf(" -> `%s` `%s`", pc.To, pc.Interface)
+				}
+				b.WriteString("- " + s + "\n")
+			}
+			for _, in := range u.UsedInterfaces {
+				s := fmt.Sprintf("%s `%s` (%s)", in.Kind, in.Name, in.Provenance)
+				if len(in.Topics) > 0 {
+					s += " - Topics: " + strings.Join(in.Topics, ", ")
 				}
 				b.WriteString("- " + s + "\n")
 			}
@@ -148,6 +155,9 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return fmt.Sprintf("%s `%s`", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin)
 		})
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
+			if u.UnresolvedUses[i].Kind == core.MessageTypeKind {
+				return u.UnresolvedUses[i].Name + " (message type payload)"
+			}
 			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
 		})
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {

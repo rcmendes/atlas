@@ -157,6 +157,8 @@ const (
 	GraphQL InterfaceKind = "GraphQL"
 	// Package is a published package name (crate, module, npm or pub package) a Unit provides.
 	Package InterfaceKind = "package"
+	// Message is a Message type (ADR-0017): the class a listener receives, with the Topics it travels on beside it.
+	Message InterfaceKind = "message"
 )
 
 // Interface is something a Unit provides for others to use. BaseHosts are the host names of the servers its contract declares.
@@ -169,6 +171,8 @@ type Interface struct {
 	// Component is set on a package Interface that belongs to one Component of the Unit (a published Maven module
 	// inside a service's build); empty when the Unit as a whole provides it.
 	Component ComponentKey `json:"component,omitempty"`
+	// Topics are the Topics a Message type travels on, sorted; set on Message Interfaces only.
+	Topics []string `json:"topics,omitempty"`
 }
 
 type UseKind string
@@ -180,6 +184,11 @@ const (
 	InfraVarUse UseKind = "infra-var"
 	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
 	ContractUse UseKind = "pinned-contract"
+	// MessageUse is a Unit consuming a Message type; Name is the type's qualified name.
+	MessageUse UseKind = "message-type"
+	// UnresolvedPayloadUse is a listener payload type that its own file's package and imports do not resolve; Name
+	// is the type as written. It is an Unresolved use, never a Relationship.
+	UnresolvedPayloadUse UseKind = "unresolved-payload"
 )
 
 type EntryPointKind string
@@ -228,6 +237,8 @@ type InterfaceUse struct {
 	// Provider and Pin are set on ContractUse only; Name is then the contract asset.
 	Provider RepositoryName `json:"provider,omitempty"`
 	Pin      string         `json:"pin,omitempty"`
+	// Topics are the Topics a MessageUse travels on, as the listener source names them.
+	Topics []string `json:"topics,omitempty"`
 }
 
 // Direction says which way a Unit's messages travel on a Topic.
