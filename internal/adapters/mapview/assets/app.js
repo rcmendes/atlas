@@ -234,6 +234,7 @@
 
   function renderGraph(units) {
     legend();
+    $('cy').setAttribute('data-units', String(units.length)); // the Units drawn, for tests that must not read the canvas
     if (!cy) {
       cytoscape.use(cytoscapeFcose);
       cy = cytoscape({ container: $('cy'), elements: [], minZoom: 0.15, maxZoom: 3, wheelSensitivity: 0.25 });

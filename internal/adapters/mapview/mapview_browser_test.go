@@ -3,6 +3,7 @@ package mapview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -168,7 +169,8 @@ func TestDrawerEntryPointsInBrowser(t *testing.T) {
 }
 
 // manyUnitsMap is a Map of n Units named "Unit 000", "Unit 001", and so on.
-func manyUnitsMap(n int) []byte {
+func manyUnitsMap(t *testing.T, n int) []byte {
+	t.Helper()
 	units := make([]map[string]any, n)
 	for i := range units {
 		units[i] = map[string]any{
@@ -176,7 +178,10 @@ func manyUnitsMap(n int) []byte {
 			"kind": "Service", "repository": "acme-co/many", "path": fmt.Sprintf("u%03d", i),
 		}
 	}
-	raw, _ := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/many"}}, "units": units})
+	raw, err := json.Marshal(map[string]any{"repositories": []map[string]any{{"name": "acme-co/many"}}, "units": units})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return raw
 }
 
@@ -186,7 +191,7 @@ func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
 		t.Skip("Chrome or Chromium not found: skipping the Map view browser test")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "map.json"), manyUnitsMap(300), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), manyUnitsMap(t, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -194,7 +199,11 @@ func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: Handler(dir, "tok", ln.Addr().(*net.TCPAddr).Port), ReadHeaderTimeout: time.Second}
-	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve: %v", err)
+		}
+	}()
 	defer srv.Close()
 
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
@@ -243,8 +252,21 @@ func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
 	if got := text(`#empty`); !strings.Contains(got, "Search") {
 		t.Errorf("empty graph should tell the developer to search, got %q", got)
 	}
+	drawn := func() string {
+		v, err := chromedp.Run(ctx, chromedp.Evaluate[string](`String(document.getElementById('cy').getAttribute('data-units'))`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got := drawn(); got != "0" {
+		t.Errorf("drawn Units on load = %s, want 0", got)
+	}
 
 	place("Unit 007", "Unit 007")
+	if got := drawn(); got != "1" {
+		t.Errorf("drawn Units after the first placement = %s, want 1", got)
+	}
 	if got := text(`#placed-count`); got != "1 of 300 Units placed" {
 		t.Errorf("after the first search: %q, want 1 placed", got)
 	}
@@ -255,6 +277,9 @@ func TestGraphStartsEmptyAndPlacesSearchedUnitsInBrowser(t *testing.T) {
 	place("Unit 250", "Unit 250")
 	if got := text(`#placed-count`); got != "2 of 300 Units placed" {
 		t.Errorf("after the second search: %q, want 2 placed", got)
+	}
+	if got := drawn(); got != "2" {
+		t.Errorf("drawn Units after the second placement = %s, want 2", got)
 	}
 	if got := text(`#placed`); !strings.Contains(got, "Unit 007") || !strings.Contains(got, "Unit 250") {
 		t.Errorf("placed Units = %q, want the first Unit kept and the second added", got)
