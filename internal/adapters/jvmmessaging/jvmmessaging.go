@@ -163,7 +163,11 @@ func (e Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]d
 			partial = true
 			break
 		}
-		raw, _ := v.Read(file)
+		raw, readable := v.Read(file)
+		if !readable {
+			warns = append(warns, file+": could not be read, skipped")
+			continue
+		}
 		if len(raw) > maxBytes {
 			warns = append(warns, fmt.Sprintf("%s: over the %d byte cap, skipped", file, maxBytes))
 			continue

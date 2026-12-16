@@ -51,7 +51,10 @@ func TestMapWithoutMessageTypesLoadsAndGainsNoNewKeys(t *testing.T) {
 	if err := mapwriter.Write(dir, m.Repositories, m.Units, m.History); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(dir, "map.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, k := range []string{`"usedInterfaces"`, `"partial"`, `"topics"`, `"kind": "message-type"`} {
 		if strings.Contains(string(raw), k) {
 			t.Errorf("rewritten old map gained %s:\n%s", k, raw)

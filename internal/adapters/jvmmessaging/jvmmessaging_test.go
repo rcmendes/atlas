@@ -23,11 +23,16 @@ type cannedParser struct {
 	facts map[string]jvmmessaging.File
 	errs  map[string]error
 	calls *int
+	// annotations, when set, collects the annotation list each Parse call was given.
+	annotations *[][]string
 }
 
 func (p cannedParser) Parse(src []byte, annotations []string) (jvmmessaging.File, error) {
 	if p.calls != nil {
 		*p.calls++
+	}
+	if p.annotations != nil {
+		*p.annotations = append(*p.annotations, annotations)
 	}
 	if err := p.errs[string(src)]; err != nil {
 		return jvmmessaging.File{}, err
@@ -250,6 +255,70 @@ func TestAFileTheParserFailsOnIsSkippedWithAWarningAndASyntaxErrorKeepsItsFacts(
 	}
 	if !reflect.DeepEqual(uses(got), []string{"message-type p.Evt"}) {
 		t.Errorf("Extract uses = %q", uses(got))
+	}
+}
+
+func TestUsesComeBackSortedWhateverTheOrderTheParserReportedThem(t *testing.T) {
+	a, b := mainJava+"A.java", mainJava+"B.java"
+	// A unresolved payload comes first in A, then names in reverse; B holds the alphabetically first name.
+	files := map[string]jvmmessaging.File{
+		src(a): {Package: "p", Listeners: []jvmmessaging.Listener{
+			withTypeParam(listener("A", "x", "T"), "T"), listener("A", "y", "Zed"), listener("A", "z", "Mid")}},
+		src(b): {Package: "p", Listeners: []jvmmessaging.Listener{listener("B", "x", "Alpha")}},
+	}
+	got, err := extractor(cannedParser{facts: files}).Extract(repo(a, b), unit)
+	want := []string{"message-type p.Alpha", "message-type p.Mid", "message-type p.Zed", "unresolved-payload T"}
+	if err != nil || !reflect.DeepEqual(uses(got), want) {
+		t.Errorf("Extract uses = %q, %v, want %q", uses(got), err, want)
+	}
+}
+
+func withTypeParam(l jvmmessaging.Listener, name string) jvmmessaging.Listener {
+	l.TypeParams = []string{name}
+	return l
+}
+
+// unreadableView lists every file of the tree but cannot read the one named in gone, as a file deleted or locked
+// between the listing and the read would be.
+type unreadableView struct {
+	testutil.FileTree
+	gone string
+}
+
+func (v unreadableView) Read(p string) ([]byte, bool) {
+	if p == v.gone {
+		return nil, false
+	}
+	return v.FileTree.Read(p)
+}
+
+func TestTheParserIsGivenExactlyTheConfiguredListenerAnnotations(t *testing.T) {
+	const f = mainJava + "A.java"
+	var seen [][]string
+	p := cannedParser{facts: map[string]jvmmessaging.File{src(f): {Package: "p"}}, annotations: &seen}
+	e := jvmmessaging.Extractor{NewParser: func() jvmmessaging.Parser { return p }}
+	e = e.WithSettings(ports.Settings{"listenerAnnotations": []any{"OnMessage", " Handle ", "com.acme.Subscribe"}}).(jvmmessaging.Extractor)
+	if _, err := e.Extract(repo(f), unit); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"OnMessage", "Handle", "com.acme.Subscribe"}}
+	if !reflect.DeepEqual(seen, want) {
+		t.Errorf("Parse annotations = %q, want %q (only the Extractor settings name annotations)", seen, want)
+	}
+}
+
+func TestAFileThatCannotBeReadIsSkippedWithAWarningNamingIt(t *testing.T) {
+	const gone, fine = mainJava + "Gone.java", mainJava + "Fine.java"
+	calls := 0
+	file := jvmmessaging.File{Package: "p", Listeners: []jvmmessaging.Listener{listener("Fine", "on", "Evt")}}
+	e := extractor(cannedParser{facts: map[string]jvmmessaging.File{src(fine): file}, calls: &calls})
+	got, err := e.Extract(unreadableView{FileTree: repo(gone, fine), gone: gone}, unit)
+	var warns ports.Warnings
+	if !errors.As(err, &warns) || len(warns) != 1 || !strings.Contains(warns[0], gone) || !strings.Contains(warns[0], "read") {
+		t.Fatalf("Extract error = %v, want one warning naming %s as unreadable", err, gone)
+	}
+	if calls != 1 || !reflect.DeepEqual(uses(got), []string{"message-type p.Evt"}) {
+		t.Errorf("Extract uses = %q after %d parses, want only the readable file parsed and used", uses(got), calls)
 	}
 }
 

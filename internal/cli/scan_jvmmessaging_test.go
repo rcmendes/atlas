@@ -7,16 +7,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/adapters/jvmmessaging"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // cannedJava stands in for a Java parser build: it reads no Java and returns the facts written for one source text.
 type cannedJava map[string]jvmmessaging.File
 
-func (c cannedJava) Parse(src []byte, _ []string) (jvmmessaging.File, error) {
+// parsedWith collects the annotation list each canned Parse call was given; messagingScan resets it.
+var parsedWith [][]string
+
+func (c cannedJava) Parse(src []byte, annotations []string) (jvmmessaging.File, error) {
+	parsedWith = append(parsedWith, annotations)
 	if f, ok := c[string(src)]; ok {
 		return f, nil
 	}
@@ -40,6 +46,7 @@ func messagingScan(t *testing.T, settings string) (mapJSON, stderr, root, ws str
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	old := jvmParser
+	parsedWith = nil
 	jvmParser = func() jvmmessaging.Parser {
 		return cannedJava{
 			"main listener": {Package: "org.example.orders", Imports: []string{"org.example.events.*", "org.example.events.RefundIssued"},
@@ -117,6 +124,40 @@ func TestScanSummaryCountsMessageTypesAndUnresolvedUsesPerRepository(t *testing.
 	}
 	if f := strings.Fields(row); f[len(f)-2] != "1" || f[len(f)-3] != "1" {
 		t.Errorf("row %q: want Message types 1 and Unresolved uses 1 before the warnings column", row)
+	}
+}
+
+func TestScanGivesTheParserOnlyTheAnnotationsOfTheExtractorSettings(t *testing.T) {
+	messagingScan(t, "extractors:\n  jvmmessaging:\n    listenerAnnotations: [OnMessage, com.acme.Subscribe]\n")
+	want := []string{"OnMessage", "com.acme.Subscribe"}
+	if len(parsedWith) == 0 {
+		t.Fatal("the parser was never called")
+	}
+	for _, got := range parsedWith {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Parse annotations = %q, want %q from workspace.yaml", got, want)
+		}
+	}
+}
+
+func TestScanSummaryShowsMessageColumnsOnlyWhenARepositoryHasACount(t *testing.T) {
+	render := func(r scan.RepositorySummary) string {
+		var b bytes.Buffer
+		renderScanSummary(&b, scan.Summary{Repositories: []scan.RepositorySummary{r}})
+		return b.String()
+	}
+	none := render(scan.RepositorySummary{Name: "acme/plain", Units: 1})
+	if strings.Contains(none, "Message types") || strings.Contains(none, "Unresolved uses") {
+		t.Errorf("a scan with no Message type or Unresolved use counts printed the columns:\n%s", none)
+	}
+	for name, r := range map[string]scan.RepositorySummary{
+		"message types":   {Name: "acme/orders", Units: 1, MessageTypes: 2},
+		"unresolved uses": {Name: "acme/orders", Units: 1, UnresolvedMessageUses: 1},
+	} {
+		got := render(r)
+		if !strings.Contains(got, "Message types") || !strings.Contains(got, "Unresolved uses") {
+			t.Errorf("a scan with a count of %s above zero lacks the columns:\n%s", name, got)
+		}
 	}
 }
 
