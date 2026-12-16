@@ -34,7 +34,16 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Repository\tUnits found\tComponents\tWarnings")
+	// The messaging counts get columns only when some Repository has any, so other scans print the table they always did.
+	messaging := false
+	for _, r := range s.Repositories {
+		messaging = messaging || r.MessageTypes > 0 || r.UnresolvedMessageUses > 0
+	}
+	header := "Repository\tUnits found\tComponents\t"
+	if messaging {
+		header += "Message types\tUnresolved uses\t"
+	}
+	fmt.Fprintln(tw, header+"Warnings")
 	for _, r := range s.Repositories {
 		warnings := strings.Join(r.Warnings, "; ")
 		if r.Units == 0 && r.ZeroUnitReason != "" {
@@ -46,7 +55,11 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 		if warnings == "" {
 			warnings = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", r.Name, r.Units, r.Components, warnings)
+		counts := ""
+		if messaging {
+			counts = fmt.Sprintf("%d\t%d\t", r.MessageTypes, r.UnresolvedMessageUses)
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%s%s\n", r.Name, r.Units, r.Components, counts, warnings)
 	}
 	tw.Flush()
 	if s.Retries > 0 {

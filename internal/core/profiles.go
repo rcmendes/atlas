@@ -57,6 +57,9 @@ func fingerprint(u MapUnit) string {
 	for _, i := range u.Interfaces {
 		add("interface", string(i.Kind)+" "+i.Name)
 	}
+	for _, in := range u.UsedInterfaces {
+		add("message", in.Name)
+	}
 	for _, d := range u.DependsOn {
 		add("dependency", string(d.To))
 	}
