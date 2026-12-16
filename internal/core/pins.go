@@ -46,41 +46,50 @@ func (ix pinIndex) pinOf(d domain.Dependency) (pin string, unresolved bool) {
 	if d.Pin != "" || d.PinScope == "" {
 		return d.Pin, false
 	}
-	expr, from := d.PinExpr, d.PinScope
+	expr, from, imported := d.PinExpr, d.PinScope, false
 	if expr == "" {
 		var ok bool
-		if expr, from, ok = ix.managed(d.PinScope, d.Name, 0); !ok {
+		if expr, from, imported, ok = ix.managed(d.PinScope, d.Name, 0); !ok {
 			return "", true
 		}
 	}
-	if v, ok := ix.expand(d.PinScope, from, expr); ok {
+	declared := d.PinScope
+	if imported {
+		// a bill of materials is built on its own, so the importing pom's properties never reach it
+		declared = ""
+	}
+	if v, ok := ix.expand(declared, from, expr); ok {
 		return v, false
 	}
 	return "", true
 }
 
-// managed finds the version expression a scope chain manages for a dependency name: a scope's own management first,
-// then the bills of materials it imports, then its parent. It also returns the scope that defined it.
-func (ix pinIndex) managed(id, name string, depth int) (expr, from string, ok bool) {
-	for ; depth < maxPinDepth; depth++ {
-		s, found := ix[id]
-		if !found {
-			return "", "", false
-		}
-		if v := s.Managed[name]; v != "" {
-			return v, id, true
-		}
-		for _, imp := range s.Imports {
-			if v, f, ok := ix.managed(imp, name, depth+1); ok {
-				return v, f, true
-			}
-		}
-		if s.Parent == "" {
-			return "", "", false
-		}
-		id = s.Parent
+// managed finds the version expression a scope chain manages for a dependency name, in Maven's order: a scope's own
+// management, then what it inherits from its parent (which applies the parent's own imports in turn), then the bills
+// of materials it imports itself. It also returns the scope that defined the expression, and whether it came through
+// an import.
+func (ix pinIndex) managed(id, name string, depth int) (expr, from string, imported, ok bool) {
+	if depth >= maxPinDepth {
+		return "", "", false, false
 	}
-	return "", "", false
+	s, found := ix[id]
+	if !found {
+		return "", "", false, false
+	}
+	if v := s.Managed[name]; v != "" {
+		return v, id, false, true
+	}
+	if s.Parent != "" {
+		if v, f, imp, ok := ix.managed(s.Parent, name, depth+1); ok {
+			return v, f, imp, true
+		}
+	}
+	for _, bom := range s.Imports {
+		if v, f, _, ok := ix.managed(bom, name, depth+1); ok {
+			return v, f, true, true
+		}
+	}
+	return "", "", false, false
 }
 
 // property looks a property up the chain of one scope, own definition first.
@@ -102,7 +111,8 @@ func (ix pinIndex) property(id, name string) (string, bool) {
 }
 
 // expand turns expr into a plain version. A ${property} is read from the scope the Dependency was declared in first,
-// so a child's value overrides an inherited one, then from the scope that defined the expression. Text that still
+// so a child's value overrides an inherited one (declared is empty for a bill of materials, which is built on its own),
+// then from the scope that defined the expression. Text that still
 // holds a placeholder after that, or a placeholder nothing in the Workspace defines, is unresolved.
 func (ix pinIndex) expand(declared, defined, expr string) (string, bool) {
 	for depth := 0; depth < maxPinDepth; depth++ {
