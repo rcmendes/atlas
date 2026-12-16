@@ -333,6 +333,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
 		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
+		brokerEnv := map[string]bool{}
 		extSystem := func(use domain.InterfaceUse) {
 			n := systemName(use)
 			if extSystems[n] == nil {
@@ -363,8 +364,10 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			for _, use := range f.Uses {
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
-					if hasToken(use.Name, messagingTokens) {
-						topics[use.Name] = true
+					if hasToken(use.Name, messagingTokens) && !brokerEnv[use.Name] {
+						brokerEnv[use.Name] = true
+						u.Deployments = append(u.Deployments, domain.Deployment{Tool: "Environment variable", Unit: u.Key,
+							Topics: []string{use.Name}, BrokerLevel: true, Source: use.Source})
 					}
 					continue
 				}
@@ -478,6 +481,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			u.ExternalSystems = append(u.ExternalSystems, es)
 		}
 		for _, d := range u.Deployments {
+			if d.BrokerLevel {
+				continue
+			}
 			for _, n := range d.Topics {
 				topics[n] = true
 			}
