@@ -18,8 +18,13 @@ type File struct {
 	// Imports are the single-type and wildcard imports as written ("a.b.C", "a.b.*"); static imports are left out.
 	Imports []string
 	// Types are the types the file declares, nested ones joined with dots ("Outer", "Outer.Inner").
-	Types     []string
+	Types []string
+	// Extends maps a declared type to the name of its superclass as written ("Base", "Base<T>", "a.b.Base"); a type
+	// with no extends clause is absent.
+	Extends   map[string]string
 	Listeners []Listener
+	// PublisherFields are the fields the file declares whose type is a configured publisher type.
+	PublisherFields []PublisherField
 	// Publishes are the calls on a receiver of a configured publisher type.
 	Publishes   []PublishSite
 	SyntaxError bool
@@ -42,13 +47,23 @@ type Listener struct {
 	Line int
 }
 
+// PublisherField is a field whose declared type is a configured publisher type.
+type PublisherField struct {
+	// Class is the declaring class, nested ones joined with dots; Name is the field name.
+	Class, Name string
+}
+
 // PublishSite is a call on a receiver whose declared type is a configured publisher type, such as a template that
 // sends a message to a broker.
 type PublishSite struct {
 	// Class is the declaring class, nested ones joined with dots; Method is the calling method.
 	Class, Method string
-	// Publisher is the receiver's declared type as written.
+	// Publisher is the receiver's declared type as written. It is empty for a call on a simple-name receiver that
+	// the calling class does not declare (no field, parameter or local of that name): the receiver may be a field
+	// inherited from a superclass, and Receiver names it.
 	Publisher string
+	// Receiver is the receiver's name when Publisher is empty.
+	Receiver string
 	// Payload is the type of the message the call sends, as written, generic arguments kept. It is empty when the
 	// parser could not tell the type, for example a payload built by a call it cannot follow.
 	Payload string
