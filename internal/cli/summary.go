@@ -12,7 +12,13 @@ import (
 )
 
 // stderrIsTerminal keeps the human scan summary off pipes and files, where scripts expect structured logs only.
-var stderrIsTerminal = func(w io.Writer) bool {
+var stderrIsTerminal = isCharDevice
+
+// stdoutIsTerminal tells whether stdout is a live terminal; a variable so tests can stand in for one.
+var stdoutIsTerminal = isCharDevice
+
+// isCharDevice reports whether w is a terminal file.
+func isCharDevice(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false
@@ -43,6 +49,15 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", r.Name, r.Units, r.Components, warnings)
 	}
 	tw.Flush()
+	if s.Retries > 0 {
+		var by []string
+		for _, r := range s.Repositories {
+			if r.Retries > 0 {
+				by = append(by, fmt.Sprintf("%s %d", r.Name, r.Retries))
+			}
+		}
+		fmt.Fprintf(w, "Retries: %d (%s).\n", s.Retries, strings.Join(by, ", "))
+	}
 	var kinds []string
 	for k, n := range s.EntryPoints {
 		kinds = append(kinds, fmt.Sprintf("%d %s", n, k))

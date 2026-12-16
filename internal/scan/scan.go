@@ -2,19 +2,19 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 )
 
 // Deps are the adapters the use case needs, wired by the composition root.
@@ -32,6 +32,63 @@ type Deps struct {
 	WriteMap     func(dir string, repos []core.Repository, units []core.MapUnit, hist *core.History) error
 	// WriteScanTime records scan freshness for a local-only Map; nil means freshness is not recorded.
 	WriteScanTime func(dir, root string) error
+	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
+	// Map folder; nil means the scan keeps no Run journal.
+	JournalPath func(dir string) (string, error)
+	// EnrichmentActive says who keeps an Enrichment run of the Workspace in dir active (a running process or
+	// an agent's unexpired Lease), or "" when none does; a scan is refused while one is. Nil means no check.
+	EnrichmentActive func(dir string) (string, error)
+	// WithJournalLock runs fn holding the lock every Enrichment claim takes, so the activity check and the
+	// scan's own journal save are one step no claim or run can land inside. Nil means no lock.
+	WithJournalLock func(dir string, fn func() error) error
+	// WithMapLock runs fn holding the lock every Enrichment apply takes around its Map write; the scan writes
+	// the Map inside it, so the two never interleave. Nil means no lock.
+	WithMapLock func(dir string, fn func() error) error
+	// Retry says how a Work item that fails with a Retryable failure is tried again; the zero value is
+	// 3 attempts with backoff.
+	Retry retry.Policy
+	// Progress receives one Event per Work item step of a scan, for a live display; nil means none. Workers
+	// call it from several goroutines at once, so it must be safe for concurrent use.
+	Progress func(Event)
+}
+
+// EventKind says what happened to a Work item.
+type EventKind int
+
+const (
+	// Queued is sent once, when the run's Work items are queued; Event.Total is how many.
+	Queued EventKind = iota
+	// Started is a worker taking a Work item.
+	Started
+	// Retried is a worker trying a Work item again after a Retryable failure; Event.Attempt is the new attempt
+	// number in this run (2 for the first retry) and Event.Reason the failure that caused it.
+	Retried
+	// Reused is a Work item whose finished result from an earlier run was kept.
+	Reused
+	// Finished is a Work item that succeeded.
+	Finished
+	// Failed is a Work item recorded as failed in the Run journal; Event.Attempt is how many times it was
+	// tried in this run and Event.Reason says why.
+	Failed
+)
+
+// Event is one step of a Work item, or the queueing of all of them, as seen by Deps.Progress.
+type Event struct {
+	Kind       EventKind
+	Repository domain.RepositoryName
+	Total      int
+	Attempt    int
+	Reason     string
+	// Prior is how many attempts the Run journal already held for the Work item from earlier runs of a resumed
+	// scan; it is sent on Started, Reused, Retried and Failed so a display can match the journal's totals.
+	Prior int
+}
+
+// emit sends e to the progress callback, if there is one.
+func (d Deps) emit(e Event) {
+	if d.Progress != nil {
+		d.Progress(e)
+	}
 }
 
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
@@ -41,12 +98,16 @@ type RepositorySummary struct {
 	Components     int
 	Warnings       []string
 	ZeroUnitReason string
+	// Retries counts the times this Repository's work was tried again after a Retryable failure in this run.
+	Retries int
 }
 
 // Summary is the scan outcome rendered for people; structured logs remain the machine interface.
 type Summary struct {
 	Repositories        []RepositorySummary
 	UnitsMissingProfile int
+	// Retries is the sum of the Repositories' retries in this run.
+	Retries int
 	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
@@ -59,8 +120,26 @@ func Run(root, wsDir string, log *slog.Logger, deps Deps) error {
 	return err
 }
 
+// Options says what a scan does with an unfinished Run journal; the zero value refuses to run over one.
+type Options struct {
+	// Resume continues from the journal, reusing finished Repositories whose SHA and Workspace settings are unchanged.
+	Resume bool
+	// Fresh discards an unfinished journal and scans every Repository.
+	Fresh bool
+	// Jobs is how many Repositories are scanned at once; 0 means DefaultJobs for this machine.
+	Jobs int
+}
+
+// ErrInterrupted is returned when a scan was stopped before it finished; its Run journal is kept for --resume.
+var ErrInterrupted = errors.New("scan interrupted")
+
 // RunWithSummary is Run plus the per-Repository outcome a terminal UI renders.
 func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Summary, err error) {
+	return RunWithOptions(context.Background(), root, wsDir, log, deps, Options{})
+}
+
+// RunWithOptions is RunWithSummary that can be interrupted through ctx and can resume or discard a Run journal.
+func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, deps Deps, opts Options) (summary Summary, err error) {
 	cfg, err := deps.LoadWorkspace(wsDir)
 	if err != nil {
 		return Summary{}, err
@@ -80,82 +159,67 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		rows[i].Name = name
 		rowOf[name] = i
 	}
-	for _, name := range cfg.Repositories {
-		dir := filepath.Join(root, name.Folder())
-		if _, err := os.Stat(dir); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: no clone found under %s", name, root))
-			rows[rowOf[name]].ZeroUnitReason = "not cloned"
+	var failed []string
+	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
+	journal, err := startJournal(wsDir, cfg, deps, opts)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer func() {
+		if ferr := journal.finish(); ferr != nil {
+			err = errors.Join(err, ferr)
+		}
+	}()
+	jobs, err := poolSize(opts.Jobs)
+	if err != nil {
+		return Summary{}, err
+	}
+	deps.emit(Event{Kind: Queued, Total: len(cfg.Repositories)})
+	outs := scanRepositories(ctx, in, journal, jobs)
+	// Merge in workspace.yaml order, whatever order the Repositories finished in, so the Map is
+	// byte-identical to a serial scan.
+	for i, name := range cfg.Repositories {
+		o := outs[i]
+		switch {
+		case o.err != nil:
+			return Summary{}, o.err
+		case !o.done:
+			if cerr := ctx.Err(); cerr != nil {
+				return Summary{}, interrupted(journal, cerr)
+			}
 			continue
 		}
-		ex := cfg.Exclude
-		mapFolder, _ := mapFolderIn(dir, wsDir)
-		if mapFolder != "" {
-			ex = append(slices.Clone(cfg.Exclude), mapFolder)
+		res := o.res
+		if o.reused {
+			log.Info("reusing the saved result of a finished repository", "repository", name)
 		}
-		view, err := deps.OpenRepository(dir, name, ex)
-		if err != nil {
-			problems = append(problems, err.Error())
-			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, err.Error())
+		if o.failure != "" {
+			failed = append(failed, o.failure)
+			rows[rowOf[name]].Retries = o.retries
+			rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, o.warning)
 			continue
 		}
-		desc, err := deps.ReadDescriptor(view)
-		if err != nil {
-			return Summary{}, err
+		rows[rowOf[name]] = res.Summary
+		if res.Problem != "" {
+			problems = append(problems, res.Problem)
 		}
-		views[name] = view
-		knowledge := desc.Knowledge || slices.Contains(cfg.Knowledge, name)
-		repo := core.Repository{Name: name, DefaultBranch: view.DefaultBranch(), SHA: view.SHA(), Knowledge: knowledge, Docs: ports.RootDocs(view), DocHashes: ports.RootDocHashes(view), Skipped: skippedGroups(view.Files(), ex, mapFolder)}
-		if rm, ok := view.(ports.Remoter); ok {
-			repo.WebBase = core.WebBase(rm.Remote())
+		if res.Repository == nil {
+			continue
 		}
-		if knowledge {
-			repo.Glossary = deps.ReadGlossary(view)
-			areas = append(areas, deps.ReadProductAreas(view)...)
+		views[name] = res.View
+		repos = append(repos, *res.Repository)
+		areas = append(areas, res.Areas...)
+		facts = append(facts, res.Facts...)
+		if len(res.Commits) > 0 {
+			commits[name] = res.Commits
 		}
-		repos = append(repos, repo)
-		facts = append(facts, desc.Facts...)
-		if cfg.RequirementPattern != nil {
-			// Pull request titles and bodies are read when GitHub access works; default-branch commit
-			// messages are always read too, so IDs cited only by direct pushes are not lost.
-			if prs, err := deps.PullRequests(name, view.DefaultBranch()); err == nil {
-				for _, pr := range prs {
-					if pr.FilesTruncated {
-						truncated++
-					}
-					commits[name] = append(commits[name], mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
-				}
-				viaPR++
-			} else {
-				log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "error", err)
-				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, "pull request history unavailable; using commit messages")
-				viaCommit++
-			}
-			history, ok := view.(ports.CommitHistory)
-			if !ok {
-				return Summary{}, fmt.Errorf("%s: %s cannot list commits", name, dir)
-			}
-			cs, err := history.Commits()
-			if err != nil {
-				return Summary{}, err
-			}
-			commits[name] = append(commits[name], mappedCommits(cs, ex)...)
-		}
-		filtered := ports.Filtered(view, ex)
-		for _, x := range xs {
-			fx, err := x.Extract(filtered, facts)
-			var warns ports.Warnings
-			if errors.As(err, &warns) {
-				for _, w := range warns {
-					log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
-				}
-				rows[rowOf[name]].Warnings = append(rows[rowOf[name]].Warnings, warns...)
-				err = nil
-			}
-			if err != nil {
-				return Summary{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
-			}
-			facts = append(facts, fx...)
-		}
+		viaPR += res.ViaPR
+		viaCommit += res.ViaCommit
+		truncated += res.Truncated
+	}
+	// An interrupt during the last Repository must not write the Map either.
+	if cerr := ctx.Err(); cerr != nil {
+		return Summary{}, interrupted(journal, cerr)
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
@@ -174,6 +238,9 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 	core.CarryProfiles(prev, units, core.GlossaryHash(terms))
 	core.LinkEntryPoints(units, repos)
 	summary.Repositories = rows
+	for _, r := range rows {
+		summary.Retries += r.Retries
+	}
 	summary.EntryPoints = map[domain.InterfaceKind]int{}
 	unlinked := map[domain.RepositoryName]bool{}
 	for _, u := range units {
@@ -215,7 +282,16 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		for _, p := range problems {
 			log.Warn("repository could not be opened", "problem", p)
 		}
-		return summary, fmt.Errorf("%d repositories could not be opened; Map left unchanged", len(problems))
+		err = fmt.Errorf("%d repositories could not be opened; Map left unchanged: %s", len(problems), strings.Join(problems, "; "))
+	}
+	if len(failed) > 0 {
+		for _, f := range failed {
+			log.Warn("repository failed", "problem", f)
+		}
+		err = errors.Join(err, fmt.Errorf("%d repositories failed; Map left unchanged: %s", len(failed), strings.Join(failed, "; ")))
+	}
+	if err != nil {
+		return summary, err
 	}
 	var hist *core.History
 	if cfg.RequirementPattern != nil {
@@ -223,7 +299,13 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 		core.LinkRequirements(units, cfg.RequirementURL)
 		hist = &core.History{Source: requirementSource(units, viaPR, viaCommit), Partial: viaCommit > 0 || truncated > 0}
 	}
-	if err := deps.WriteMap(wsDir, repos, units, hist); err != nil {
+	write := func() error { return deps.WriteMap(wsDir, repos, units, hist) }
+	if deps.WithMapLock != nil {
+		err = deps.WithMapLock(wsDir, write)
+	} else {
+		err = write()
+	}
+	if err != nil {
 		return summary, err
 	}
 	if deps.WriteScanTime != nil {
@@ -231,8 +313,19 @@ func RunWithSummary(root, wsDir string, log *slog.Logger, deps Deps) (summary Su
 			return summary, err
 		}
 	}
+	if err := journal.remove(); err != nil {
+		return summary, err
+	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil
+}
+
+// interrupted keeps the Run journal (in-flight Work items back to pending) and builds the interrupted outcome.
+func interrupted(journal *scanJournal, cause error) error {
+	if jerr := journal.interrupt(); jerr != nil {
+		return errors.Join(fmt.Errorf("%w: %w", ErrInterrupted, cause), jerr)
+	}
+	return fmt.Errorf("%w: run atlas scan --resume to continue: %w", ErrInterrupted, cause)
 }
 
 // skippedGroups lists, sorted, each folder or exclude entry that hid at least one of files, with its rule.
