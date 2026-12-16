@@ -2,6 +2,7 @@ package mapview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -21,7 +22,7 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 		t.Skip("Chrome or Chromium not found: skipping the Map view browser test")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "map.json"), chainMap(t, 7), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "map.json"), chainMapWithComponent(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -99,6 +100,16 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 	}
 	setSelect(`#f-kind`, "Service")
 	setSelect(`#theme`, "dark")
+	if err := chromedp.Do(ctx, chromedp.Click(`//button[normalize-space(.)="Show Components"]`), chromedp.WaitVisible(`//button[normalize-space(.)="Hide Components"]`)); err != nil {
+		t.Fatal(err)
+	}
+	// Data stores start hidden; turning them on is the edge-type change the URL must carry.
+	toggleData := `(() => { const l = [...document.querySelectorAll('#legend label')].find((x) => x.textContent.includes('Data stores')); l.querySelector('input').click(); return ''; })()`
+	dataChecked := `[...document.querySelectorAll('#legend label')].find((x) => x.textContent.includes('Data stores')).querySelector('input').checked ? 'on' : 'off'`
+	eval(toggleData)
+	if got := eval(dataChecked); got != "on" {
+		t.Fatalf("Data stores before reload = %q, want on", got)
+	}
 	if got := text(`#placed-count`); got != "3 of 8 Units placed" {
 		t.Fatalf("before reload: %q, want Units 001 to 003 placed", got)
 	}
@@ -142,6 +153,19 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 	if got := eval(`location.href`); strings.Contains(got, "token") {
 		t.Errorf("the URL carries the session token after reload: %s", got)
 	}
+	// Expanded Components and the edge types come back too.
+	if got := text(`#drawer`); !strings.Contains(got, "Hide Components") {
+		t.Errorf("after reload the drawer = %q, want Unit 003 still expanded (Hide Components)", got)
+	}
+	if got := eval(`location.hash`); !strings.Contains(got, "expanded=") {
+		t.Errorf("after reload the URL fragment = %q, want the expanded Unit kept", got)
+	}
+	if got := eval(dataChecked); got != "on" {
+		t.Errorf("Data stores edge type after reload = %q, want on", got)
+	}
+	if got := eval(`document.querySelector('#legend label input').checked ? 'on' : 'off'`); got != "on" {
+		t.Errorf("Calls edge type after reload = %q, want on", got)
+	}
 
 	// A URL naming a Unit the Map no longer has still loads, and ignores that Unit.
 	load(base + "#placed=" + url.QueryEscape("acme-co/chain::u003") + "," + url.QueryEscape("acme-co/chain::gone") +
@@ -153,4 +177,54 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 	if got := eval(`document.getElementById('cy').getAttribute('data-units')`); got != "1" {
 		t.Errorf("drawn Units with a missing Unit in the URL = %s, want 1", got)
 	}
+	if got := eval(`location.hash`); strings.Contains(got, "gone") {
+		t.Errorf("the stale Unit stays in the URL fragment: %q, want it removed", got)
+	}
+	if got := eval(`location.hash`); !strings.Contains(got, "u003") {
+		t.Errorf("the URL fragment = %q, want the surviving Unit kept", got)
+	}
+
+	// Invalid values in the fragment fall back to the defaults, and the URL is rewritten without them.
+	load(base + "#dir=x&theme=x&depth=9&kind=Nope")
+	if err := chromedp.Do(ctx, // the direction and depth controls live in the drawer of a selected Unit
+		chromedp.SendKeys(`#q`, "Unit 003"),
+		chromedp.WaitVisible(`#results`),
+		chromedp.Click(`//ul[@id="results"]//button[normalize-space(.)="Unit 003"]`),
+		chromedp.WaitVisible(`#reveal-depth`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ sel, want string }{
+		{`#follow-direction`, "both"}, {`#theme`, ""}, {`#reveal-depth`, "1"}, {`#f-kind`, ""},
+	} {
+		if got := eval(`document.querySelector('` + c.sel + `').value`); got != c.want {
+			t.Errorf("%s with an invalid fragment = %q, want %q", c.sel, got, c.want)
+		}
+	}
+	if got := eval(`document.documentElement.getAttribute('data-theme') || ''`); got != "" {
+		t.Errorf("data-theme with an invalid fragment = %q, want none", got)
+	}
+	if got := eval(`location.hash`); strings.Contains(got, "Nope") || strings.Contains(got, "theme=x") || strings.Contains(got, "depth=9") || strings.Contains(got, "dir=x") {
+		t.Errorf("the invalid values stay in the URL fragment: %q", got)
+	}
+}
+
+// chainMapWithComponent is chainMap with one Component on Unit 003, so the view has something to expand.
+func chainMapWithComponent(t *testing.T) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(chainMap(t, 7), &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range m["units"].([]any) {
+		unit := u.(map[string]any)
+		if unit["key"] == "acme-co/chain::u003" {
+			unit["components"] = []map[string]any{{"key": "acme-co/chain::u003#c1", "displayName": "Component 1"}}
+		}
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
