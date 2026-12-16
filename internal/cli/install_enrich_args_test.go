@@ -63,12 +63,15 @@ func TestEnrichTextRunsUpToFourSubAgentsThatClaimUnits(t *testing.T) {
 			`enrich claim`, `enrich apply`, `enrich fail`, `enrich status`,
 			"up to 4 sub-agents", "no Unit pending",
 			"does not support sub-agents", "one agent",
-			"only for a Unit not queued in an earlier agent Run journal",
-			"not claimed by this caller",
-			"still holds them in its Run journal",
+			"enrich claim --all",
+			"enrich claim --unit <unit-key>",
+			"queues the chosen Units as Work items of a new agent Run journal",
+			"only when it starts a run",
+			"do not discard the Run journal yourself",
+			"`--retry-failed`",
 			"prints only counts",
 			"`failed` array",
-			"do not act on the `--resume` / `--fresh` hint",
+			"do not act on a `--resume` hint",
 			"stays pending in the Run journal for a later `/atlas-enrich` run",
 			"as not done",
 			"exits non-zero",
@@ -77,8 +80,14 @@ func TestEnrichTextRunsUpToFourSubAgentsThatClaimUnits(t *testing.T) {
 				t.Errorf("%s /atlas-enrich lacks %q:\n%s", harness, w, body)
 			}
 		}
-		if strings.Index(body, "not claimed by this caller") > strings.Index(body, "up to 4 sub-agents") {
-			t.Errorf("%s /atlas-enrich describes --all/--unit after the sub-agents", harness)
+		if strings.Index(body, "enrich claim --all") > strings.Index(body, "up to 4 sub-agents") {
+			t.Errorf("%s /atlas-enrich describes the --all/--unit first claim after the sub-agents", harness)
+		}
+		// --all/--unit go through the claim loop now, not a serial tokenless apply.
+		for _, gone := range []string{"skip the sub-agents", "An apply without a token", "yourself, one after another"} {
+			if strings.Contains(body, gone) {
+				t.Errorf("%s /atlas-enrich still says %q", harness, gone)
+			}
 		}
 		bare := strings.NewReplacer("Unit profile", "", "profile.json", "", "profile-quality", "").Replace(body)
 		if strings.Contains(bare, "profile") {

@@ -71,9 +71,9 @@ var (
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>]\n" +
-		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>]\n" +
+		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>] [--resume | --fresh]\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
-		"       atlas enrich claim [<workspace>] [--lease <duration>]\n" +
+		"       atlas enrich claim [<workspace>] [--lease <duration>] [--all] [--unit <key>]... [--retry-failed]\n" +
 		"       atlas enrich apply <unit> [<workspace>] [--token <token>] < profile.json\n" +
 		"       atlas enrich fail <unit> [<workspace>] --token <token> --reason <text> [--retryable]\n" +
 		"       atlas enrich status [<workspace>]\n" +
@@ -292,10 +292,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		fs, wsAbs, err := parseFlags("enrich", rest, func(fs *flag.FlagSet) {
 			agent.register(fs)
 			fs.BoolVar(&opts.Resume, "resume", false, "continue the unfinished run from its Run journal, trying again only the Units that did not finish")
-			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again")
+			fs.BoolVar(&opts.Fresh, "fresh", false, "discard the unfinished run's Run journal and queue every pending Unit again (with no API key it only discards the journal)")
 			fs.IntVar(&opts.Jobs, "jobs", 0, "Units enriched at once (default: 4)")
-			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles")
-			fs.Func("unit", "a Unit key to rewrite (repeatable)", func(k string) error {
+			fs.BoolVar(&sel.All, "all", false, "every Unit, not only missing and stale profiles (claim queues them when it starts the agent run)")
+			fs.Func("unit", "a Unit key to rewrite (repeatable; claim queues it when it starts the agent run)", func(k string) error {
 				sel.Units = append(sel.Units, domain.UnitKey(k))
 				return nil
 			})
@@ -317,12 +317,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 				}
 			})
 		}
-		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "claim" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
+		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
 		switch sub {
 		case "claim":
-			return enrich.Claim(wsAbs, agent.options(), stdout, stderr, log)
+			claimOpts := agent.options()
+			claimOpts.Selection = sel
+			return enrich.Claim(wsAbs, claimOpts, stdout, stderr, log)
 		case "fail":
 			return enrich.Fail(wsAbs, domain.UnitKey(unit), agent.token, agent.reason, agent.retryable, agent.options(), stdout, log)
 		case "status":

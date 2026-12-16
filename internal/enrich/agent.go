@@ -80,6 +80,12 @@ type AgentOptions struct {
 	Lease time.Duration
 	Retry retry.Policy
 	Now   func() time.Time
+	// Selection widens what claim queues, beyond missing and stale Unit profiles, to every Unit (All) or the
+	// named ones (Units). It applies only when claim creates the agent Run journal.
+	Selection Selection
+	// RetryFailed makes claim put the Units that failed for good in the agent Run journal back in the queue,
+	// with their attempts counted afresh. Without it a failed Unit stays failed, so a claim loop ends.
+	RetryFailed bool
 }
 
 func (o AgentOptions) now() time.Time {
@@ -120,11 +126,13 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if err != nil {
 		return err
 	}
-	pending, err := pendingUnits(m, Selection{})
+	selected := opts.Selection.All || len(opts.Selection.Units) > 0
+	pending, err := pendingUnits(m, opts.Selection)
 	if err != nil {
 		return err
 	}
 	j, err := runjournal.Read(path)
+	created := false
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if len(pending) == 0 {
@@ -132,6 +140,7 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 		}
 		j = runjournal.New(path, journalKind, ws, nil)
 		j.Agent = true
+		created = true
 	case err != nil:
 		return fmt.Errorf("%w; run atlas enrich --fresh to discard it", err)
 	case !j.Agent:
@@ -142,7 +151,13 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	case j.ProcessRunning():
 		return fmt.Errorf("another Enrichment run of this Workspace is running (%s, %s): wait for it to finish", j.Holder(), j.Summary())
 	}
+	if selected && !created {
+		return fmt.Errorf("--all and --unit choose Units only when a run starts, and an agent Run journal already exists for this Workspace (%s): finish it with atlas enrich claim, or discard it with atlas enrich --fresh and claim again", j.Summary())
+	}
 	j.ExpireLeases(now)
+	if opts.RetryFailed {
+		retryFailedUnits(j)
+	}
 	j.Items = unitsStillInMap(j.Items, m)
 	queued := map[string]bool{}
 	for _, it := range j.Items {
@@ -181,7 +196,22 @@ func claimLocked(ws string, opts AgentOptions, stdout, stderr io.Writer, log *sl
 	if err := j.Save(); err != nil {
 		return fmt.Errorf("save Run journal: %w", err)
 	}
-	return emitClaim(stdout, stderr, nil, nil, nil, failed, "no Unit pending: "+waiting(j))
+	msg := "no Unit pending: " + waiting(j)
+	if len(failed) > 0 {
+		msg += "; atlas enrich claim --retry-failed puts the failed Units back in the queue"
+	}
+	return emitClaim(stdout, stderr, nil, nil, nil, failed, msg)
+}
+
+// retryFailedUnits puts the failed Work items of an agent Run journal back in the queue with their attempts
+// counted afresh, so a Unit that failed for good gets the full retry policy again.
+func retryFailedUnits(j *runjournal.Journal) {
+	for i := range j.Items {
+		if j.Items[i].Status == runjournal.Failed {
+			j.Items[i].Attempts = 0
+		}
+	}
+	j.RetryFailed()
 }
 
 // waiting says what the Work items that are not claimable are doing, for the "no Unit pending" message.
