@@ -196,6 +196,9 @@ func TestScanRecordsARepositoryOverItsTimeBudgetAsPartialWithAWarning(t *testing
 }
 
 func TestScanWithConfiguredListenersButNoParserBuildWarnsAndRecordsRepositoryPartial(t *testing.T) {
+	old := jvmParser
+	jvmParser = nil
+	t.Cleanup(func() { jvmParser = old })
 	t.Setenv("HOME", t.TempDir())
 	withTerminalStderr(t)
 	root, ws := t.TempDir(), t.TempDir()
