@@ -81,7 +81,7 @@ func TestDeploymentsRenderedOnUnitAndRepositoryPages(t *testing.T) {
 	}
 }
 
-func TestScanDescriptorDeploymentsShareTopicAndDataStore(t *testing.T) {
+func TestScanDescriptorDeploymentsShareDataStoreAndUndirectedTopicsCreateNoRelationship(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	dir := filepath.Join(root, "suite")
 	git(t, root, "init", "-q", "-b", "main", dir)
@@ -130,7 +130,7 @@ units:
 		if u.Key == "acme/suite/worker" {
 			other = "acme/suite/api"
 		}
-		if len(u.PublishesConsumes) != 1 || u.PublishesConsumes[0].Name != "orders.events" ||
+		if len(u.PublishesConsumes) != 0 || // a Deployment Topic carries no direction (ADR-0017)
 			len(u.SharesDataStore) != 1 || u.SharesDataStore[0].Name != "orders-db" ||
 			len(u.SharesDataStore[0].With) != 1 || u.SharesDataStore[0].With[0] != other {
 			t.Fatalf("%+v", u)
