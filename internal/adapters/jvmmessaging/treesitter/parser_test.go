@@ -197,3 +197,63 @@ class Child extends Base<String> {
 		t.Errorf("publish sites = %+v, want only Child's call on log, left for the Extractor to follow up the superclass chain", got.Publishes)
 	}
 }
+
+func TestParserTakesTheNonLiteralArgumentAsThePayloadWhateverItsPosition(t *testing.T) {
+	const src = `package p;
+class A {
+    Publisher publisher;
+    void m(Ev ev) {
+        publisher.send(ev, "orders");
+        publisher.send("audit", ev, "audit-retry");
+    }
+}`
+	got := parse(t, src, nil, []string{"Publisher"})
+	if len(got.Publishes) != 2 {
+		t.Fatalf("publish sites = %+v, want 2", got.Publishes)
+	}
+	for i, wantTopics := range [][]string{{"orders"}, {"audit", "audit-retry"}} {
+		if s := got.Publishes[i]; s.Payload != "Ev" || !reflect.DeepEqual(s.Topics, wantTopics) {
+			t.Errorf("site %d = payload %q topics %v, want payload Ev topics %v", i, s.Payload, s.Topics, wantTopics)
+		}
+	}
+}
+
+func TestParserMatchesAQualifiedConfiguredAnnotationByItsSimpleNameInSource(t *testing.T) {
+	const src = `package p;
+import org.example.Listen;
+class A {
+    @Listen("t") void a(X x) {}
+}`
+	got := parse(t, src, []string{"org.example.Listen"}, nil)
+	if len(got.Listeners) != 1 || got.Listeners[0].Method != "a" || got.Listeners[0].Annotation != "Listen" {
+		t.Errorf("listeners = %+v, want a (annotation as written: Listen) for the configured org.example.Listen", got.Listeners)
+	}
+}
+
+func TestParserResolvesThisFieldToTheFieldEvenWhenALocalShadowsIt(t *testing.T) {
+	const src = `package p;
+class A {
+    Outbox box;
+    void m() {
+        Other box = make();
+        this.box.send("a", new Ev());
+        box.send("b", new Ev());
+    }
+}`
+	got := parse(t, src, nil, []string{"Outbox"})
+	if len(got.Publishes) != 1 || got.Publishes[0].Publisher != "Outbox" || !reflect.DeepEqual(got.Publishes[0].Topics, []string{"a"}) {
+		t.Errorf("publish sites = %+v, want only this.box (the field, Outbox); the bare box is the Other local", got.Publishes)
+	}
+}
+
+func TestParserLeavesStaticImportsOutOfImports(t *testing.T) {
+	const src = `package p;
+import static org.example.Util.helper;
+import static org.example.Util.*;
+import org.example.Foo;
+class A {}`
+	got := parse(t, src, nil, nil)
+	if want := []string{"org.example.Foo"}; !reflect.DeepEqual(got.Imports, want) {
+		t.Errorf("Imports = %v, want %v", got.Imports, want)
+	}
+}
