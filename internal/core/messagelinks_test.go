@@ -144,15 +144,15 @@ func TestAnUnresolvedPublishedPayloadIsAnUnresolvedUse(t *testing.T) {
 	}
 }
 
-func TestADirectedEntryReplacesTheUndirectedDeploymentEntryOfTheSameTopic(t *testing.T) {
+func TestUndirectedDeploymentTopicsNeverCreateARelationshipAndDirectedEntriesStandAlone(t *testing.T) {
 	orders := messaging("acme/a/orders", "orders", topicUse(domain.Publishes, "orders.raw"))
 	orders.Deployments = []domain.Deployment{{Tool: "Docker Compose", Unit: "acme/a/orders", Topics: []string{"orders.raw", "audit.log"}, Source: jvmSource("compose.yaml")}}
 	units := unitsOf(t, orders, messaging("acme/b/billing", "billing", topicUse(domain.Consumes, "orders.raw")))
-	if got, want := relations(byKey(units, "acme/a/orders")), []string{"audit.log  ", "orders.raw  "}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("before linking, orders = %q, want the two undirected deployment entries %q", got, want)
+	if got := relations(byKey(units, "acme/a/orders")); len(got) != 0 {
+		t.Fatalf("before linking, orders = %q, want no Relationship: Deployment Topics carry no direction (ADR-0017)", got)
 	}
 	core.LinkMessageTypes(units)
-	if got, want := relations(byKey(units, "acme/a/orders")), []string{"audit.log  ", "orders.raw publishes topic"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("orders = %q, want %q: the directed entry replaces the undirected one of the same Topic and leaves other Topics alone", got, want)
+	if got, want := relations(byKey(units, "acme/a/orders")), []string{"orders.raw publishes topic"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("orders = %q, want %q: only the directed entry from source remains", got, want)
 	}
 }

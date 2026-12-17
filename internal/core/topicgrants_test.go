@@ -83,7 +83,7 @@ func TestGrantsAreMatchedByDisplayNameThenFolderAndAmbiguousNamesAreReported(t *
 	}
 }
 
-func TestDirectedEntryReplacesTheUndirectedDeploymentTopicOfTheSameNameOnly(t *testing.T) {
+func TestGrantAddsADirectedEntryAndUndirectedDeploymentTopicsAddNone(t *testing.T) {
 	src := domain.Source{Repository: "acme/orders-repo", Location: "deploy.yml"}
 	f := service("acme/orders-repo/orders", "orders")
 	f.Deployments = []domain.Deployment{{Tool: "kubernetes", Unit: "acme/orders-repo/orders", Topics: []string{"orders.events", "audit"}, Source: src}}
@@ -93,7 +93,7 @@ func TestDirectedEntryReplacesTheUndirectedDeploymentTopicOfTheSameNameOnly(t *t
 	for _, r := range units[0].PublishesConsumes {
 		got = append(got, r.Name+"/"+string(r.Direction))
 	}
-	if want := []string{"audit/", "orders.events/publishes"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"orders.events/publishes"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("PublishesConsumes = %v, want %v", got, want)
 	}
 }

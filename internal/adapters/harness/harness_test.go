@@ -44,8 +44,7 @@ func TestSkillPlaybooksStateTheKindAwareImpactRule(t *testing.T) {
 	for _, heading := range []string{"## Playbook 2: Impact analysis", "## Playbook 3: Scope definition"} {
 		section := playbook(t, heading)
 		for _, want := range []string{
-			"Depends on",
-			"transitively",
+			"Depends on and Bundles transitively",
 			"Calls",
 			"Publishes / Consumes",
 			"one hop",
