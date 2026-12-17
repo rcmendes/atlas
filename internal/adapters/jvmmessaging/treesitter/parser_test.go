@@ -257,3 +257,52 @@ class A {}`
 		t.Errorf("Imports = %v, want %v", got.Imports, want)
 	}
 }
+
+func TestParserTypesPublishReceiversDeclaredByEveryKindOfLocalBinding(t *testing.T) {
+	tests := map[string]string{
+		"enhanced for variable":        `for (Outbox r : boxes) { r.send("t", new Ev()); }`,
+		"try-with-resources resource":  `try (Outbox r = open()) { r.send("t", new Ev()); }`,
+		"var resource from a creation": `try (var r = new Outbox()) { r.send("t", new Ev()); }`,
+		"instanceof pattern variable":  `if (o instanceof Outbox r) { r.send("t", new Ev()); }`,
+		"typed lambda parameter":       `boxes.forEach((Outbox r) -> r.send("t", new Ev()));`,
+		"enhanced for over a var":      `for (var r : boxes) { r.send("t", new Ev()); }`,
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			src := "package p;\nclass A {\n    void m(Object o) {\n        " + body + "\n    }\n}"
+			got := parse(t, src, nil, []string{"Outbox"})
+			if name == "enhanced for over a var" {
+				if len(got.Publishes) != 0 {
+					t.Errorf("publish sites = %+v, want none: a var has no declared type", got.Publishes)
+				}
+				return
+			}
+			if len(got.Publishes) != 1 || got.Publishes[0].Publisher != "Outbox" || got.Publishes[0].Receiver != "" || got.Publishes[0].Payload != "Ev" {
+				t.Errorf("publish sites = %+v, want one on a declared Outbox with payload Ev", got.Publishes)
+			}
+		})
+	}
+}
+
+func TestParserDoesNotReportALocalBindingAsAnUndeclaredReceiver(t *testing.T) {
+	tests := map[string]string{
+		"untyped lambda parameter":       `boxes.forEach(e -> e.send(new Ev()));`,
+		"inferred lambda parameters":     `boxes.forEach((e, f) -> f.send(new Ev()));`,
+		"catch parameter":                `try { run(); } catch (RuntimeException e) { e.send(new Ev()); }`,
+		"multi-catch parameter":          `try { run(); } catch (IOException | RuntimeException e) { e.send(new Ev()); }`,
+		"enhanced for over a var":        `for (var e : boxes) { e.send(new Ev()); }`,
+		"instanceof pattern of non-pub.": `if (o instanceof Other e) { e.send(new Ev()); }`,
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			src := "package p;\nclass Child extends Base {\n    void m(Object o, Object boxes) {\n        " + body + "\n    }\n}"
+			if got := parse(t, src, nil, []string{"Outbox"}); len(got.Publishes) != 0 {
+				t.Errorf("publish sites = %+v, want none: the receiver is a local, not an inherited field", got.Publishes)
+			}
+		})
+	}
+	const inherited = "package p;\nclass Child extends Base {\n    void m() { e.send(new Ev()); }\n}"
+	if got := parse(t, inherited, nil, []string{"Outbox"}); len(got.Publishes) != 1 || got.Publishes[0].Receiver != "e" {
+		t.Errorf("publish sites = %+v, want the undeclared e still reported when no local binds it", got.Publishes)
+	}
+}

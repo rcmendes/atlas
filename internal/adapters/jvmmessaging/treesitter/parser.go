@@ -101,16 +101,23 @@ func (w *walker) className() string {
 	return w.classes[len(w.classes)-1].name
 }
 
+// typeDeclarations are the node kinds that declare a type.
+var typeDeclarations = map[string]bool{
+	"class_declaration": true, "record_declaration": true, "interface_declaration": true,
+	"enum_declaration": true, "annotation_type_declaration": true,
+}
+
 func (w *walker) walk(n *gts.Node) {
+	if typeDeclarations[w.typ(n)] {
+		w.typeDecl(n)
+		return
+	}
 	switch w.typ(n) {
 	case "package_declaration":
 		w.file.Package = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(w.text(n), "package"), ";"))
 		return
 	case "import_declaration":
 		w.importDecl(n)
-		return
-	case "class_declaration", "record_declaration", "interface_declaration", "enum_declaration", "annotation_type_declaration":
-		w.typeDecl(n)
 		return
 	case "field_declaration":
 		w.fieldDecl(n)
@@ -222,32 +229,55 @@ func (w *walker) methodDecl(n *gts.Node) {
 	w.method, w.locals, w.methodTypeParams = savedMethod, savedLocals, savedParams
 }
 
-// collectLocals records the declared type of every parameter and local variable under n, without entering nested
-// types. An untyped `var` local takes the type of an object creation initialiser, else it is left out.
+// collectLocals records the declared type of every local binding under n, without entering nested types: parameters
+// (including typed lambda and catch parameters), local variables, enhanced-for variables, try-with-resources
+// resources and instanceof pattern variables. A binding with no declared type (an untyped lambda parameter, a `var`
+// without an object creation initialiser) is recorded with an empty type, so it still hides a field of its name and
+// is not taken for an inherited one.
 func (w *walker) collectLocals(n *gts.Node) {
 	for _, c := range w.named(n) {
-		switch w.typ(c) {
-		case "class_declaration", "record_declaration", "interface_declaration", "enum_declaration":
+		if typeDeclarations[w.typ(c)] {
 			continue
+		}
+		switch w.typ(c) {
 		case "formal_parameter":
 			w.locals[w.text(w.field(c, "name"))] = w.text(w.field(c, "type"))
 		case "local_variable_declaration":
 			t := w.text(w.field(c, "type"))
 			for _, d := range w.declarators(c) {
-				ty := t
-				if t == "var" {
-					ty = ""
-					if v := w.field(d, "value"); v != nil && w.typ(v) == "object_creation_expression" {
-						ty = w.exprType(v)
-					}
-				}
-				if ty != "" {
-					w.locals[w.text(w.field(d, "name"))] = ty
-				}
+				w.bind(w.field(d, "name"), t, w.field(d, "value"))
+			}
+		case "enhanced_for_statement", "resource":
+			w.bind(w.field(c, "name"), w.text(w.field(c, "type")), w.field(c, "value"))
+		case "catch_formal_parameter":
+			w.bind(w.field(c, "name"), "", nil)
+		case "instanceof_expression":
+			w.bind(w.field(c, "name"), w.text(w.field(c, "right")), nil)
+		case "lambda_expression":
+			if ps := w.field(c, "parameters"); ps != nil && w.typ(ps) == "identifier" {
+				w.bind(ps, "", nil)
+			}
+		case "inferred_parameters":
+			for _, p := range w.named(c) {
+				w.bind(p, "", nil)
 			}
 		}
 		w.collectLocals(c)
 	}
+}
+
+// bind records a local by name. A `var` takes the type of an object creation initialiser, else it has none.
+func (w *walker) bind(name *gts.Node, t string, value *gts.Node) {
+	if name == nil {
+		return
+	}
+	if t == "var" {
+		t = ""
+		if value != nil && w.typ(value) == "object_creation_expression" {
+			t = w.exprType(value)
+		}
+	}
+	w.locals[w.text(name)] = t
 }
 
 func (w *walker) allTypeParams() []string {
