@@ -22,14 +22,17 @@ dist="$PWD/dist"
 rm -rf "$dist"
 mkdir -p "$dist"
 
-ldflags="-X github.com/rcmendes/atlas/internal/buildinfo.Version=$VERSION -X github.com/rcmendes/atlas/internal/buildinfo.Commit=$COMMIT"
+# Without these tags gotreesitter embeds every bundled grammar (about 37 MB, not 16 MB).
+tags="grammar_subset,grammar_subset_java"
+
+ldflags="-s -w -X github.com/rcmendes/atlas/internal/buildinfo.Version=$VERSION -X github.com/rcmendes/atlas/internal/buildinfo.Commit=$COMMIT"
 
 for platform in $PLATFORMS; do
 	os="${platform%/*}"
 	arch="${platform#*/}"
 	echo "build-release: atlas_${os}_${arch} ($VERSION, $COMMIT)"
 	stage=$(mktemp -d)
-	(cd "$SRC" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$stage/atlas" ./cmd/atlas)
+	(cd "$SRC" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -tags "$tags" -ldflags "$ldflags" -o "$stage/atlas" ./cmd/atlas)
 	tar -czf "$dist/atlas_${os}_${arch}.tar.gz" -C "$stage" atlas
 	rm -rf "$stage"
 done
