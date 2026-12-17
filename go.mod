@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/chromedp/chromedp v0.24.8
+	github.com/odvcencio/gotreesitter v0.59.0
 	golang.org/x/mod v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
 )

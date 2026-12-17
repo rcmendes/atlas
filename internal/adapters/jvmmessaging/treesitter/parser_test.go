@@ -1,0 +1,185 @@
+package treesitter_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/rcmendes/atlas/internal/adapters/jvmmessaging"
+	"github.com/rcmendes/atlas/internal/adapters/jvmmessaging/treesitter"
+)
+
+// The five fixtures are the neutral Java sources of the JVM parser spike (docs/spikes/jvm-parser-build.md), copied
+// here as the contract any jvmmessaging.Parser build must meet.
+var (
+	annotations    = []string{"Listen"}
+	publisherTypes = []string{"Publisher"}
+)
+
+func parse(t *testing.T, src string, annotations, publisherTypes []string) jvmmessaging.File {
+	t.Helper()
+	got, err := treesitter.New().Parse([]byte(src), annotations, publisherTypes)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return got
+}
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestParserReadsTheFactsOfTheSpikeFixtures(t *testing.T) {
+	want := map[string]jvmmessaging.File{
+		"BaseHandler.java": {
+			Package:         "example.orders",
+			Imports:         []string{"org.example.messaging.Publisher"},
+			Types:           []string{"BaseHandler"},
+			PublisherFields: []jvmmessaging.PublisherField{{Class: "BaseHandler", Name: "publisher"}},
+		},
+		"OrderListener.java": {
+			Package: "example.orders",
+			Imports: []string{"java.util.List", "org.example.messaging.Listen", "org.example.messaging.Record", "example.events.OrderPlaced", "example.events.*"},
+			Types:   []string{"OrderListener", "OrderListener.Inner", "OrderListener.Nested"},
+			Extends: map[string]string{"OrderListener": "BaseHandler<String>"},
+			Listeners: []jvmmessaging.Listener{
+				{Class: "OrderListener", Method: "onPlaced", Annotation: "Listen", Params: []string{"OrderPlaced"},
+					Args: map[string][]string{"topics": {"orders", "orders-retry"}, "group": {"order-group"}}, Line: 11},
+				{Class: "OrderListener", Method: "onRefund", Annotation: "Listen", Params: []string{"Record<String, RefundIssued>", "int"},
+					Args: map[string][]string{"topics": {"refunds"}}, Line: 21},
+				{Class: "OrderListener", Method: "onShipped", Annotation: "Listen", Params: []string{"List<ShipmentSent>"},
+					Args: map[string][]string{"topics": {"shipping"}}, Line: 28},
+				{Class: "OrderListener", Method: "onUnknown", Annotation: "Listen", Params: []string{"Mystery"},
+					Args: map[string][]string{"topics": {"unknown"}}, Line: 31},
+				{Class: "OrderListener.Nested", Method: "onNested", Annotation: "Listen", Params: []string{"NestedEvent"},
+					Args: map[string][]string{"topics": {"nested"}}, Line: 40},
+			},
+		},
+		"OrderService.java": {
+			Package: "example.orders",
+			Imports: []string{"example.events.OrderPlaced", "example.events.OrderCancelled"},
+			Types:   []string{"OrderService"},
+			Extends: map[string]string{"OrderService": "BaseHandler<String>"},
+			// publisher is not declared by OrderService: it may be inherited, so Publisher is empty and Receiver names it.
+			Publishes: []jvmmessaging.PublishSite{
+				{Class: "OrderService", Method: "place", Receiver: "publisher", Payload: "OrderPlaced", Topics: []string{"orders"}, Line: 8},
+				{Class: "OrderService", Method: "place", Receiver: "publisher", Payload: "OrderCancelled", Topics: []string{"cancels"}, Line: 10},
+				{Class: "OrderService", Method: "place", Receiver: "publisher", Payload: "", Topics: []string{"raw"}, Line: 11},
+			},
+		},
+		"OrderListenerTest.java": {
+			Package: "example.orders",
+			Imports: []string{"org.example.messaging.Listen", "example.events.OrderPlaced"},
+			Types:   []string{"OrderListenerTest"},
+			Listeners: []jvmmessaging.Listener{
+				{Class: "OrderListenerTest", Method: "onTest", Annotation: "Listen", Params: []string{"OrderPlaced"},
+					Args: map[string][]string{"topics": {"test"}}, Line: 7},
+			},
+		},
+	}
+	for name, w := range want {
+		t.Run(name, func(t *testing.T) {
+			got := parse(t, fixture(t, name), annotations, publisherTypes)
+			if !reflect.DeepEqual(got, w) {
+				t.Errorf("Parse(%s) =\n %+v\nwant\n %+v", name, got, w)
+			}
+		})
+	}
+}
+
+func TestParserFlagsASyntaxErrorAndStillReturnsWhatItRead(t *testing.T) {
+	got := parse(t, fixture(t, "Broken.java"), annotations, publisherTypes)
+	if !got.SyntaxError {
+		t.Error("a source with a syntax error was not flagged")
+	}
+	if got.Package != "example.orders" {
+		t.Errorf("Package = %q, want the package read before the error", got.Package)
+	}
+}
+
+func TestParserDoesNotFlagACleanSource(t *testing.T) {
+	if parse(t, fixture(t, "OrderListener.java"), annotations, publisherTypes).SyntaxError {
+		t.Error("a clean source was flagged")
+	}
+}
+
+func TestParserReportsOnlyTheConfiguredAnnotationsAndPublisherTypes(t *testing.T) {
+	const src = `package p;
+class A {
+    @Listen(topics = "t") void a(X x) {}
+    @org.example.Other("u") void b(Y y) {}
+    @org.example.Listen("v") void c(Z z) {}
+    Outbox box;
+    Publisher pub;
+}`
+	got := parse(t, src, []string{"Other", "Listen"}, []string{"Outbox"})
+	var methods []string
+	for _, l := range got.Listeners {
+		methods = append(methods, l.Method)
+	}
+	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(methods, want) {
+		t.Errorf("listeners = %v, want %v (simple and qualified names both match)", methods, want)
+	}
+	if got.Listeners[1].Annotation != "org.example.Other" || !reflect.DeepEqual(got.Listeners[1].Args, map[string][]string{"value": {"u"}}) {
+		t.Errorf("qualified annotation with a lone argument = %+v, want name as written and attribute value", got.Listeners[1])
+	}
+	if want := []jvmmessaging.PublisherField{{Class: "A", Name: "box"}}; !reflect.DeepEqual(got.PublisherFields, want) {
+		t.Errorf("publisher fields = %v, want %v", got.PublisherFields, want)
+	}
+	none := parse(t, src, nil, nil)
+	if len(none.Listeners) != 0 || len(none.PublisherFields) != 0 || len(none.Publishes) != 0 {
+		t.Errorf("nothing configured, but got %+v", none)
+	}
+}
+
+func TestParserTypesAPublishReceiverByItsDeclaration(t *testing.T) {
+	const src = `package p;
+class A<T> {
+    private final Outbox box;
+    private Other other;
+    <U> void send(Outbox param, U u) {
+        box.send("a", new Ev1());
+        param.send("b", new Ev2<>(1));
+        Outbox local = make();
+        local.send("c", u);
+        other.send("d", new Ev3());
+        this.box.send("e", "text");
+        Util.log("f");
+        box.flush();
+    }
+}`
+	got := parse(t, src, nil, []string{"Outbox"})
+	var gotSites [][4]string
+	for _, s := range got.Publishes {
+		gotSites = append(gotSites, [4]string{s.Publisher, s.Receiver, s.Payload, join(s.Topics)})
+	}
+	want := [][4]string{
+		{"Outbox", "", "Ev1", "a"},
+		{"Outbox", "", "Ev2", "b"},
+		{"Outbox", "", "U", "c"},
+		{"Outbox", "", "String", "e"},
+	}
+	if !reflect.DeepEqual(gotSites, want) {
+		t.Errorf("publish sites = %v, want %v (a Other receiver, a type-name receiver and a call without arguments are no site)", gotSites, want)
+	}
+	if !reflect.DeepEqual(got.Publishes[2].TypeParams, []string{"T", "U"}) {
+		t.Errorf("TypeParams = %v, want class and method type parameters", got.Publishes[2].TypeParams)
+	}
+}
+
+func join(s []string) string {
+	out := ""
+	for i, v := range s {
+		if i > 0 {
+			out += ","
+		}
+		out += v
+	}
+	return out
+}
