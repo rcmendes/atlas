@@ -207,6 +207,14 @@ func TestPlaceholderIsStrippedFromAPomSchemaPath(t *testing.T) {
 	}
 }
 
+func TestPomSchemaPathThatIsOnlyAPlaceholderIsListedNotDropped(t *testing.T) {
+	pom := "<project><graphqlSchemaPaths><path>${schema.path}</path></graphqlSchemaPaths></project>"
+	got := usesOf(t, map[string]string{"web/pom.xml": pom})
+	if len(got) != 1 || len(got[0].Uses) != 1 || got[0].Uses[0].Name != "${schema.path}" {
+		t.Errorf("got %+v, want the unresolved placeholder kept as the use name", got)
+	}
+}
+
 func TestPomUnderSrcOrTargetIsNotACodegenConfig(t *testing.T) {
 	for _, p := range []string{"web/src/test/resources/pom.xml", "web/target/pom.xml", "web/target/classes/x/pom.xml"} {
 		if got := usesOf(t, map[string]string{p: codegenPom}); len(got) != 0 {

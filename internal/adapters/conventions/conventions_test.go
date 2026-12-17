@@ -338,11 +338,19 @@ func pluginUsesOf(t *testing.T, rule domain.ConventionRule, tree map[string]stri
 	return got
 }
 
-func TestGraphQLPluginValueStartingWithAPlaceholderIsNotRecorded(t *testing.T) {
+func TestGraphQLPluginValueStartingWithAPlaceholderKeepsTheRestOfThePath(t *testing.T) {
 	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><configuration>
-		<schemaProvider>${schema.dir}/schema.graphqls</schemaProvider></configuration></plugin></project>`})
-	if len(got) != 0 {
-		t.Fatalf("%+v", got)
+		<schemaProvider>${project.basedir}/src/main/resources/schema.graphqls</schemaProvider></configuration></plugin></project>`})
+	if len(got) != 1 || len(got[0].Uses) != 1 || got[0].Uses[0].Kind != domain.GraphQLSchemaUse || got[0].Uses[0].Name != "src/main/resources/schema.graphqls" {
+		t.Fatalf("got %+v, want one GraphQL schema use named without the placeholder", got)
+	}
+}
+
+func TestGraphQLPluginValueThatIsOnlyAPlaceholderIsListedNotDropped(t *testing.T) {
+	got := pluginUsesOf(t, pluginRule, map[string]string{"pom.xml": `<project><plugin><configuration>
+		<schemaProvider>${schema.path}</schemaProvider></configuration></plugin></project>`})
+	if len(got) != 1 || len(got[0].Uses) != 1 || got[0].Uses[0].Name != "${schema.path}" {
+		t.Fatalf("got %+v, want the unresolved placeholder kept as the use name", got)
 	}
 }
 

@@ -180,7 +180,7 @@ func pluginUses(rule domain.ConventionRule, v ports.RepositoryView, prior []doma
 		fact := domain.UnitFact{UnitKey: unit.UnitKey, Path: unit.Path, DisplayName: unit.DisplayName, Kind: unit.Kind,
 			Provenance: domain.Extracted, Source: src}
 		for _, name := range elementTexts(raw, want) {
-			if name = providerName(name); name != "" && !slices.ContainsFunc(fact.Uses, func(u domain.InterfaceUse) bool { return u.Name == name }) {
+			if name, ok := ports.SchemaName(name); ok && !slices.ContainsFunc(fact.Uses, func(u domain.InterfaceUse) bool { return u.Name == name }) {
 				fact.Uses = append(fact.Uses, domain.InterfaceUse{Kind: domain.GraphQLSchemaUse, Name: name, Source: src})
 			}
 		}
@@ -218,21 +218,4 @@ func elementTexts(raw []byte, want []string) []string {
 			stack = stack[:len(stack)-1]
 		}
 	}
-}
-
-// providerName cleans what an element states into a schema name: a path without placeholders or leading relative
-// parts. An endpoint (anything with a URL scheme) is dropped.
-func providerName(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" || strings.Contains(s, "://") || strings.HasPrefix(s, "${") {
-		return ""
-	}
-	s = path.Clean(strings.ReplaceAll(s, "\\", "/"))
-	for strings.HasPrefix(s, "../") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "/") {
-		s = s[strings.Index(s, "/")+1:]
-	}
-	if s == "." || s == ".." {
-		return ""
-	}
-	return s
 }

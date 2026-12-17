@@ -38,8 +38,8 @@ func schemaUses(file string, raw []byte) ([]string, error) {
 	}
 	var out []string
 	for _, n := range names {
-		if n = schemaName(n); n != "" {
-			out = append(out, n)
+		if name, ok := ports.SchemaName(n); ok {
+			out = append(out, name)
 		}
 	}
 	return out, err
@@ -112,36 +112,6 @@ func yamlSchemas(raw []byte) ([]string, error) {
 	}
 	walk(&doc.Schema)
 	return out, nil
-}
-
-// schemaName turns what a config states into the name a use records: a path without placeholders or leading
-// relative parts. An endpoint (anything with a URL scheme) is dropped whole, so no host, credential or token is kept.
-func schemaName(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.Contains(s, "://") {
-		return ""
-	}
-	if strings.HasPrefix(s, "${") { // ${project.basedir}/...: the module folder, not part of the schema's own path
-		if _, rest, ok := strings.Cut(s, "}"); ok {
-			s = rest
-		}
-	}
-	s = path.Clean(strings.ReplaceAll(s, "\\", "/"))
-	for {
-		switch {
-		case strings.HasPrefix(s, "../"):
-			s = s[3:]
-		case strings.HasPrefix(s, "./"):
-			s = s[2:]
-		case strings.HasPrefix(s, "/"):
-			s = s[1:]
-		default:
-			if s == "." || s == ".." {
-				return ""
-			}
-			return s
-		}
-	}
 }
 
 // uses reads every codegen config of the view into one fact per Unit, Uses sorted by name.
