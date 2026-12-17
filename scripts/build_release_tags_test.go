@@ -12,9 +12,10 @@ import (
 	"testing"
 )
 
-// The release binary embeds only the Java grammar of gotreesitter; without the
-// subset tags it embeds every bundled grammar and grows from about 16 MB to
-// about 37 MB (docs/spikes/jvm-parser-build.md).
+// TestBuildReleaseBinaryIsBuiltWithGrammarSubsetTags checks that the release
+// binary embeds only the Java grammar of gotreesitter; without the subset tags
+// it embeds every bundled grammar and grows from about 16 MB to about 37 MB
+// (docs/spikes/jvm-parser-build.md).
 func TestBuildReleaseBinaryIsBuiltWithGrammarSubsetTags(t *testing.T) {
 	platform := runtime.GOOS + "/" + runtime.GOARCH
 	work, out := buildRelease(t, "v9.9.9", "deadbeefcafe", platform)

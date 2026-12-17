@@ -243,4 +243,4 @@ Before ISSUES-48 `build-release.sh` neither set the tags nor stripped. Unstrippe
 
 ### What was not measured
 
-ANTLR in any form; peak resident memory; the four-target release matrix with the parser inside atlas; Unresolved-use noise from undeclared receivers on the corpus.
+ANTLR in any form; peak resident memory; Unresolved-use noise from undeclared receivers on the corpus.
