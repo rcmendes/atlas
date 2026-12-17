@@ -167,7 +167,8 @@ type DependsOn struct {
 	PinUnresolved bool `json:"pinUnresolved,omitempty"`
 }
 
-// ExternalLibrary is recorded by name and Pin only; it is never scanned.
+// ExternalLibrary is recorded by name, Pin and the declaring module (Component), one entry per declaring module; it is
+// never scanned.
 type ExternalLibrary struct {
 	Name string `json:"name"`
 	// Component is the module that declares the library, empty when the Unit itself declares it.

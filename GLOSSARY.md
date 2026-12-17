@@ -98,7 +98,7 @@ _Avoid_: Lock, constraint
 Provided by a Unit inside the Workspace, recognised by an internal name prefix or by coming from an internal git organisation.
 
 **External library**:
-A third-party library a Unit uses. The Map records only its name and Pin; it is never scanned or traversed.
+A third-party library a Unit uses. The Map records its name, Pin and the module that declares it (one entry per declaring module); it is never scanned or traversed.
 _Avoid_: Dependency (as a generic term), vendor lib
 
 **External system**:
