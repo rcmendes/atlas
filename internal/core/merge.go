@@ -37,8 +37,9 @@ type MapUnit struct {
 	// ExternalSystems are third-party services (payment, auth, storage providers and the like) this Unit calls,
 	// recorded by name: unmatched hosts and non-Internal env vars that name the same system are one entry.
 	ExternalSystems []ExternalSystem `json:"externalSystems"`
-	// PublishesConsumes are the Topics (message brokers) the Unit is wired to. Deployment config names a Topic with
-	// no direction; a Topic ACL Convention rule adds directed entries (see LinkTopicGrants).
+	// PublishesConsumes are the Topics (message brokers) the Unit publishes to or consumes from, each with a direction.
+	// A Deployment's Topics never create one on their own, as they carry no direction (ADR-0017); a Topic ACL Convention
+	// rule adds directed entries (see LinkTopicGrants) and source adds the rest (see LinkMessageTypes).
 	PublishesConsumes []TopicRelationship `json:"publishesConsumes"`
 	// DataStores are the data stores the Unit's Deployment links it to; SharesDataStore lists the other Units
 	// linked to the same store (same deployment file and store name).
@@ -371,7 +372,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
 		msgs, unresPayloads, unresSchemas := map[string]*domain.Interface{}, map[string]bool{}, map[string]bool{}
-		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
+		infra, extSystems := map[string]bool{}, map[string]map[string]bool{}
 		brokerEnv := map[string]bool{}
 		extSystem := func(use domain.InterfaceUse) {
 			n := systemName(use)
@@ -568,17 +569,6 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			}
 			sort.Strings(es.Via)
 			u.ExternalSystems = append(u.ExternalSystems, es)
-		}
-		for _, d := range u.Deployments {
-			if d.BrokerLevel {
-				continue
-			}
-			for _, n := range d.Topics {
-				topics[n] = true
-			}
-		}
-		for n := range topics {
-			u.PublishesConsumes = append(u.PublishesConsumes, TopicRelationship{Name: n, Provenance: domain.Inferred})
 		}
 		stores := map[string]bool{}
 		for _, d := range u.Deployments {

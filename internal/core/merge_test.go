@@ -266,8 +266,11 @@ func TestRelationshipsFromDeploymentsExternalSystemsAndClientLibraries(t *testin
 		!reflect.DeepEqual(w.SharesDataStore[0].With, []domain.UnitKey{"acme/api"}) {
 		t.Fatalf("shares %+v / %+v", a.SharesDataStore, w.SharesDataStore)
 	}
-	if len(a.PublishesConsumes) != 1 || a.PublishesConsumes[0].Name != "bus" || a.PublishesConsumes[0].Provenance != domain.Inferred {
-		t.Fatalf("topics %+v", a.PublishesConsumes)
+	if len(a.PublishesConsumes) != 0 {
+		t.Fatalf("a Deployment's Topics carry no direction and must create no Publishes / Consumes, got %+v", a.PublishesConsumes)
+	}
+	if !reflect.DeepEqual(a.Deployments[0].Topics, []string{"bus"}) {
+		t.Fatalf("the Deployment fact keeps its Topics, got %+v", a.Deployments)
 	}
 	if len(a.ExternalSystems) != 1 || a.ExternalSystems[0].Name != "stripe" || !reflect.DeepEqual(a.ExternalSystems[0].Via, []string{"STRIPE_API_URL", "api.stripe.com"}) {
 		t.Fatalf("external %+v", a.ExternalSystems)
