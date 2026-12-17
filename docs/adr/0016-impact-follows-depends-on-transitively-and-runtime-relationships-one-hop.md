@@ -12,3 +12,26 @@ The reason is measured, not assumed. The measurement used the 538 Maven Reposito
 ## Consequences
 
 Starting from a platform Library unit still reaches most of the organisation, because most Units genuinely build on it. That is a true answer, not noise. The Playbook and Map view show who is reached through runtime Relationships separately from who is reached through Depends on. Client libraries stay see-through as before: their users count as direct users of the API they wrap. Design §10's "indirect users up to two hops", the Playbook's "Stop at two hops" and the Map view's unbounded "Show impact" closure are all superseded by this rule. The figures above count Repositories. Atlas counts Units, which can be finer, so the figures should be measured again once a Maven Extractor exists.
+
+## Re-measurement at Unit granularity (partial), 2026-12-17
+
+The figures above were measured again at Unit granularity on a smaller sample. The result is partial evidence: it neither confirms nor revises the rule.
+
+**Sample.** 36 Maven Repositories, about 7% of the original 538, scanned with the Maven Extractor at Unit granularity. The Map holds 77 Units: 26 Service units and 51 Library units. It holds 178 **Depends on** Relationships and no runtime Relationships (no **Calls**, **Publishes / Consumes**, **Wraps** or **Bundles**).
+
+**Reach under the rule.** Units reached from each start Unit, the start Unit excluded. The median is the mean of the middle two values; the p90 is nearest-rank.
+
+| Unit kind | n | Median | p90 | Max |
+|---|---|---|---|---|
+| Service unit | 26 | 0 | 0 | 2 |
+| Library unit | 51 | 1 | 13 | 33 |
+
+25 of the 26 Service units reach nothing, because only one Service unit is depended on. The largest Library unit reach, 33 Units, is 43% of the Map.
+
+**Alternatives.** A two-hop limit over users gives the same figures as the rule. A two-hop limit walking both directions gives, as median / p90 / max, 5.5 / 14 / 37 from Service units and 3 / 18 / 33 from Library units.
+
+**Map index size.** For 77 Units, `INDEX.md` is 72,123 bytes and `map.json` is 5,999,309 bytes. The scan took about 20 minutes of wall-clock time, dominated by system time.
+
+**Verdict.** The rule is neither confirmed nor revised. Service reach is not exercised: the sample has almost no Service-to-Service **Depends on** and no runtime Relationships. Library reach shows the same long tail described above, at 43% of the map rather than 91%. Still unknown: reach once runtime Relationships are present, whether their absence is a limitation of the Extractor or a property of the sample, and the figures at organisation scale.
+
+**For whoever measures again.** A JVM Workspace needs `internal.prefixes` set to the Maven group id prefix of its own code. Without it every internal dependency is an **External library** and **Depends on** is empty. The rule exists only in the Map view's JavaScript, so this measurement used a Go port of it.
