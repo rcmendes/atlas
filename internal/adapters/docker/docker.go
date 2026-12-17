@@ -103,6 +103,7 @@ func compose(v ports.RepositoryView, file string, prior []domain.UnitFact) ([]do
 				d.DataStores = append(d.DataStores, dep)
 			case imageIs(img, brokerImages):
 				d.Topics = append(d.Topics, dep)
+				d.BrokerLevel = true
 			}
 		}
 		f := byUnit[unit.UnitKey]

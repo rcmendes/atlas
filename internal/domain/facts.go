@@ -103,7 +103,23 @@ type Dependency struct {
 	Kind      DependencyKind `json:"kind"`
 	GitURL    string         `json:"gitUrl,omitempty"`
 	Pin       string         `json:"pin,omitempty"`
-	Source    Source         `json:"source"`
+	// PinScope and PinExpr are set when the declaring manifest did not state the Pin itself: PinScope is the
+	// PinScope ID whose inheritance chain the core consults, PinExpr the version text it found (possibly a
+	// ${property}) or empty when the manifest states none. The core resolves them against every Repository.
+	PinScope string `json:"pinScope,omitempty"`
+	PinExpr  string `json:"pinExpr,omitempty"`
+	Source   Source `json:"source"`
+}
+
+// PinScope is what one build file offers to the build files below it: the Pins it manages by name, the
+// properties it defines, the bills of materials it imports and the PinScope it inherits from. IDs are shared across
+// Repositories, so a Pin inherited from a parent in another Repository can be resolved in the core merge.
+type PinScope struct {
+	ID      string            `json:"id"`
+	Parent  string            `json:"parent,omitempty"`
+	Imports []string          `json:"imports,omitempty"`
+	Managed map[string]string `json:"managed,omitempty"`
+	Props   map[string]string `json:"props,omitempty"`
 }
 
 // UnitFact reports that a Unit exists, with its Components and the dependencies its manifests declare.
@@ -121,6 +137,7 @@ type UnitFact struct {
 
 	Components   []Component    `json:"components,omitempty"`
 	Dependencies []Dependency   `json:"dependencies,omitempty"`
+	PinScopes    []PinScope     `json:"pinScopes,omitempty"`
 	Provides     []Interface    `json:"provides,omitempty"`
 	Uses         []InterfaceUse `json:"uses,omitempty"`
 	Deployments  []Deployment   `json:"deployments,omitempty"`
@@ -137,7 +154,10 @@ type Deployment struct {
 	Unit       UnitKey  `json:"unit"`
 	Topics     []string `json:"topics,omitempty"`
 	DataStores []string `json:"dataStores,omitempty"`
-	Source     Source   `json:"source"`
+	// BrokerLevel says Topics holds broker-level hints (a compose broker service, a broker env var name): they name
+	// no Topic and no direction, so they stay a Deployment fact and never become Publishes / Consumes.
+	BrokerLevel bool   `json:"brokerLevel,omitempty"`
+	Source      Source `json:"source"`
 }
 
 // Bundle says the Unit packages the build output of another Unit.
@@ -154,6 +174,8 @@ const (
 	GraphQL InterfaceKind = "GraphQL"
 	// Package is a published package name (crate, module, npm or pub package) a Unit provides.
 	Package InterfaceKind = "package"
+	// Message is a Message type (ADR-0017): the class a listener receives, with the Topics it travels on beside it.
+	Message InterfaceKind = "message"
 )
 
 // Interface is something a Unit provides for others to use. BaseHosts are the host names of the servers its contract declares.
@@ -163,6 +185,14 @@ type Interface struct {
 	BaseHosts  []Host        `json:"baseHosts,omitempty"`
 	Provenance Provenance    `json:"provenance"`
 	Source     Source        `json:"source"`
+	// Component is set on a package Interface that belongs to one Component of the Unit (a published Maven module
+	// inside a service's build); empty when the Unit as a whole provides it.
+	Component ComponentKey `json:"component,omitempty"`
+	// Topics are the Topics a Message type travels on, sorted; set on Message Interfaces only.
+	Topics []string `json:"topics,omitempty"`
+	// Direction is Publishes on a Message type the Unit publishes; empty on one it consumes, so maps written before
+	// publishing was read keep their shape.
+	Direction Direction `json:"direction,omitempty"`
 }
 
 type UseKind string
@@ -174,6 +204,17 @@ const (
 	InfraVarUse UseKind = "infra-var"
 	// ContractUse is a pinned contract: a provider Repository, release tag (the Pin) and contract asset.
 	ContractUse UseKind = "pinned-contract"
+	// MessageUse is a Unit consuming or publishing (Direction) a Message type; Name is the type's qualified name.
+	MessageUse UseKind = "message-type"
+	// TopicUse is a Unit consuming or publishing (Direction) untyped messages on a Topic its source names by a
+	// string literal; Name is the Topic. It joins Units only when no Message type is named.
+	TopicUse UseKind = "topic"
+	// UnresolvedPayloadUse is a listener or publish-site payload type that its own file's package and imports do not resolve; Name
+	// is the type as written. It is an Unresolved use, never a Relationship.
+	UnresolvedPayloadUse UseKind = "unresolved-payload"
+	// GraphQLSchemaUse is a Unit generating a client from a GraphQL schema a codegen config names; Name is the
+	// schema path as the config states it, without leading relative parts. Endpoints and credentials are never recorded.
+	GraphQLSchemaUse UseKind = "graphql-schema"
 )
 
 type EntryPointKind string
@@ -222,4 +263,48 @@ type InterfaceUse struct {
 	// Provider and Pin are set on ContractUse only; Name is then the contract asset.
 	Provider RepositoryName `json:"provider,omitempty"`
 	Pin      string         `json:"pin,omitempty"`
+	// Topics are the Topics a MessageUse travels on, as the listener source names them.
+	Topics []string `json:"topics,omitempty"`
+	// Direction is Consumes (or empty) on a listener's use and Publishes on a publish site's.
+	Direction Direction `json:"direction,omitempty"`
 }
+
+// Direction says which way a Unit's messages travel on a Topic.
+type Direction string
+
+const (
+	// Publishes means the Unit sends messages to the Topic.
+	Publishes Direction = "publishes"
+	// Consumes means the Unit receives messages from the Topic.
+	Consumes Direction = "consumes"
+)
+
+// TopicGrant says a Unit, named only by the name a Convention rule's placeholder matched, reads or writes a Topic.
+// The file that states it may sit in a Repository other than the Unit's, so the Extractor cannot name the Unit:
+// the core merge matches the name to the Units of the Workspace. A grant is Inferred, and holds the Topic name only.
+type TopicGrant struct {
+	Unit      string    `json:"unit"`
+	Topic     string    `json:"topic"`
+	Direction Direction `json:"direction"`
+	Source    Source    `json:"source"`
+}
+
+// JoinKey says what a Publishes / Consumes Relationship joined its Units on (ADR-0017): the Message type when the
+// ecosystem names one, else the Topic.
+type JoinKey string
+
+// JoinMessageType joins Units on a Message type both sides name, whatever Topic each side names or leaves to config.
+const JoinMessageType JoinKey = "message-type"
+
+// JoinTopic joins Units on the Topic, because no Message type is named.
+const JoinTopic JoinKey = "topic"
+
+// ConfigStatus says how configuration (a Topic ACL file) stands toward a Publishes / Consumes Relationship that source
+// code evidences (ADR-0017). Configuration only annotates: it never overrides or removes the source evidence.
+type ConfigStatus string
+
+// ConfigConfirmed means configuration lists the Topic with the same direction, for the same Unit.
+const ConfigConfirmed ConfigStatus = "confirmed"
+
+// ConfigMismatch means configuration names the Unit but does not list the Topic with that direction.
+const ConfigMismatch ConfigStatus = "mismatch"

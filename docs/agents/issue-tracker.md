@@ -10,15 +10,15 @@ I found no limit on issue bodies in Orbit's source; the 16 KiB `MAX_BODY` there 
 
 Markdown: bodies are stored as given. Always pass them with `--body-file -` on stdin, never shell-escaped. How Orbit renders them is tracked in ORBIT-224.
 
-Source keys: every create passes `--source-key bedrock:<feature>:<id>`, where `<id>` is `spec` for the spec issue or the ticket id from the decomposition (for example `bedrock:export-statements:01-export-endpoint`). A repeated create with the same key returns the existing issue unchanged (`meta.matched: true`) instead of making a duplicate, so a retry after a failure is safe: re-run the whole step and keep the returned `data.key`. Keys are unique per Board, so keep `<feature>` in them.
+Source keys: every create passes `--source-key anvil:<feature>:<id>`, where `<id>` is `spec` for the spec issue or the ticket id from the decomposition (for example `anvil:export-statements:01-export-endpoint`). A repeated create with the same key returns the existing issue unchanged (`meta.matched: true`) instead of making a duplicate, so a retry after a failure is safe: re-run the whole step and keep the returned `data.key`. Keys are unique per Board, so keep `<feature>` in them.
 
 ## Operations
 
 ### create spec
-`orbit add "<title>" --type epic --source-key bedrock:<feature>:spec --body-file -` with the whole spec (stories inline) on stdin. Keep `data.key` as the parent reference.
+`orbit add "<title>" --type epic --source-key anvil:<feature>:spec --body-file -` with the whole spec (stories inline) on stdin. Keep `data.key` as the parent reference.
 
 ### create child
-`orbit add "<title>" --type task --parent <parent-key> --source-key bedrock:<feature>:<ticket-id> --label <names.kind.agent|human> --body-file -`, body on stdin: What to build, then a `- [ ]` acceptance checklist.
+`orbit add "<title>" --type task --parent <parent-key> --source-key anvil:<feature>:<ticket-id> --label <names.kind.agent|human> --body-file -`, body on stdin: What to build, then a `- [ ]` acceptance checklist.
 
 ### link blocker
 `orbit depend <blocked-key> <blocker-key>`: the blocked issue is not ready until the blocker is done or cancelled. Also add the edge label: `orbit label add <blocked-key> <names.edge.<snapshot|merge|release>>`. Cycles are rejected; report that to the user.
@@ -46,7 +46,7 @@ Orbit has its own workflow, so status is native, not a label.
 `orbit assign <key> --to <user>`. The default kind is `human`, which fits human tickets.
 
 ### fetch
-`orbit show <key> --json`: title, body, status, labels, links, parent, comments. To list work: `orbit list --json`, or `orbit tree <parent-key>` for a slice.
+`orbit show <key> --json`: title, body, status, labels, links, parent, properties, comments. To list work: `orbit list --json`, or `orbit tree <parent-key>` for a slice.
 
 ### comment
 `orbit comment add <key> --body-file -`.
@@ -54,9 +54,14 @@ Orbit has its own workflow, so status is native, not a label.
 ### ticket reference
 The issue key (for example `BOARD-12`) in PR bodies. Keys are stable; the lowercase `id` works too.
 
+### ticket fields
+The `anvil` property: `"properties": {"anvil": {"repo": "<repo>", "parent": "US-03", "delivers": ["US-04"]}}` in the ticket's batch `add`, or `orbit property set <key> anvil --value '<json>'` after `create child`. Leave out a field that does not apply. Read it from `properties.anvil` in `orbit show <key> --json`. A set replaces the whole object, so write all three fields together.
+
 ## Fallbacks
 
 If `--parent` is refused as `INVALID_TYPE`, the Board's hierarchy differs: read `orbit show <parent-key>`, pick a child type below the parent's, and pass `--type`. Say so in the run log.
+
+If the Board does not list the `properties` capability, write `ticket fields` as the trailer line defined in the adapters' `README.md` instead, and read it back from the body.
 
 ## Optional operations
 
@@ -88,9 +93,9 @@ Requires capability: hierarchy
 ### publish batch
 Requires capability: batch
 
-Publish a whole breakdown as one all-or-nothing commit instead of one command per issue. Write the plan as JSON, `{"operations": [...]}`, in this order, every reference `key:bedrock:<feature>:<id>` (the spec's key is `bedrock:<feature>:spec`):
+Publish a whole breakdown as one all-or-nothing commit instead of one command per issue. Write the plan as JSON, `{"operations": [...]}`, in this order, every reference `key:anvil:<feature>:<id>` (the spec's key is `anvil:<feature>:spec`):
 
-- one `add` per ticket: `{"op":"add","key":"bedrock:<feature>:<id>","title":...,"type":"task","parent":"key:bedrock:<feature>:spec","labels":[<names.kind.*>, <names.edge.*> if blocked],"body":...}`, plus `touches` and `ticket checks` when those operations apply;
+- one `add` per ticket: `{"op":"add","key":"anvil:<feature>:<id>","title":...,"type":"task","parent":"key:anvil:<feature>:spec","labels":[<names.kind.*>, <names.edge.*> if blocked],"body":...}`, plus its `ticket fields` and, when those operations apply, `touches` and `ticket checks` (both `anvil` and `touches` go in the one `properties` object);
 - one `{"op":"depend","id":"key:...:<blocked>","on":"key:...:<blocker>"}` per blocking edge (the edge label goes in the blocked ticket's `labels`);
 - one `{"op":"link","id":"key:...:<later>","type":"after","to":"key:...:<earlier>"}` per soft link (type `after` or `relates-to`), and `labels` entries for `ships_with`.
 

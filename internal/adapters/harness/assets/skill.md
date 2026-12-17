@@ -52,7 +52,7 @@ Input: a Unit, Component or Interface that will change.
 
 1. Direct users: Units whose page lists it under Calls, Depends on, Bundles, Publishes / Consumes (same Topic) or Shares data store (same store), or the Interface it provides.
 2. Client libraries are see-through. The Service unit's page lists them under "Wrapped by (Client libraries)" (and the library's page under "Wraps"; also `wraps` / `wrappedBy` in `map.json`). When a direct user is such a Client library, its users count as direct users of the API, written "via `orders-client` 2.3" (library and Pin).
-3. Indirect users: users of the direct users, up to two hops. Mark each as indirect and say through which Unit. Stop at two hops.
+3. Indirect users, by one kind-aware rule, the same one the Map view shows. Follow Depends on and Bundles transitively: the Units that depend on or bundle the changed Unit, then those that depend on or bundle them, and so on. Then add the direct users over Calls and Publishes / Consumes of every Unit reached that way, one hop and no further. Mark each as indirect and say through which Unit. Walk users and providers separately, never in one mixed walk: do not go forward to a shared Library unit and back out to its other users, those are siblings, not the blast radius. Report who is reached through runtime Relationships separately from who is reached through Depends on or Bundles.
 4. Pins: for every user, the Pin it holds (package version or published contract version). A user pinned to an old version is not affected until it moves; say so.
 5. List Unresolved uses that could be users and Stale unit profiles you relied on.
 
@@ -60,7 +60,7 @@ Output: direct users (with Pins), indirect users (marked, with the route), Pins 
 
 ## Playbook 3: Scope definition
 
-Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from, then exactly these five sections:
+Input: a work description. Run Discovery, then Impact analysis for each Interface or Library unit the work changes, with the same kind-aware rule: follow Depends on and Bundles transitively, then add the direct users over Calls and Publishes / Consumes of every Unit reached, one hop. Walk users and providers separately, never in one mixed walk. Produce a Scope brief that starts with one line naming the commit SHA the Map was built from, then exactly these five sections:
 
 1. **Units and Components touched**: each marked modify, extend or new.
 2. **Interfaces changed or added**: with their users (direct, then indirect, with Pins).

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -113,26 +114,123 @@ func RequirementIDFrom(s string) (RequirementID, error) {
 	return RequirementID(s), nil
 }
 
+// PinnedContractKind is the Convention rule kind that reads a pinned contract from a file; it is the default.
+const PinnedContractKind = "pinned-contract"
+
 // ConventionRule maps the fields of files matching File (a glob on the file name) to a pinned contract use.
 type ConventionRule struct {
+	// Kind selects what the rule extracts; ConventionRuleOf and ConventionRuleOfKind set it.
+	Kind string
 	Name string
 	File string
 	// Provider, Tag and Asset name the document keys holding the provider Repository, release tag and contract asset.
+	// A key is a top-level key, or a dotted path into nested objects such as contract.release.tag.
 	Provider, Tag, Asset string
+	// Read and Write name the document keys holding the list of Topics a Unit reads and the list it writes;
+	// they are set on TopicACLKind rules only. Either may be empty when the files have only one list.
+	Read, Write string
+	// Element is the XML element path holding the provider name; it is set on GraphQLPluginKind rules only.
+	Element string
 }
 
-// ConventionRuleOf validates a rule.
+// ConventionRuleOf validates a rule of the default kind, PinnedContractKind.
 func ConventionRuleOf(name, file, provider, tag, asset string) (ConventionRule, error) {
+	return ConventionRuleOfKind("", name, file, provider, tag, asset)
+}
+
+// ConventionRuleOfKind validates a rule; an empty kind means PinnedContractKind.
+func ConventionRuleOfKind(kind, name, file, provider, tag, asset string) (ConventionRule, error) {
+	if kind == "" {
+		kind = PinnedContractKind
+	}
 	if name == "" {
 		return ConventionRule{}, fmt.Errorf("name is required")
 	}
+	if kind != PinnedContractKind {
+		return ConventionRule{}, fmt.Errorf("rule %q: kind: unknown kind %q (use %s, %s or %s)", name, kind, PinnedContractKind, TopicACLKind, GraphQLPluginKind)
+	}
 	if _, err := path.Match(file, ""); err != nil || file == "" {
 		return ConventionRule{}, fmt.Errorf("file: invalid pattern %q", file)
+	}
+	if strings.HasPrefix(file, "/") || slices.Contains(strings.Split(file, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q escapes the Repository", name, file)
 	}
 	for _, f := range [][2]string{{"provider", provider}, {"tag", tag}, {"asset", asset}} { // ordered so the error is stable
 		if f[1] == "" {
 			return ConventionRule{}, fmt.Errorf("fields.%s: name the file key that holds it", f[0])
 		}
 	}
-	return ConventionRule{name, file, provider, tag, asset}, nil
+	return ConventionRule{Kind: kind, Name: name, File: file, Provider: provider, Tag: tag, Asset: asset}, nil
+}
+
+// TopicACLKind is the Convention rule kind for per-service Topic ACL files: the file path names the Unit and
+// two lists in the file name the Topics it reads and writes.
+const TopicACLKind = "topic-acl"
+
+// UnitPlaceholder stands for the Unit name in the file pattern of a TopicACLKind rule.
+const UnitPlaceholder = "{unit}"
+
+// TopicACLRuleOf validates a TopicACLKind rule. file is a Repository-relative path pattern holding exactly one
+// UnitPlaceholder; `*` matches inside one path segment. read and write are the file keys of the two Topic lists.
+func TopicACLRuleOf(name, file, read, write string) (ConventionRule, error) {
+	if name == "" {
+		return ConventionRule{}, fmt.Errorf("name is required")
+	}
+	if file == "" || strings.Count(file, UnitPlaceholder) != 1 {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q must hold exactly one %s", name, file, UnitPlaceholder)
+	}
+	if strings.ContainsAny(file, `[?\`) {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q may use only * besides %s", name, file, UnitPlaceholder)
+	}
+	if strings.HasPrefix(file, "/") || slices.Contains(strings.Split(file, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q escapes the Repository", name, file)
+	}
+	if read == "" && write == "" {
+		return ConventionRule{}, fmt.Errorf("rule %q: fields: name the file key of the read list, the write list, or both", name)
+	}
+	return ConventionRule{Kind: TopicACLKind, Name: name, File: file, Read: read, Write: write}, nil
+}
+
+// UnitPathMatcher returns a function that matches a Repository-relative file path against a TopicACLKind rule's
+// pattern and returns what the UnitPlaceholder matched. It matches nothing on any other rule.
+func (r ConventionRule) UnitPathMatcher() func(file string) (string, bool) {
+	before, after, ok := strings.Cut(r.File, UnitPlaceholder)
+	if r.Kind != TopicACLKind || !ok {
+		return func(string) (string, bool) { return "", false }
+	}
+	glob := func(s string) string { return strings.ReplaceAll(regexp.QuoteMeta(s), `\*`, `[^/]*`) }
+	re := regexp.MustCompile("^" + glob(before) + "([^/]+?)" + glob(after) + "$") // the pattern was validated, so this compiles
+	return func(file string) (string, bool) {
+		m := re.FindStringSubmatch(file)
+		if m == nil {
+			return "", false
+		}
+		return m[1], true
+	}
+}
+
+// GraphQLPluginKind is the Convention rule kind for a build-plugin manifest element that names a GraphQL provider:
+// each matching element becomes a use of that GraphQL Interface.
+const GraphQLPluginKind = "graphql-plugin"
+
+// GraphQLPluginRuleOf validates a GraphQLPluginKind rule. file is a glob on the manifest's file name, such as
+// pom.xml; element is a slash-separated path of element names, matched against the end of each element's path
+// from the root, such as plugin/configuration/schemaProvider. Neither may reach outside the Repository.
+func GraphQLPluginRuleOf(name, file, element string) (ConventionRule, error) {
+	if name == "" {
+		return ConventionRule{}, fmt.Errorf("name is required")
+	}
+	if _, err := path.Match(file, ""); err != nil || file == "" {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: invalid pattern %q", name, file)
+	}
+	if strings.HasPrefix(file, "/") || slices.Contains(strings.Split(file, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: file: pattern %q escapes the Repository", name, file)
+	}
+	if strings.HasPrefix(element, "/") || slices.Contains(strings.Split(element, "/"), "..") {
+		return ConventionRule{}, fmt.Errorf("rule %q: fields.element: path %q escapes the Repository", name, element)
+	}
+	if slices.Contains(strings.Split(element, "/"), "") {
+		return ConventionRule{}, fmt.Errorf("rule %q: fields.element: name the element path that holds the provider, such as plugin/configuration/provider", name)
+	}
+	return ConventionRule{Kind: GraphQLPluginKind, Name: name, File: file, Element: element}, nil
 }

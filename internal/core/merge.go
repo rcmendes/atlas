@@ -37,8 +37,10 @@ type MapUnit struct {
 	// ExternalSystems are third-party services (payment, auth, storage providers and the like) this Unit calls,
 	// recorded by name: unmatched hosts and non-Internal env vars that name the same system are one entry.
 	ExternalSystems []ExternalSystem `json:"externalSystems"`
-	// PublishesConsumes are the Topics (message brokers) the Unit is wired to; the direction is not inferable from config.
-	PublishesConsumes []Resource `json:"publishesConsumes"`
+	// PublishesConsumes are the Topics (message brokers) the Unit publishes to or consumes from, each with a direction.
+	// A Deployment's Topics never create one on their own, as they carry no direction (ADR-0017); a Topic ACL Convention
+	// rule adds directed entries (see LinkTopicGrants) and source adds the rest (see LinkMessageTypes).
+	PublishesConsumes []TopicRelationship `json:"publishesConsumes"`
 	// DataStores are the data stores the Unit's Deployment links it to; SharesDataStore lists the other Units
 	// linked to the same store (same deployment file and store name).
 	DataStores      []Resource    `json:"dataStores"`
@@ -50,6 +52,9 @@ type MapUnit struct {
 
 	Requirements []domain.RequirementEntry `json:"requirements"`
 	Interfaces   []domain.Interface        `json:"interfaces"`
+	// UsedInterfaces are the Interfaces the Unit uses that no other field shows: the Message types its listeners
+	// consume and its publish sites publish (Direction), each with the Topics it travels on, sorted by name.
+	UsedInterfaces []domain.Interface `json:"usedInterfaces,omitempty"`
 	// Calls are Calls Relationships to Units whose HTTP Interface this Unit uses.
 	Calls []Call `json:"calls"`
 	// PinnedContracts are used Interfaces fixed by a Pin (Extracted, from Convention rules).
@@ -88,10 +93,25 @@ func (e *ExternalSystem) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, (*plain)(e))
 }
 
-// Resource is a Topic or data store named by a deployment file or an env var; always Inferred.
+// Resource is a data store named by a deployment file or an env var; always Inferred.
 type Resource struct {
 	Name       string            `json:"name"`
 	Provenance domain.Provenance `json:"provenance"`
+}
+
+// TopicRelationship is a Topic a Unit is wired to. A Topic named by deployment config has no Direction, JoinKey or
+// Source; one stated by a Topic ACL file has all three: the Unit that writes the Topic publishes it and a Unit that
+// reads it consumes it, joined on the Topic. Maps written before Direction existed hold only Name and Provenance.
+type TopicRelationship struct {
+	Name       string            `json:"name"`
+	Provenance domain.Provenance `json:"provenance"`
+	Direction  domain.Direction  `json:"direction,omitempty"`
+	JoinKey    domain.JoinKey    `json:"joinKey,omitempty"`
+	// Source is the file that states the Direction.
+	Source *domain.Source `json:"source,omitempty"`
+	// Configuration is set on an Extracted entry when a Topic ACL file names the Unit: confirmed when it lists the Topic
+	// with this direction, mismatch when it does not. It is empty where no configuration speaks to the entry.
+	Configuration domain.ConfigStatus `json:"configuration,omitempty"`
 }
 
 // SharedStore says other Units are linked to the same data store.
@@ -122,6 +142,9 @@ type Call struct {
 	To         domain.UnitKey    `json:"to"`
 	Via        string            `json:"via"`
 	Provenance domain.Provenance `json:"provenance"`
+	// Interface names the provider Interface the Call reaches when it is known: the GraphQL Interface a codegen
+	// config's schema resolved to. Empty for HTTP Calls, which Via describes.
+	Interface string `json:"interface,omitempty"`
 }
 
 // Conflict flags that two Extractors of the same tier state different values for a field; Chosen is what the Map shows.
@@ -140,19 +163,34 @@ type Claim struct {
 type DependsOn struct {
 	To  domain.UnitKey `json:"to"`
 	Pin string         `json:"pin,omitempty"`
+	// PinUnresolved is set when the Pin is inherited and its source is outside the Workspace; the Pin is never guessed.
+	PinUnresolved bool `json:"pinUnresolved,omitempty"`
 }
 
-// ExternalLibrary is recorded by name and Pin only; it is never scanned.
+// ExternalLibrary is recorded by name, Pin and the declaring module (Component), one entry per declaring module; it is
+// never scanned.
 type ExternalLibrary struct {
 	Name string `json:"name"`
-	Pin  string `json:"pin,omitempty"`
+	// Component is the module that declares the library, empty when the Unit itself declares it.
+	Component     domain.ComponentKey `json:"component,omitempty"`
+	Pin           string              `json:"pin,omitempty"`
+	PinUnresolved bool                `json:"pinUnresolved,omitempty"`
 }
 
 // UnresolvedUse is a dependency that looks Internal but has no provider in the Workspace.
 type UnresolvedUse struct {
-	Name string `json:"name"`
-	Pin  string `json:"pin,omitempty"`
+	Name          string `json:"name"`
+	Pin           string `json:"pin,omitempty"`
+	PinUnresolved bool   `json:"pinUnresolved,omitempty"`
+	// Kind says what was unresolved when it is not a dependency: "message-type" for a listener payload type.
+	Kind string `json:"kind,omitempty"`
 }
+
+// GraphQLSchemaKind is the UnresolvedUse kind of a GraphQL codegen schema no Unit of the Workspace provides.
+const GraphQLSchemaKind = "graphql-schema"
+
+// MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
+const MessageTypeKind = "message-type"
 
 // Classifier decides Internal vs External from the Workspace's internal name prefixes and git organisations.
 type Classifier struct{ Prefixes, Orgs []string }
@@ -225,10 +263,12 @@ func pick(fs []domain.UnitFact, field string, get func(domain.UnitFact) string) 
 // resolved to the Unit providing the package by name (a Unit's display name or one of its Components' names).
 // Output order is deterministic.
 func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
+	facts = promoteConsumed(facts)
 	byKey := map[domain.UnitKey][]domain.UnitFact{}
 	for _, f := range facts {
 		byKey[f.UnitKey] = append(byKey[f.UnitKey], f)
 	}
+	pins := newPinIndex(byKey)
 	units := make([]MapUnit, 0, len(byKey))
 	providers := map[string]domain.UnitKey{}
 	provide := func(name string, k domain.UnitKey) {
@@ -247,7 +287,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		sort.SliceStable(fs, func(i, j int) bool { return rank[fs[i].Provenance] < rank[fs[j].Provenance] })
 		b := fs[0]
 		u := MapUnit{Key: key, Repository: b.Source.Repository, Path: b.Path, Facts: fs, Conflicts: []Conflict{},
-			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []ExternalSystem{}, PublishesConsumes: []Resource{}, DataStores: []Resource{}, SharesDataStore: []SharedStore{}, Wraps: []Wrap{}, WrappedBy: []domain.UnitKey{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
+			Components: []domain.Component{}, DependsOn: []DependsOn{}, ExternalLibraries: []ExternalLibrary{}, UnresolvedUses: []UnresolvedUse{}, InfraUses: []string{}, ExternalSystems: []ExternalSystem{}, PublishesConsumes: []TopicRelationship{}, DataStores: []Resource{}, SharesDataStore: []SharedStore{}, Wraps: []Wrap{}, WrappedBy: []domain.UnitKey{}, Requirements: []domain.RequirementEntry{}, Interfaces: []domain.Interface{}, Calls: []Call{}, PinnedContracts: []PinnedContract{}, EntryPoints: []domain.EntryPoint{}}
 		for _, p := range []struct {
 			field string
 			get   func(domain.UnitFact) string
@@ -332,7 +372,9 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 	for i := range units {
 		u := &units[i]
 		calls, unresUses, pinned := map[Call]bool{}, map[string]bool{}, map[PinnedContract]bool{}
-		infra, extSystems, topics := map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
+		msgs, unresPayloads, unresSchemas := map[string]*domain.Interface{}, map[string]bool{}, map[string]bool{}
+		infra, extSystems := map[string]bool{}, map[string]map[string]bool{}
+		brokerEnv := map[string]bool{}
 		extSystem := func(use domain.InterfaceUse) {
 			n := systemName(use)
 			if extSystems[n] == nil {
@@ -361,10 +403,47 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				}
 			}
 			for _, use := range f.Uses {
+				switch use.Kind {
+				case domain.MessageUse:
+					// A consumed Message type has no Direction, as in maps written before publish sites were read.
+					var dir domain.Direction
+					if use.Direction == domain.Publishes {
+						dir = domain.Publishes
+					}
+					mk := string(dir) + " " + use.Name
+					in := msgs[mk]
+					if in == nil {
+						in = &domain.Interface{Kind: domain.Message, Name: use.Name, Provenance: f.Provenance, Source: use.Source, Direction: dir}
+						msgs[mk] = in
+					} else if srcBefore(use.Source, in.Source) {
+						in.Source = use.Source
+					}
+					in.Topics = appendNew(in.Topics, use.Topics...)
+					continue
+				case domain.UnresolvedPayloadUse:
+					unresPayloads[use.Name] = true
+					continue
+				case domain.TopicUse:
+					// Joined with the other Units' uses by LinkMessageTypes, which reads the facts.
+					continue
+				case domain.GraphQLSchemaUse:
+					// A schema is matched against GraphQL Interfaces already extracted; one match or it is listed.
+					switch to, iface, found := schemaProvider(units, use.Name); {
+					case !found:
+						unresSchemas[use.Name] = true
+					case to == u.Key: // the only match is the client Unit itself: no Call to itself, but listed
+						unresSchemas[use.Name] = true
+					default:
+						calls[Call{To: to, Via: use.Name, Provenance: domain.Extracted, Interface: iface}] = true
+					}
+					continue
+				}
 				if use.Kind == domain.InfraVarUse {
 					infra[use.Name] = true
-					if hasToken(use.Name, messagingTokens) {
-						topics[use.Name] = true
+					if hasToken(use.Name, messagingTokens) && !brokerEnv[use.Name] {
+						brokerEnv[use.Name] = true
+						u.Deployments = append(u.Deployments, domain.Deployment{Tool: "Environment variable", Unit: u.Key,
+							Topics: []string{use.Name}, BrokerLevel: true, Source: use.Source})
 					}
 					continue
 				}
@@ -391,7 +470,7 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 				}
 				switch {
 				case ok && to != u.Key:
-					calls[Call{to, use.Name, prov}] = true
+					calls[Call{To: to, Via: use.Name, Provenance: prov}] = true
 				// Unresolved uses are scoped to dependencies that look Internal: env vars only when their
 				// name carries an internal prefix or org, hosts only when they use an internal host pattern.
 				// Everything else unmatched is an External system (a payment, auth or storage provider
@@ -444,13 +523,14 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		deps, ext, unres := map[DependsOn]bool{}, map[ExternalLibrary]bool{}, map[UnresolvedUse]bool{}
 		for _, f := range u.Facts {
 			for _, d := range f.Dependencies {
+				pin, pinUnresolved := pins.pinOf(d)
 				switch to, ok := providers[d.Name]; {
 				case !c.Internal(d):
-					ext[ExternalLibrary{d.Name, d.Pin}] = true
+					ext[ExternalLibrary{Name: d.Name, Component: d.Component, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case !ok:
-					unres[UnresolvedUse{d.Name, d.Pin}] = true
+					unres[UnresolvedUse{Name: d.Name, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				case to != u.Key:
-					deps[DependsOn{to, d.Pin}] = true
+					deps[DependsOn{To: to, Pin: pin, PinUnresolved: pinUnresolved}] = true
 				}
 			}
 		}
@@ -466,6 +546,20 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 		for n := range unresUses {
 			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n})
 		}
+		for n := range unresPayloads {
+			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n, Kind: MessageTypeKind})
+		}
+		for n := range unresSchemas {
+			u.UnresolvedUses = append(u.UnresolvedUses, UnresolvedUse{Name: n, Kind: GraphQLSchemaKind})
+		}
+		for _, in := range msgs {
+			sort.Strings(in.Topics)
+			u.UsedInterfaces = append(u.UsedInterfaces, *in)
+		}
+		sort.Slice(u.UsedInterfaces, func(i, j int) bool {
+			a, b := u.UsedInterfaces[i], u.UsedInterfaces[j]
+			return a.Name+" "+string(a.Direction) < b.Name+" "+string(b.Direction)
+		})
 		for n := range infra {
 			u.InfraUses = append(u.InfraUses, n)
 		}
@@ -476,14 +570,6 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			}
 			sort.Strings(es.Via)
 			u.ExternalSystems = append(u.ExternalSystems, es)
-		}
-		for _, d := range u.Deployments {
-			for _, n := range d.Topics {
-				topics[n] = true
-			}
-		}
-		for n := range topics {
-			u.PublishesConsumes = append(u.PublishesConsumes, Resource{n, domain.Inferred})
 		}
 		stores := map[string]bool{}
 		for _, d := range u.Deployments {
@@ -502,10 +588,18 @@ func MergeFacts(facts []domain.UnitFact, c Classifier) []MapUnit {
 			return u.DependsOn[i].To+"@"+domain.UnitKey(u.DependsOn[i].Pin) < u.DependsOn[j].To+"@"+domain.UnitKey(u.DependsOn[j].Pin)
 		})
 		sort.Slice(u.ExternalLibraries, func(i, j int) bool {
-			return u.ExternalLibraries[i].Name+"@"+u.ExternalLibraries[i].Pin < u.ExternalLibraries[j].Name+"@"+u.ExternalLibraries[j].Pin
+			a, b := u.ExternalLibraries[i], u.ExternalLibraries[j]
+			if ka, kb := a.Name+"@"+a.Pin, b.Name+"@"+b.Pin; ka != kb {
+				return ka < kb
+			}
+			if a.Component != b.Component { // a total order, so map iteration never decides it
+				return a.Component < b.Component
+			}
+			return !a.PinUnresolved && b.PinUnresolved
 		})
 		sort.Slice(u.UnresolvedUses, func(i, j int) bool {
-			return u.UnresolvedUses[i].Name+"@"+u.UnresolvedUses[i].Pin < u.UnresolvedUses[j].Name+"@"+u.UnresolvedUses[j].Pin
+			a, b := u.UnresolvedUses[i], u.UnresolvedUses[j]
+			return a.Name+"@"+a.Pin+"@"+a.Kind < b.Name+"@"+b.Pin+"@"+b.Kind
 		})
 	}
 	linkUnits(units)
@@ -628,6 +722,14 @@ func internalHost(h string) bool {
 		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".svc.cluster.local")
 }
 
+// srcBefore orders sources by file then line, so the Source a merged Message type keeps does not depend on fact order.
+func srcBefore(a, b domain.Source) bool {
+	if a.Location != b.Location {
+		return a.Location < b.Location
+	}
+	return a.Line < b.Line
+}
+
 func appendNew(dst []string, vs ...string) []string {
 	for _, v := range vs {
 		if !slices.Contains(dst, v) {
@@ -649,4 +751,131 @@ func contractProvider(units []MapUnit, use domain.InterfaceUse) (domain.UnitKey,
 		}
 	}
 	return "", ""
+}
+
+// schemaProvider finds the one GraphQL Interface whose schema file path ends with the schema name a codegen config
+// states, on a path-segment boundary. Zero matches, or more than one, is not found: the use is never guessed.
+func schemaProvider(units []MapUnit, name string) (domain.UnitKey, string, bool) {
+	type match struct {
+		to    domain.UnitKey
+		iface string
+	}
+	seen := map[match]bool{}
+	for _, u := range units {
+		for _, f := range u.Facts {
+			for _, in := range f.Provides {
+				if in.Kind == domain.GraphQL && schemaMatches(in.Name, f.Source.Repository, name) {
+					seen[match{u.Key, in.Name}] = true
+				}
+			}
+		}
+	}
+	for m := range seen {
+		if len(seen) == 1 {
+			return m.to, m.iface, true
+		}
+	}
+	return "", "", false
+}
+
+// schemaMatches reports whether a schema name a config states reaches the Interface path of a provider Repository.
+func schemaMatches(iface string, repo domain.RepositoryName, name string) bool {
+	if name == iface || strings.HasSuffix(iface, "/"+name) {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(name, "/"+iface)
+	return ok && prefix != "" && path.Base(prefix) == path.Base(string(repo))
+}
+
+// promoteConsumed turns a Component that publishes a package another Repository depends on into its own Library
+// unit, so a Client library stays a Unit and see-through keeps working (ADR-0018). The decision needs every
+// Repository's facts, so it lives here and not in an Extractor. The Component's package Interface, Dependencies and
+// Entry points move with it; a Unit that publishes a package itself is left alone. The promoted key also leaves the
+// Components of every other fact of the parent Unit (an inferred Domain, a Descriptor), so it is not a Component of
+// two Units. The result depends only on the set of facts, not on their order.
+func promoteConsumed(facts []domain.UnitFact) []domain.UnitFact {
+	users := map[string]map[domain.RepositoryName]bool{}
+	for _, f := range facts {
+		for _, d := range f.Dependencies {
+			if users[d.Name] == nil {
+				users[d.Name] = map[domain.RepositoryName]bool{}
+			}
+			users[d.Name][d.Source.Repository] = true
+		}
+	}
+	consumed := func(f domain.UnitFact, in domain.Interface) bool {
+		if in.Kind != domain.Package || in.Component == "" {
+			return false
+		}
+		for r := range users[in.Name] {
+			if r != f.Source.Repository {
+				return true
+			}
+		}
+		return false
+	}
+	var out, promoted []domain.UnitFact
+	left := map[domain.UnitKey]map[domain.ComponentKey]bool{}
+	for _, f := range facts {
+		moved := map[domain.ComponentKey]domain.Interface{}
+		for _, in := range f.Provides {
+			if consumed(f, in) {
+				moved[in.Component] = in
+			}
+		}
+		if len(moved) == 0 || f.Removed {
+			out = append(out, f)
+			continue
+		}
+		f.Provides = slices.DeleteFunc(slices.Clone(f.Provides), func(in domain.Interface) bool { return consumed(f, in) })
+		f.Components = slices.Clone(f.Components)
+		f.Dependencies = slices.Clone(f.Dependencies)
+		f.EntryPoints = slices.Clone(f.EntryPoints)
+		for _, comp := range slices.Clone(f.Components) {
+			in, ok := moved[comp.Key]
+			if !ok {
+				continue
+			}
+			key, err := domain.UnitKeyFrom(string(comp.Key))
+			if err != nil {
+				continue
+			}
+			in.Component = ""
+			p := domain.UnitFact{UnitKey: key, Path: path.Join(f.Path, comp.Path), DisplayName: comp.DisplayName, Kind: domain.Library,
+				Provenance: comp.Provenance, Source: comp.Source, Domains: comp.Domains, Provides: []domain.Interface{in}}
+			f.Components = slices.DeleteFunc(f.Components, func(c domain.Component) bool { return c.Key == comp.Key })
+			if left[f.UnitKey] == nil {
+				left[f.UnitKey] = map[domain.ComponentKey]bool{}
+			}
+			left[f.UnitKey][comp.Key] = true
+			f.Dependencies = slices.DeleteFunc(f.Dependencies, func(d domain.Dependency) bool {
+				if d.Component != comp.Key {
+					return false
+				}
+				d.Component = ""
+				p.Dependencies = append(p.Dependencies, d)
+				return true
+			})
+			f.EntryPoints = slices.DeleteFunc(f.EntryPoints, func(e domain.EntryPoint) bool {
+				if e.Component != comp.Key {
+					return false
+				}
+				e.Component = ""
+				p.EntryPoints = append(p.EntryPoints, e)
+				return true
+			})
+			promoted = append(promoted, p)
+		}
+		out = append(out, f)
+	}
+	// A fact that did not publish the module (an inferred Domain, a Descriptor) may still name it as a Component,
+	// which would bring it back into the Unit it left.
+	for i := range out {
+		gone := left[out[i].UnitKey]
+		if len(gone) == 0 || !slices.ContainsFunc(out[i].Components, func(c domain.Component) bool { return gone[c.Key] }) {
+			continue
+		}
+		out[i].Components = slices.DeleteFunc(slices.Clone(out[i].Components), func(c domain.Component) bool { return gone[c.Key] })
+	}
+	return append(out, promoted...)
 }

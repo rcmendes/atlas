@@ -20,3 +20,50 @@ func TestStampFollowsTheFrontmatterAndReadsBack(t *testing.T) {
 		t.Error("a file without frontmatter is stamped at the top")
 	}
 }
+
+// playbook returns the text of one Playbook section of the installed skill.
+func playbook(t *testing.T, heading string) string {
+	t.Helper()
+	body, err := assets.ReadFile("assets/skill.md")
+	if err != nil {
+		t.Fatalf("ReadFile(assets/skill.md): %v", err)
+	}
+	text := string(body)
+	start := strings.Index(text, heading)
+	if start < 0 {
+		t.Fatalf("skill has no %q section", heading)
+	}
+	rest := text[start+len(heading):]
+	if end := strings.Index(rest, "\n## "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+func TestSkillPlaybooksStateTheKindAwareImpactRule(t *testing.T) {
+	for _, heading := range []string{"## Playbook 2: Impact analysis", "## Playbook 3: Scope definition"} {
+		section := playbook(t, heading)
+		for _, want := range []string{
+			"Depends on and Bundles transitively",
+			"Calls",
+			"Publishes / Consumes",
+			"one hop",
+			"separately",
+			"never in one",
+		} {
+			if !strings.Contains(section, want) {
+				t.Errorf("%q does not contain %q", heading, want)
+			}
+		}
+	}
+}
+
+func TestSkillHasNoTwoHopLimit(t *testing.T) {
+	body, err := assets.ReadFile("assets/skill.md")
+	if err != nil {
+		t.Fatalf("ReadFile(assets/skill.md): %v", err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), "two hops") {
+		t.Error("skill.md still states a two hops limit")
+	}
+}

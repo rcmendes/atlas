@@ -18,7 +18,7 @@
   const state = {
     snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
     edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
-    expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
+    placed: new Set(), revealDepth: 1, followDir: 'both', expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
   };
   let cy = null;
 
@@ -35,10 +35,61 @@
   };
 
   // ---- token and polling ----
-  const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+  // The fragment holds the session token on first open and the view's state on a reload or a shared link.
+  // The token goes to sessionStorage and is never written back; syncUrl rewrites the fragment with state only.
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  const fromHash = hashParams.get('token');
+  hashParams.delete('token');
   if (fromHash) sessionStorage.setItem('atlas.token', fromHash);
   state.token = sessionStorage.getItem('atlas.token');
   history.replaceState(null, '', location.pathname);
+
+  // ---- URL state ----
+  // The fragment never reaches the server, a log or a Referer. Unit keys that the Map no longer has are dropped
+  // when the first snapshot arrives; filter values wait for that snapshot too, since the selects fill from it.
+  const list = (v) => (v ? v.split(',').filter(Boolean) : []);
+  const pick = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+  const urlFilters = { 'f-kind': hashParams.get('kind') || '', 'f-repo': hashParams.get('repo') || '', 'f-domain': hashParams.get('domain') || '', 'f-profile': hashParams.get('profile') || '' };
+  state.view = pick(hashParams.get('view'), ['graph', 'index'], 'graph');
+  state.placed = new Set(list(hashParams.get('placed')));
+  state.expanded = new Set(list(hashParams.get('expanded')));
+  state.selected = hashParams.get('selected') || null;
+  state.impactOf = hashParams.get('impact') || null;
+  state.followDir = pick(hashParams.get('dir'), ['users', 'providers', 'both'], 'both');
+  state.revealDepth = pick(Number(hashParams.get('depth')), [1, 2, 3, 4, 5], 1);
+  state.theme = pick(hashParams.get('theme'), ['light', 'dark'], '');
+  if (hashParams.has('edges')) { const on = list(hashParams.get('edges')); for (const id of Object.keys(state.edgeOn)) state.edgeOn[id] = on.includes(id); }
+  let urlApplied = false;
+
+  function applyTheme() {
+    if (state.theme) document.documentElement.setAttribute('data-theme', state.theme); else document.documentElement.removeAttribute('data-theme');
+    $('theme').value = state.theme;
+  }
+  // applyUrlState runs once, on the first snapshot: it drops Units the Map does not have and sets the filter selects.
+  function applyUrlState(s) {
+    if (urlApplied) return; urlApplied = true;
+    for (const set of [state.placed, state.expanded]) for (const k of [...set]) if (!s.byKey.has(k)) set.delete(k);
+    if (state.selected && !s.byKey.has(state.selected)) state.selected = null;
+    if (state.impactOf && !s.byKey.has(state.impactOf)) state.impactOf = null;
+    for (const [id, v] of Object.entries(urlFilters)) { const sel = $(id); sel.value = v; if (sel.value !== v) sel.value = ''; }
+  }
+  function syncUrl() {
+    if (!state.snap) return;
+    const p = new URLSearchParams();
+    if (state.view !== 'graph') p.set('view', state.view);
+    if (state.placed.size) p.set('placed', [...state.placed].join(','));
+    if (state.expanded.size) p.set('expanded', [...state.expanded].join(','));
+    if (state.selected) p.set('selected', state.selected);
+    if (state.impactOf) p.set('impact', state.impactOf);
+    if (state.followDir !== 'both') p.set('dir', state.followDir);
+    if (state.revealDepth !== 1) p.set('depth', String(state.revealDepth));
+    if (state.theme) p.set('theme', state.theme);
+    for (const [name, id] of [['kind', 'f-kind'], ['repo', 'f-repo'], ['domain', 'f-domain'], ['profile', 'f-profile']]) if ($(id).value) p.set(name, $(id).value);
+    const on = Object.keys(state.edgeOn).filter((id) => state.edgeOn[id]);
+    if (on.join() !== Object.keys(state.edgeOn).filter((id) => ['calls', 'depends', 'bundles', 'wraps'].includes(id)).join()) p.set('edges', on.join(','));
+    const frag = p.toString();
+    history.replaceState(null, '', location.pathname + (frag ? '#' + frag : ''));
+  }
 
   function setStatus(text, bad) { const s = $('status'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 
@@ -62,50 +113,150 @@
     const m = body.map || {};
     const units = (m.units || []).slice().sort((a, b) => a.displayName.localeCompare(b.displayName));
     const byKey = new Map(units.map((u) => [u.key, u]));
-    // users[k] are the Units a change in k reaches directly: callers, dependents, bundlers and Client libraries' users.
-    const users = new Map(units.map((u) => [u.key, new Set()]));
-    const reach = (from, to) => users.has(from) && users.get(from).add(to);
+    // Users are indexed by how they use a Unit: through Depends on or Bundles (build-time), through Calls (runtime),
+    // or as a Client library wrapping it.
+    // Directed Publishes / Consumes entries index the consumers of each Topic and the Topics each Unit publishes;
+    // an entry without a direction says nothing about who sends and who receives, so it is left out.
+    const buildUsers = new Map(), callUsers = new Map(), wrappers = new Map(), topicConsumers = new Map(), topicsPublished = new Map();
+    const addUser = (index, of, user) => { if (byKey.has(of)) (index.get(of) || index.set(of, new Set()).get(of)).add(user); };
     for (const u of units) {
-      for (const c of u.calls || []) reach(c.to, u.key);
-      for (const d of u.dependsOn || []) reach(d.to, u.key);
-      for (const b of u.bundles || []) reach(b.to, u.key);
-      for (const w of u.wraps || []) reach(w.to, u.key);
-      for (const a of u.affectedBy || []) reach(a, u.key);
-    }
-    // impact is the transitive closure of users, each Unit tagged with whether it is a direct user.
-    const impact = (key) => {
-      const seen = new Map(), queue = [...(users.get(key) || [])].map((k) => [k, true]);
-      while (queue.length) {
-        const [k, direct] = queue.shift();
-        if (k === key || seen.has(k)) continue;
-        seen.set(k, direct);
-        for (const next of users.get(k) || []) queue.push([next, false]);
+      for (const d of u.dependsOn || []) addUser(buildUsers, d.to, u.key);
+      for (const b of u.bundles || []) addUser(buildUsers, b.to, u.key);
+      for (const c of u.calls || []) addUser(callUsers, c.to, u.key);
+      for (const w of u.wraps || []) addUser(wrappers, w.to, u.key);
+      for (const t of u.publishesConsumes || []) {
+        if (t.direction === 'consumes') (topicConsumers.get(t.name) || topicConsumers.set(t.name, new Set()).get(t.name)).add(u.key);
+        else if (t.direction === 'publishes') (topicsPublished.get(u.key) || topicsPublished.set(u.key, new Set()).get(u.key)).add(t.name);
       }
-      return seen;
+    }
+    // impact maps each Unit a change in key reaches to { kind, direct }. It follows Depends on and Bundles users
+    // transitively ('build'), then adds the direct Calls users and the consumers of the Topics it publishes (Publishes / Consumes) of every Unit reached,
+    // one hop and no further ('runtime'). Publishers a Unit consumes from are never walked backwards.
+    // Users are walked separately from providers. A Client library's users count as direct users of the Service unit
+    // it wraps. A Unit reached both ways is listed as 'build'. The result is cached per snapshot.
+    const impacts = new Map();
+    const impact = (key) => {
+      if (impacts.has(key)) return impacts.get(key);
+      const out = new Map(), seen = new Set([key]), reached = [key];
+      for (let i = 0; i < reached.length; i++) {
+        for (const n of buildUsers.get(reached[i]) || []) {
+          if (seen.has(n)) continue;
+          seen.add(n); reached.push(n); out.set(n, { kind: 'build', direct: reached[i] === key });
+        }
+      }
+      for (const k of reached) {
+        const users = [...(callUsers.get(k) || [])];
+        for (const t of topicsPublished.get(k) || []) users.push(...(topicConsumers.get(t) || []));
+        for (const lib of wrappers.get(k) || []) users.push(lib, ...(buildUsers.get(lib) || []), ...(callUsers.get(lib) || []));
+        for (const n of users) if (!seen.has(n)) { seen.add(n); out.set(n, { kind: 'runtime', direct: true }); }
+      }
+      impacts.set(key, out);
+      return out;
     };
     const callers = new Map(units.map((u) => [u.key, []]));
     for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
-    return { ws: body.workspace || {}, units, byKey, impact, callers, repos: m.repositories || [] };
+    // providers[k] are the Units k uses and users[k] the Units that use k, through any Relationship.
+    const providers = new Map(units.map((u) => [u.key, new Set()])), users = new Map(units.map((u) => [u.key, new Set()]));
+    for (const u of units) {
+      for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) {
+        if (r.to === u.key || !byKey.has(r.to)) continue;
+        providers.get(u.key).add(r.to); users.get(r.to).add(u.key);
+      }
+    }
+    // follow returns the Units at most depth hops from key in one direction, key excluded.
+    const follow = (key, depth, index) => {
+      const seen = new Set([key]);
+      let frontier = [key];
+      for (let hop = 0; hop < depth && frontier.length; hop++) {
+        const next = [];
+        for (const k of frontier) for (const n of index.get(k) || []) if (!seen.has(n)) { seen.add(n); next.push(n); }
+        frontier = next;
+      }
+      seen.delete(key);
+      return seen;
+    };
+    // within returns the Units at most depth hops from key, key excluded: the Units that use it ('users'), the Units
+    // it uses ('providers'), or both walked separately and joined ('both').
+    const within = (key, depth, dir) => {
+      const out = new Set();
+      if (dir !== 'providers') for (const k of follow(key, depth, users)) out.add(k);
+      if (dir !== 'users') for (const k of follow(key, depth, providers)) out.add(k);
+      return out;
+    };
+    return { ws: body.workspace || {}, units, byKey, impact, callers, within, repos: m.repositories || [] };
   }
   const profileState = (u) => (!u.profile ? 'missing' : u.profile.stale ? 'stale' : 'current');
   // A Unit's Domains are its own plus those of its Components, as INDEX.md lists them.
   const domainsOf = (u) => [...new Set([...(u.domains || []), ...(u.components || []).flatMap((c) => c.domains || [])])].sort();
   const warnCount = (u) => (u.conflicts || []).length + (u.unresolvedUses || []).length;
 
+  const query = () => $('q').value.trim().toLowerCase();
+  const matchesQuery = (u, q) => {
+    const p = u.profile || {};
+    return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
+  };
+  // passesFilters is the kind, repository, domain and profile selects; the search box is handled by the caller.
+  function passesFilters(u) {
+    if ($('f-kind').value && u.kind !== $('f-kind').value) return false;
+    if ($('f-repo').value && u.repository !== $('f-repo').value) return false;
+    if ($('f-domain').value && !domainsOf(u).includes($('f-domain').value)) return false;
+    return !$('f-profile').value || profileState(u) === $('f-profile').value;
+  }
+
+  // The index lists the Units the search matches. The graph starts empty and draws only the Units the developer placed
+  // (or, while an impact is shown, the Units it reaches), so a Workspace of hundreds of Units stays readable.
   function visible() {
     const s = state.snap; if (!s) return [];
-    const q = $('q').value.trim().toLowerCase(), kind = $('f-kind').value, repo = $('f-repo').value, dom = $('f-domain').value, prof = $('f-profile').value;
+    const graph = state.view === 'graph', q = query();
     const hit = state.impactOf ? new Set([state.impactOf, ...s.impact(state.impactOf).keys()]) : null;
     return s.units.filter((u) => {
       if (hit && !hit.has(u.key)) return false;
-      if (kind && u.kind !== kind) return false;
-      if (repo && u.repository !== repo) return false;
-      if (dom && !domainsOf(u).includes(dom)) return false;
-      if (prof && profileState(u) !== prof) return false;
-      if (!q) return true;
-      const p = u.profile || {};
-      return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
+      if (graph && !hit && !state.placed.has(u.key)) return false;
+      if (!passesFilters(u)) return false;
+      return graph || !q || matchesQuery(u, q);
     });
+  }
+
+  const RESULTS_MAX = 20;
+  const searchResults = () => {
+    const s = state.snap, q = query();
+    return s && q ? s.units.filter((u) => passesFilters(u) && matchesQuery(u, q)) : [];
+  };
+  function place(key) {
+    state.placed.add(key); state.selected = key;
+    $('q').value = ''; state.layoutKey = ''; render();
+  }
+  // expand places the Units within depth hops of a placed Unit, following dir (users, providers or both); Units already placed stay as they are.
+  function expand(key, depth, dir) {
+    for (const k of state.snap.within(key, depth, dir)) state.placed.add(k);
+    state.revealDepth = depth; state.followDir = dir; state.layoutKey = ''; render();
+  }
+  const REVEAL_DEPTHS = [1, 2, 3, 4, 5];
+  const FOLLOW_DIRS = [['users', 'Users'], ['providers', 'Providers'], ['both', 'Both']];
+  // revealControls is the depth and Follow choices and the Expand button; they apply to a placed Unit on the graph.
+  // The Follow choice is read when Expand is clicked, so it applies to the next expansion only.
+  function revealControls(u) {
+    if (state.view !== 'graph' || !state.placed.has(u.key)) return null;
+    const depth = h('select', { id: 'reveal-depth', 'aria-label': 'Reveal depth' }, REVEAL_DEPTHS.map((n) => h('option', { value: String(n) }, String(n))));
+    depth.value = String(state.revealDepth);
+    const dir = h('select', { id: 'follow-direction', 'aria-label': 'Follow' }, FOLLOW_DIRS.map(([v, label]) => h('option', { value: v }, label)));
+    dir.value = state.followDir;
+    return h('span', { class: 'reveal' }, h('label', { for: 'reveal-depth' }, 'Reveal depth '), depth,
+      h('label', { for: 'follow-direction' }, ' Follow '), dir,
+      h('button', { id: 'expand', class: 'btn', onclick: () => expand(u.key, Number(depth.value), dir.value) }, 'Expand'));
+  }
+  // renderPlacement draws the graph's search results and the list of placed Units.
+  function renderPlacement(s) {
+    const found = state.view === 'graph' ? searchResults() : [];
+    const box = $('results');
+    box.hidden = !found.length;
+    box.replaceChildren(...found.slice(0, RESULTS_MAX).map((u) => h('li', {},
+      h('button', { class: 'link', onclick: () => place(u.key) }, u.displayName),
+      h('span', { class: 'chip ' + u.kind }, u.kind), h('span', { class: 'sub' }, ' ' + u.repository), state.placed.has(u.key) ? h('span', { class: 'chip inferred' }, 'placed') : null)));
+    if (found.length > RESULTS_MAX) box.append(h('li', { class: 'sub' }, `${found.length - RESULTS_MAX} more: narrow the search`));
+    const placed = s ? s.units.filter((u) => state.placed.has(u.key)) : [];
+    $('placed-count').textContent = `${placed.length} of ${s ? s.units.length : 0} Units placed`;
+    $('placed').replaceChildren(...placed.map((u) => h('span', { class: 'tag' }, u.displayName)));
   }
 
   function fillSelect(sel, first, values) {
@@ -125,7 +276,9 @@
       fillSelect($('f-kind'), 'Any kind', s.units.map((u) => u.kind));
       fillSelect($('f-repo'), 'Any repository', s.units.map((u) => u.repository));
       fillSelect($('f-domain'), 'Any domain', s.units.flatMap(domainsOf));
+      applyUrlState(s);
     }
+    applyTheme();
     const chip = $('impact-chip');
     chip.hidden = !state.impactOf;
     if (state.impactOf) chip.textContent = 'Impact of ' + (s.byKey.get(state.impactOf) || { displayName: state.impactOf }).displayName + ' ✕';
@@ -134,10 +287,13 @@
     $('tab-graph').setAttribute('aria-selected', state.view === 'graph');
     $('tab-index').setAttribute('aria-selected', state.view === 'index');
     const units = visible();
-    const msg = !s ? 'No Map found. Run atlas scan, then reload.' : !s.units.length ? 'The Map has no Units.' : !units.length ? 'No Unit matches these filters.' : '';
+    const unplaced = state.view === 'graph' && s && s.units.length && !state.placed.size && !state.impactOf;
+    const msg = !s ? 'No Map found. Run atlas scan, then reload.' : !s.units.length ? 'The Map has no Units.' : unplaced ? 'Search for a Unit to place it on the graph.' : !units.length ? 'No Unit matches these filters.' : '';
     $('empty').hidden = !msg; $('empty').textContent = msg;
+    renderPlacement(s);
     if (state.view === 'graph') renderGraph(units); else renderIndex(units);
     renderDrawer();
+    syncUrl();
   }
 
   // ---- graph ----
@@ -150,9 +306,47 @@
     }), h('span', { class: 'note' }, 'Solid: Extracted · Dashed: Inferred · Orange border: conflicts or unresolved uses · Double-click a Unit to show its Components'));
   }
 
+  // callInterfaces are the Interfaces the Map records for a Call: the provider Interfaces the caller's pinned contracts name,
+  // and, for an Extracted Call, the provider's Interfaces whose baseHosts contain the host the Call was recognised by (its via).
+  // A Call with none recorded has no Interface to list.
+  function callInterfaces(u, call) {
+    const provided = (state.snap.byKey.get(call.to) || {}).interfaces || [];
+    const names = [...new Set((u.pinnedContracts || []).filter((p) => p.to === call.to && p.interface).map((p) => p.interface))];
+    const out = names.map((name) => ({ kind: (provided.find((i) => i.name === name) || {}).kind || '', name, direction: '' }));
+    if (call.provenance === 'Extracted') {
+      for (const i of provided) {
+        if ((i.baseHosts || []).includes(call.via) && !out.some((o) => o.name === i.name)) out.push({ kind: i.kind || '', name: i.name, direction: '' });
+      }
+    }
+    return out;
+  }
+  // topicInterface is the Interface a Publishes / Consumes entry joined on: its Message type, or the Topic where none is named.
+  // Only an entry whose join key names something other than the Topic was joined on a Message type.
+  const topicInterface = (t) => ({ kind: t.joinKey && t.joinKey !== 'topic' ? 'Message type' : 'Topic', name: t.name, direction: t.direction || '', configuration: t.configuration || '' });
+  // CONFIG_NOTES say how configuration stands toward a Publishes / Consumes entry found in source; a mismatch is a warning, never a removal.
+  const CONFIG_NOTES = { confirmed: 'confirmed by configuration', mismatch: 'mismatch: configuration does not list it' };
+  const configChip = (c) => (CONFIG_NOTES[c] ? h('span', { class: 'chip config ' + c + (c === 'mismatch' ? ' warn' : '') }, CONFIG_NOTES[c]) : null);
+
+  // ---- edge tooltip ----
+  const EDGE_TITLES = { topic: 'Publishes / Consumes' };
+  const edgeTitle = (type) => EDGE_TITLES[type] || (EDGES.find((e) => e.id === type) || { label: type }).label;
+  function hideEdgeTip() { $('edge-tip').hidden = true; }
+  // showEdgeTip lists the Interfaces behind an edge, each with its direction when the Map records one; an edge with none shows its label only.
+  function showEdgeTip(edge, at) {
+    const tip = $('edge-tip'), ifaces = edge.data('ifaces') || [];
+    tip.replaceChildren(h('strong', { class: 'tip-title' }, edgeTitle(edge.data('type'))),
+      ifaces.length ? h('ul', {}, ifaces.map((i) => h('li', { 'data-kind': i.kind, 'data-name': i.name, 'data-direction': i.direction, 'data-configuration': i.configuration || '' },
+        i.direction ? h('span', { class: 'chip ' + (i.direction === 'publishes' ? 'depends' : 'calls') }, i.direction) : null,
+        (i.kind ? i.kind + ': ' : '') + i.name, configChip(i.configuration)))) : null);
+    tip.style.left = Math.round(at.x + 14) + 'px';
+    tip.style.top = Math.round(at.y + 14) + 'px';
+    tip.hidden = false;
+  }
+
   function elements(units) {
     const els = [], on = state.edgeOn, keys = new Set(units.map((u) => u.key)), extra = new Set();
-    const edge = (src, dst, type, label, prov, id) => els.push({ data: { id: `${type}:${src}>${dst}:${id || label || ''}`, source: src, target: dst, type, label: label || '', inferred: prov === 'Inferred' } });
+    // ifaces are the Interfaces the Map records behind the edge, for its hover tooltip.
+    const edge = (src, dst, type, label, prov, id, ifaces) => els.push({ data: { id: `${type}:${src}>${dst}:${id || label || ''}`, source: src, target: dst, type, label: label || '', inferred: prov === 'Inferred', ifaces: ifaces || [] } });
     const node = (id, label, cls, parent) => { if (!extra.has(id)) { extra.add(id); els.push({ data: { id, label, parent }, classes: cls }); } };
     for (const r of new Set(units.map((u) => u.repository))) els.push({ data: { id: 'r:' + r, label: r }, classes: 'repo' });
     for (const u of units) {
@@ -161,12 +355,12 @@
     }
     for (const u of units) {
       const from = 'u:' + u.key;
-      if (on.calls) for (const c of u.calls || []) keys.has(c.to) && edge(from, 'u:' + c.to, 'calls', c.via, c.provenance);
+      if (on.calls) for (const c of u.calls || []) keys.has(c.to) && edge(from, 'u:' + c.to, 'calls', c.via, c.provenance, '', callInterfaces(u, c));
       if (on.depends) for (const d of u.dependsOn || []) keys.has(d.to) && edge(from, 'u:' + d.to, 'depends', d.pin, 'Extracted');
       if (on.bundles) for (const b of u.bundles || []) keys.has(b.to) && edge(from, 'u:' + b.to, 'bundles', '', b.provenance || 'Extracted');
       if (on.wraps) for (const w of u.wraps || []) keys.has(w.to) && edge(from, 'u:' + w.to, 'wraps', '', w.provenance);
       if (on.data) for (const d of u.dataStores || []) { node('s:' + d.name, d.name, 'store'); edge(from, 's:' + d.name, 'data', '', d.provenance); }
-      if (on.topic) for (const t of u.publishesConsumes || []) { node('t:' + t.name, t.name, 'topic'); edge(from, 't:' + t.name, 'topic', '', t.provenance); }
+      if (on.topic) for (const t of u.publishesConsumes || []) { node('t:' + t.name, t.name, 'topic'); edge(from, 't:' + t.name, 'topic', '', t.provenance, t.direction || '', [topicInterface(t)]); }
       if (on.external) for (const x of u.externalSystems || []) { node('x:' + x.name, x.name, 'external'); edge(from, 'x:' + x.name, 'external', '', x.provenance); }
     }
     return els;
@@ -198,6 +392,7 @@
 
   function renderGraph(units) {
     legend();
+    $('cy').setAttribute('data-units', String(units.length)); // the Units drawn, for tests that must not read the canvas
     if (!cy) {
       cytoscape.use(cytoscapeFcose);
       cy = cytoscape({ container: $('cy'), elements: [], minZoom: 0.15, maxZoom: 3, wheelSensitivity: 0.25 });
@@ -209,6 +404,9 @@
       }).observe($('cy'));
       cy.on('tap', 'node', (ev) => { const u = ev.target.data('unit'); if (u) { state.selected = u; renderDrawer(); markSelected(); } });
       cy.on('dbltap', 'node.unit', (ev) => { const k = ev.target.data('unit'); state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); });
+      cy.on('mouseover', 'edge', (ev) => showEdgeTip(ev.target, ev.renderedPosition));
+      cy.on('mousemove', 'edge', (ev) => showEdgeTip(ev.target, ev.renderedPosition));
+      cy.on('mouseout', 'edge', hideEdgeTip);
       cy.on('tap', (ev) => { if (ev.target === cy) { state.selected = null; renderDrawer(); markSelected(); } });
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { state.layoutKey = ''; render(); });
     }
@@ -218,6 +416,7 @@
     cy.style(style());
     if (key !== state.layoutKey) {
       state.layoutKey = key;
+      hideEdgeTip();
       cy.elements().remove();
       cy.add(els);
       const layout = cy.layout({ name: 'fcose', animate: false, randomize: true, quality: 'default', nodeSeparation: 90, idealEdgeLength: 150, nodeRepulsion: 9000, packComponents: true, padding: 40 });
@@ -305,6 +504,32 @@
         h('ul', {}, g.rows.map(entryRow))))];
   }
 
+  // libraryGroups groups External libraries by Maven group (the name before the colon); names without a colon stay ungrouped.
+  function libraryGroups(libs) {
+    const groups = new Map(), ungrouped = [];
+    const pinned = (name, l) => name + (l.pin ? ' @ ' + l.pin : '');
+    for (const l of libs) {
+      const i = l.name.indexOf(':');
+      if (i <= 0) { ungrouped.push(h('li', {}, pinned(l.name, l))); continue; }
+      const g = l.name.slice(0, i);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(h('li', {}, pinned(l.name.slice(i + 1), l)));
+    }
+    return [...[...groups].map(([g, rows]) =>
+      h('details', { class: 'lib-group' }, h('summary', {}, h('span', { class: 'lib-group-name' }, g), h('span', { class: 'ep-count' }, String(rows.length))), h('ul', {}, rows))),
+      ...(ungrouped.length ? [h('div', { class: 'lib-ungrouped' }, h('h3', {}, 'Ungrouped'), h('ul', {}, ungrouped))] : [])];
+  }
+
+  // impactSections lists what a change reaches in two groups, so a rebuild risk reads apart from a runtime risk.
+  function impactSections(affects) {
+    const row = (kind) => ([k, e]) => h('li', { 'data-impact': kind, 'data-direct': String(e.direct) }, unitLink(k), e.direct ? '' : h('span', { class: 'chip inferred' }, 'indirect'), h('span', { class: 'chip ' + (kind === 'build' ? 'depends' : 'calls') }, kind === 'build' ? 'build-time' : 'runtime'));
+    const group = (kind, title, empty) => {
+      const rows = affects.filter(([, e]) => e.kind === kind);
+      return [h('section', {}, h('h3', {}, title), rows.length ? h('ul', {}, rows.map(row(kind))) : h('p', { class: 'sub' }, empty))];
+    };
+    return [...group('build', 'Impact: rebuild risk (Depends on, Bundles)', 'No Unit builds on this one.'), ...group('runtime', 'Impact: runtime risk (Calls, Publishes / Consumes, one hop)', 'No Unit calls this one or consumes what it publishes, nor anything it reaches.')];
+  }
+
   function renderDrawer() {
     const d = $('drawer'), s = state.snap, u = s && s.byKey.get(state.selected);
     const changed = d.hidden === !!u;
@@ -317,6 +542,7 @@
       h('h2', {}, u.displayName, h('span', { class: 'chip ' + u.kind }, u.kind)),
       h('div', { class: 'sub' }, u.key), u.key === u.repository ? null : h('div', { class: 'sub' }, u.repository + (u.path ? ' / ' + u.path : '')),
       h('div', { class: 'actions' },
+        revealControls(u),
         h('button', { class: 'btn', onclick: () => { state.impactOf = state.impactOf === u.key ? null : u.key; state.layoutKey = ''; render(); } }, state.impactOf === u.key ? 'Clear impact' : 'Show impact'),
         (u.components || []).length ? h('button', { class: 'btn', onclick: () => { state.expanded.has(u.key) ? state.expanded.delete(u.key) : state.expanded.add(u.key); render(); } }, state.expanded.has(u.key) ? 'Hide Components' : 'Show Components') : null,
         h('button', { class: 'btn', onclick: () => { state.selected = null; render(); } }, 'Close')),
@@ -339,23 +565,25 @@
       ...section('Bundles', (u.bundles || []).map((x) => unitLink(x.to))),
       ...section('Client library of', (u.wraps || []).map((x) => [unitLink(x.to), prov(x.provenance)])),
       ...section('Wrapped by', (u.wrappedBy || []).map(unitLink)),
-      ...section('Impact: a change here reaches', affects.map(([k, direct]) => [unitLink(k), direct ? '' : h('span', { class: 'chip inferred' }, 'indirect')]), 'No other Unit uses this one.'),
+      ...impactSections(affects),
       ...section('Components', (u.components || []).map((c) => [c.displayName, h('span', { class: 'sub' }, '  ' + c.path)])),
       ...section('Interfaces', (u.interfaces || []).map((i) => [`${i.kind}: ${i.name}`, prov(i.provenance)])),
       ...entryPointGroups(u),
       ...section('Deployments', (u.deployments || []).map((x) => x.tool || JSON.stringify(x))),
       ...section('Data stores', (u.dataStores || []).map((x) => [x.name, prov(x.provenance)])),
       ...section('Shares a data store', (u.sharesDataStore || []).map((x) => [x.name + ' with ', ...(x.with || []).map((k) => [unitLink(k), ' '])])),
-      ...section('Topics', (u.publishesConsumes || []).map((x) => [x.name, prov(x.provenance)])),
+      ...section('Topics', (u.publishesConsumes || []).map((x) => h('span', { 'data-topic': x.name }, x.name, prov(x.provenance), configChip(x.configuration)))),
       ...section('External systems', (u.externalSystems || []).map((x) => [x.name, h('span', { class: 'sub' }, '  ' + (x.via || []).join(', ')), prov(x.provenance)])),
-      (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), h('ul', {}, u.externalLibraries.map((l) => h('li', {}, l.name + (l.pin ? ' @ ' + l.pin : ''))))) : null,
+      (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), ...libraryGroups(u.externalLibraries)) : null,
       (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map(requirementRow))) : null].filter(Boolean));
   }
 
   // ---- wiring ----
   $('tab-graph').addEventListener('click', () => { state.view = 'graph'; state.layoutKey = ''; render(); });
   $('tab-index').addEventListener('click', () => { state.view = 'index'; render(); });
+  $('q').addEventListener('keydown', (e) => { const first = e.key === 'Enter' && state.view === 'graph' ? searchResults()[0] : null; if (first) place(first.key); });
   for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
+  $('theme').addEventListener('input', () => { state.theme = $('theme').value; state.layoutKey = ''; render(); });
   $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
 

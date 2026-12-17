@@ -266,8 +266,11 @@ func TestRelationshipsFromDeploymentsExternalSystemsAndClientLibraries(t *testin
 		!reflect.DeepEqual(w.SharesDataStore[0].With, []domain.UnitKey{"acme/api"}) {
 		t.Fatalf("shares %+v / %+v", a.SharesDataStore, w.SharesDataStore)
 	}
-	if len(a.PublishesConsumes) != 2 || a.PublishesConsumes[0].Name != "KAFKA_BROKERS" || a.PublishesConsumes[1].Name != "bus" || a.PublishesConsumes[1].Provenance != domain.Inferred {
-		t.Fatalf("topics %+v", a.PublishesConsumes)
+	if len(a.PublishesConsumes) != 0 {
+		t.Fatalf("a Deployment's Topics carry no direction and must create no Publishes / Consumes, got %+v", a.PublishesConsumes)
+	}
+	if !reflect.DeepEqual(a.Deployments[0].Topics, []string{"bus"}) {
+		t.Fatalf("the Deployment fact keeps its Topics, got %+v", a.Deployments)
 	}
 	if len(a.ExternalSystems) != 1 || a.ExternalSystems[0].Name != "stripe" || !reflect.DeepEqual(a.ExternalSystems[0].Via, []string{"STRIPE_API_URL", "api.stripe.com"}) {
 		t.Fatalf("external %+v", a.ExternalSystems)
@@ -306,6 +309,41 @@ func TestMergeKeepsGRPCAndGraphQLInterfacesOutOfRelationships(t *testing.T) {
 			if len(u.Calls) != 0 {
 				t.Errorf("web called a non-HTTP Interface: %+v", u.Calls)
 			}
+		}
+	}
+}
+
+// A broker image in compose or a broker env var names no Topic and no direction: it is a Deployment fact only.
+func TestBrokerLevelHintsAreDeploymentFactsOnly(t *testing.T) {
+	src := domain.Source{Repository: "acme", Location: "deploy/compose.yml"}
+	envSrc := domain.Source{Repository: "acme", Location: "api/app.yml"}
+	api := domain.UnitFact{UnitKey: "acme/api", DisplayName: "api", Kind: domain.Service, Provenance: domain.Extracted, Source: src,
+		Deployments: []domain.Deployment{{Tool: "Docker Compose", Unit: "acme/api", Topics: []string{"bus"}, BrokerLevel: true, Source: src}},
+		Uses: []domain.InterfaceUse{{Kind: domain.InfraVarUse, Name: "KAFKA_BOOTSTRAP_HOST", Source: envSrc},
+			{Kind: domain.InfraVarUse, Name: "DATABASE_URL", Source: envSrc}}}
+	got := core.MergeFacts([]domain.UnitFact{api}, core.Classifier{})
+	if len(got) != 1 || len(got[0].PublishesConsumes) != 0 {
+		t.Fatalf("publishes/consumes %+v", got)
+	}
+	want := []domain.Deployment{
+		{Tool: "Docker Compose", Unit: "acme/api", Topics: []string{"bus"}, BrokerLevel: true, Source: src},
+		{Tool: "Environment variable", Unit: "acme/api", Topics: []string{"KAFKA_BOOTSTRAP_HOST"}, BrokerLevel: true, Source: envSrc},
+	}
+	if !reflect.DeepEqual(got[0].Deployments, want) {
+		t.Fatalf("deployments %+v", got[0].Deployments)
+	}
+}
+
+func TestExternalLibrariesEqualButForPinUnresolvedListResolvedFirst(t *testing.T) {
+	// Pin "" with PinUnresolved false (no inherited Pin) and Pin "" with PinUnresolved true (inherited, source outside the
+	// Workspace) share Name, Pin and Component; only the flag tells them apart. Map iteration must never decide their order.
+	resolved := domain.Dependency{Name: "serde", Kind: domain.RegistryDependency}
+	unresolved := domain.Dependency{Name: "serde", Kind: domain.RegistryDependency, PinScope: "acme/orders"}
+	want := []core.ExternalLibrary{{Name: "serde"}, {Name: "serde", PinUnresolved: true}}
+	for i := 0; i < 50; i++ {
+		got := only(t, core.MergeFacts([]domain.UnitFact{unit("acme/orders", "orders", nil, unresolved, resolved)}, core.Classifier{Orgs: []string{"acme"}}))
+		if !reflect.DeepEqual(got.ExternalLibraries, want) {
+			t.Fatalf("run %d: %+v", i, got.ExternalLibraries)
 		}
 	}
 }

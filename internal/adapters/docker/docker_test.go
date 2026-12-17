@@ -56,10 +56,10 @@ services:
 	}
 	d := got[0].Deployments[0]
 	if got[0].UnitKey != "acme/r" || d.Tool != "Docker Compose" || !reflect.DeepEqual(d.DataStores, []string{"db"}) ||
-		!reflect.DeepEqual(d.Topics, []string{"bus"}) || d.Source.Location != "deploy/docker-compose.yml" {
+		!reflect.DeepEqual(d.Topics, []string{"bus"}) || !d.BrokerLevel || d.Source.Location != "deploy/docker-compose.yml" {
 		t.Fatalf("%+v", got[0])
 	}
-	if got[1].UnitKey != "acme/r/tool" || !reflect.DeepEqual(got[1].Deployments[0].DataStores, []string{"db"}) || got[1].Deployments[0].Topics != nil {
+	if got[1].UnitKey != "acme/r/tool" || !reflect.DeepEqual(got[1].Deployments[0].DataStores, []string{"db"}) || got[1].Deployments[0].Topics != nil || got[1].Deployments[0].BrokerLevel {
 		t.Fatalf("%+v", got[1])
 	}
 }

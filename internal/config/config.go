@@ -51,14 +51,20 @@ func Load(dir string) (Workspace, error) {
 			Model     string `yaml:"model"`
 			APIKeyEnv string `yaml:"api_key_env"`
 		} `yaml:"enrichment"`
-		Exclude     []string `yaml:"exclude"`
+		Exclude []string `yaml:"exclude"`
+		// Extractors holds each Extractor's settings by its name; the scan validates the names and keys.
+		Extractors  map[string]map[string]any `yaml:"extractors"`
 		Conventions []struct {
 			Name   string `yaml:"name"`
+			Kind   string `yaml:"kind"`
 			File   string `yaml:"file"`
 			Fields struct {
 				Provider string `yaml:"provider"`
 				Tag      string `yaml:"tag"`
 				Asset    string `yaml:"asset"`
+				Read     string `yaml:"read"`
+				Write    string `yaml:"write"`
+				Element  string `yaml:"element"`
 			} `yaml:"fields"`
 		} `yaml:"conventions"`
 	}
@@ -89,6 +95,7 @@ func Load(dir string) (Workspace, error) {
 	}
 	e := doc.Enrichment
 	w.Enrichment = Enrichment{Provider: e.Provider, Model: strings.TrimSpace(e.Model), APIKeyEnv: e.APIKeyEnv}
+	w.ExtractorSettings = doc.Extractors
 	for i, p := range doc.Exclude {
 		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
 		if p == "" || strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") {
@@ -100,7 +107,16 @@ func Load(dir string) (Workspace, error) {
 		w.Exclude = append(w.Exclude, p)
 	}
 	for i, c := range doc.Conventions {
-		r, err := domain.ConventionRuleOf(c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		var r domain.ConventionRule
+		var err error
+		switch c.Kind {
+		case domain.TopicACLKind:
+			r, err = domain.TopicACLRuleOf(c.Name, c.File, c.Fields.Read, c.Fields.Write)
+		case domain.GraphQLPluginKind:
+			r, err = domain.GraphQLPluginRuleOf(c.Name, c.File, c.Fields.Element)
+		default:
+			r, err = domain.ConventionRuleOfKind(c.Kind, c.Name, c.File, c.Fields.Provider, c.Fields.Tag, c.Fields.Asset)
+		}
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: conventions[%d]: %w", i, err)
 		}

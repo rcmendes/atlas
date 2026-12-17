@@ -77,11 +77,36 @@ type Extractor interface {
 	Extract(view RepositoryView, prior []domain.UnitFact) ([]domain.UnitFact, error)
 }
 
+// Settings are one Extractor's keyed values from the Workspace configuration's extractors section.
+type Settings map[string]any
+
+// ConfigurableExtractor is implemented by an Extractor that reads Settings. It declares every key it accepts,
+// so the scan can refuse a setting that names a key it does not know; an Extractor without it accepts none.
+type ConfigurableExtractor interface {
+	SettingKeys() []string
+	// WithSettings returns the Extractor configured with s; it does not change the receiver.
+	WithSettings(s Settings) Extractor
+}
+
+// GrantExtractor is implemented by an Extractor whose files name Topics for Units it cannot see: per-service
+// Topic ACL files can sit in a Repository with none of those Units, so it returns grants for the core to
+// match to Units across the Workspace. It may return Warnings next to its grants, like Extract does.
+type GrantExtractor interface {
+	ExtractGrants(view RepositoryView) ([]domain.TopicGrant, error)
+}
+
 // Warnings is returned by an Extractor next to its facts when it skipped some input (a malformed file):
 // the scan keeps the facts, logs each message and shows it in the summary.
 type Warnings []string
 
 func (w Warnings) Error() string { return strings.Join(w, "; ") }
+
+// Partial is returned by an Extractor next to its facts when it stopped before reading everything its input held (a
+// time budget ran out, or it has no reader for the input): the scan keeps the facts, shows each warning, and records
+// the Repository as partial in the Map. Partial carries every warning of the run, including those of skipped files.
+type Partial struct{ Warnings Warnings }
+
+func (p Partial) Error() string { return p.Warnings.Error() }
 
 // UnitOf finds the Unit of repo in prior whose folder holds file: the one with the longest path.
 func UnitOf(prior []domain.UnitFact, repo domain.RepositoryName, file string) (domain.UnitFact, bool) {

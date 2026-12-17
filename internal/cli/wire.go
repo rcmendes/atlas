@@ -20,6 +20,9 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/graphql"
 	"github.com/rcmendes/atlas/internal/adapters/grpc"
 	"github.com/rcmendes/atlas/internal/adapters/httpuse"
+	"github.com/rcmendes/atlas/internal/adapters/jvmmessaging"
+	"github.com/rcmendes/atlas/internal/adapters/jvmmessaging/treesitter"
+	"github.com/rcmendes/atlas/internal/adapters/maven"
 	"github.com/rcmendes/atlas/internal/adapters/npm"
 	"github.com/rcmendes/atlas/internal/adapters/openapi"
 	"github.com/rcmendes/atlas/internal/adapters/productareas"
@@ -38,8 +41,13 @@ import (
 
 // extractors is a variable so tests can add a second Extractor; scanDeps sorts them by stage.
 var extractors = func() []ports.Extractor {
-	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, grpc.Extractor{}, graphql.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, entrypoints.Extractor{}, tauri.Extractor{}}
+	return []ports.Extractor{cargo.Extractor{}, codeowners.Extractor{}, gomod.Extractor{}, maven.Extractor{}, pub.Extractor{}, pub.NativeAssetsExtractor{}, npm.Extractor{}, openapi.Extractor{}, grpc.Extractor{}, graphql.Extractor{}, httpuse.Extractor{}, docker.Extractor{}, jvmmessaging.Extractor{NewParser: jvmParser}, entrypoints.Extractor{}, tauri.Extractor{}}
 }
+
+// jvmParser builds the Java parser the JVM messaging Extractor reads source with: the pure-Go tree-sitter build
+// (docs/spikes/jvm-parser-build.md). A variable so tests can supply a canned parser, or nil to stand for a binary
+// with no parser build, where a configured Extractor says so in the scan summary and records its Repositories partial.
+var jvmParser = func() jvmmessaging.Parser { return treesitter.New() }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
 var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRequest, error) {

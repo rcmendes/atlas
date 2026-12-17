@@ -30,15 +30,25 @@
       <option value="stale">Profile stale</option>
       <option value="missing">No profile</option>
     </select>
+    <select id="theme" aria-label="Theme">
+      <option value="">System theme</option>
+      <option value="light">Light theme</option>
+      <option value="dark">Dark theme</option>
+    </select>
     <button id="impact-chip" class="chip impact" hidden></button>
   </div>
   <div id="status" class="status" role="status"></div>
 </header>
 <main>
   <section id="graph-view" class="canvas">
+    <div class="placement">
+      <ul id="results" class="results" aria-label="Search results" hidden></ul>
+      <div class="placed-bar"><span id="placed-count"></span><span id="placed" class="tags"></span></div>
+    </div>
     <div class="graph-tools"><button id="fit-graph" class="btn">Fit graph</button><span> Select a Unit to explore its relationships</span></div>
     <div id="legend" class="legend" aria-label="Edge types"></div>
     <div id="cy" aria-label="Relationship graph" role="img"></div>
+    <div id="edge-tip" class="edge-tip" role="tooltip" hidden></div>
     <p id="empty" class="empty" hidden></p>
   </section>
   <section id="index-view" class="canvas" hidden>

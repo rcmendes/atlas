@@ -32,7 +32,9 @@ type RepositoryScan struct {
 	// View is not saved in the Run journal: a resumed scan opens the Repository again.
 	View ports.RepositoryView `json:"-"`
 	// Facts holds the Descriptor's facts, then the Extractors' facts, of this Repository only.
-	Facts   []domain.UnitFact
+	Facts []domain.UnitFact
+	// Grants are the Topic grants this Repository's files state for Units that may sit in other Repositories.
+	Grants  []domain.TopicGrant
 	Areas   []domain.ProductArea
 	Commits []domain.Commit
 	Summary RepositorySummary
@@ -143,6 +145,16 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	for _, x := range in.Extractors {
 		fx, err := x.Extract(filtered, res.Facts)
 		var warns ports.Warnings
+		var partial ports.Partial
+		if errors.As(err, &partial) {
+			for _, w := range partial.Warnings {
+				log.Warn("repository read partially", "repository", name, "extractor", x.Name(), "problem", w)
+			}
+			res.Summary.Warnings = append(res.Summary.Warnings, partial.Warnings...)
+			res.Summary.Partial = true
+			res.Repository.Partial = true
+			err = nil
+		}
 		if errors.As(err, &warns) {
 			for _, w := range warns {
 				log.Warn("contract skipped", "repository", name, "extractor", x.Name(), "problem", w)
@@ -154,6 +166,52 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 			return RepositoryScan{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
 		}
 		res.Facts = append(res.Facts, fx...)
+		gx, ok := x.(ports.GrantExtractor)
+		if !ok {
+			continue
+		}
+		grants, err := gx.ExtractGrants(filtered)
+		if errors.As(err, &warns) {
+			for _, w := range warns {
+				log.Warn("topic ACL entry skipped", "repository", name, "extractor", x.Name(), "problem", w)
+			}
+			res.Summary.Warnings = append(res.Summary.Warnings, warns...)
+			err = nil
+		}
+		if err != nil {
+			return RepositoryScan{}, fmt.Errorf("%s: %s: %w", name, x.Name(), err)
+		}
+		res.Grants = append(res.Grants, grants...)
 	}
+	res.Summary.MessageTypes, res.Summary.UnresolvedMessageUses = countMessageUses(res.Facts)
 	return res, nil
+}
+
+// countMessageUses counts the distinct Message types and the distinct unresolved listener and publish-site payloads the facts name,
+// per Unit, so a type consumed in several files of one Unit counts once.
+func countMessageUses(facts []domain.UnitFact) (messageTypes, unresolved int) {
+	type key struct {
+		unit domain.UnitKey
+		kind domain.UseKind
+		name string
+	}
+	seen := map[key]bool{}
+	for _, f := range facts {
+		for _, u := range f.Uses {
+			if u.Kind != domain.MessageUse && u.Kind != domain.UnresolvedPayloadUse {
+				continue
+			}
+			k := key{f.UnitKey, u.Kind, u.Name}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if u.Kind == domain.MessageUse {
+				messageTypes++
+			} else {
+				unresolved++
+			}
+		}
+	}
+	return messageTypes, unresolved
 }

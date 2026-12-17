@@ -115,15 +115,29 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return fmt.Sprintf("%s %s (%s)", in.Kind, in.Name, in.Source.Location)
 		})
 		// Interfaces used: the HTTP Interfaces and pinned contracts this Unit calls, with how each use was recognised.
-		if n := len(u.Calls) + len(u.PinnedContracts); n > 0 {
+		if n := len(u.Calls) + len(u.PinnedContracts) + len(u.UsedInterfaces); n > 0 {
 			b.WriteString("\n## Interfaces used\n\n")
 			for _, c := range u.Calls {
+				if c.Interface != "" {
+					fmt.Fprintf(&b, "- `%s` GraphQL `%s` (%s)\n", c.To, c.Interface, c.Provenance)
+					continue
+				}
 				fmt.Fprintf(&b, "- `%s` via `%s` (%s)\n", c.To, c.Via, c.Provenance)
 			}
 			for _, pc := range u.PinnedContracts {
 				s := fmt.Sprintf("`%s` `%s` pin `%s`", pc.Provider, pc.Asset, pc.Pin)
 				if pc.To != "" {
 					s += fmt.Sprintf(" -> `%s` `%s`", pc.To, pc.Interface)
+				}
+				b.WriteString("- " + s + "\n")
+			}
+			for _, in := range u.UsedInterfaces {
+				s := fmt.Sprintf("%s `%s` (%s)", in.Kind, in.Name, in.Provenance)
+				if in.Direction != "" {
+					s += " - " + string(in.Direction)
+				}
+				if len(in.Topics) > 0 {
+					s += " - Topics: " + strings.Join(in.Topics, ", ")
 				}
 				b.WriteString("- " + s + "\n")
 			}
@@ -139,16 +153,22 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			}
 		}
 		section("Depends on", len(u.DependsOn), func(i int) string {
-			return fmt.Sprintf("`%s` pin `%s`", u.DependsOn[i].To, u.DependsOn[i].Pin)
+			return fmt.Sprintf("`%s` pin `%s`%s", u.DependsOn[i].To, u.DependsOn[i].Pin, unresolvedNote(u.DependsOn[i].PinUnresolved))
 		})
 		section("Bundles", len(u.Bundles), func(i int) string {
 			return fmt.Sprintf("`%s`", u.Bundles[i].To)
 		})
 		section("External libraries", len(u.ExternalLibraries), func(i int) string {
-			return fmt.Sprintf("%s `%s`", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin)
+			return fmt.Sprintf("%s `%s`%s", u.ExternalLibraries[i].Name, u.ExternalLibraries[i].Pin, unresolvedNote(u.ExternalLibraries[i].PinUnresolved))
 		})
 		section("Unresolved uses", len(u.UnresolvedUses), func(i int) string {
-			return fmt.Sprintf("%s `%s`", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin)
+			if u.UnresolvedUses[i].Kind == core.MessageTypeKind {
+				return u.UnresolvedUses[i].Name + " (message type payload)"
+			}
+			if u.UnresolvedUses[i].Kind == core.GraphQLSchemaKind {
+				return u.UnresolvedUses[i].Name + " (GraphQL schema)"
+			}
+			return fmt.Sprintf("%s `%s`%s", u.UnresolvedUses[i].Name, u.UnresolvedUses[i].Pin, unresolvedNote(u.UnresolvedUses[i].PinUnresolved))
 		})
 		section("Infrastructure uses", len(u.InfraUses), func(i int) string {
 			return u.InfraUses[i]
@@ -165,7 +185,22 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			return s
 		})
 		section("Publishes / Consumes", len(u.PublishesConsumes), func(i int) string {
-			return fmt.Sprintf("Topic `%s` (%s)", u.PublishesConsumes[i].Name, u.PublishesConsumes[i].Provenance)
+			r := u.PublishesConsumes[i]
+			what := "Topic"
+			if r.JoinKey == domain.JoinMessageType {
+				what = "Message type"
+			}
+			line := fmt.Sprintf("%s `%s` (%s)", what, r.Name, r.Provenance)
+			if r.Direction != "" {
+				line += fmt.Sprintf(" %s, joined on %s", r.Direction, r.JoinKey)
+			}
+			switch r.Configuration {
+			case domain.ConfigConfirmed:
+				line += " - confirmed by configuration"
+			case domain.ConfigMismatch:
+				line += " - mismatch: configuration does not list it"
+			}
+			return line
 		})
 		section("Shares data store", len(u.SharesDataStore), func(i int) string {
 			s := u.SharesDataStore[i]
@@ -495,4 +530,12 @@ func writeFileAtomic(path string, data []byte) error {
 		}
 	}
 	return werr
+}
+
+// unresolvedNote marks a Pin that is inherited from outside the Workspace.
+func unresolvedNote(unresolved bool) string {
+	if unresolved {
+		return " (pin unresolved)"
+	}
+	return ""
 }
