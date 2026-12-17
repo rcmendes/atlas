@@ -115,6 +115,9 @@ type Summary struct {
 	Retries int
 	// PublishesConsumes counts the directed Publishes / Consumes entries of all Units by what they joined on.
 	PublishesConsumes map[domain.JoinKey]int
+	// ConfigConfirmed and ConfigMismatches count the Publishes / Consumes entries found in source that a Topic ACL
+	// confirms, and those it does not list.
+	ConfigConfirmed, ConfigMismatches int
 	// EntryPoints counts contract Entry points by Interface kind, and command Entry points under "command".
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
@@ -269,6 +272,12 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		for _, r := range u.PublishesConsumes {
 			if r.JoinKey != "" {
 				summary.PublishesConsumes[r.JoinKey]++
+			}
+			switch r.Configuration {
+			case domain.ConfigConfirmed:
+				summary.ConfigConfirmed++
+			case domain.ConfigMismatch:
+				summary.ConfigMismatches++
 			}
 		}
 		for _, e := range u.EntryPoints {

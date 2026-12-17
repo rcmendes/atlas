@@ -194,6 +194,12 @@ func Write(dir string, repos []Repository, units []core.MapUnit, hist *History) 
 			if r.Direction != "" {
 				line += fmt.Sprintf(" %s, joined on %s", r.Direction, r.JoinKey)
 			}
+			switch r.Configuration {
+			case domain.ConfigConfirmed:
+				line += " - confirmed by configuration"
+			case domain.ConfigMismatch:
+				line += " - mismatch: configuration does not list it"
+			}
 			return line
 		})
 		section("Shares data store", len(u.SharesDataStore), func(i int) string {

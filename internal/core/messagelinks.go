@@ -15,6 +15,11 @@ import (
 // Extracted, directed, and carry the use's first source location; a directed entry replaces the undirected
 // deployment entry of the same Topic. The result does not depend on the order of Units, and each touched Unit's
 // Fingerprint is recomputed.
+//
+// Configuration annotates what source evidences and never changes it. For a Unit that a Topic ACL names (LinkTopicGrants
+// gave it Inferred grant entries), an entry found in source is confirmed when a grant lists its Topic in the same
+// direction, which replaces the Inferred entry of that grant, and is a mismatch when none does. A typed entry is
+// compared on the Topics its use names; one that names none, and a Unit no ACL names, get no annotation.
 func LinkMessageTypes(units []MapUnit) {
 	type use struct {
 		name   string
@@ -83,13 +88,32 @@ func LinkMessageTypes(units []MapUnit) {
 		dir  domain.Direction
 		join domain.JoinKey
 	}
-	add := map[int]map[entry]domain.Source{}
-	put := func(i int, e entry, src domain.Source) {
+	type found struct {
+		src    domain.Source
+		topics []string
+	}
+	add := map[int]map[entry]found{}
+	put := func(i int, e entry, src domain.Source, topics []string) {
 		if add[i] == nil {
-			add[i] = map[entry]domain.Source{}
+			add[i] = map[entry]found{}
 		}
-		if cur, ok := add[i][e]; !ok || srcBefore(src, cur) {
-			add[i][e] = src
+		cur, ok := add[i][e]
+		if !ok || srcBefore(src, cur.src) {
+			cur.src = src
+		}
+		cur.topics = appendNew(cur.topics, topics...)
+		add[i][e] = cur
+	}
+	// the Topic grants of each Unit, as LinkTopicGrants left them: directed Inferred entries joined on the Topic
+	granted := make([]map[[2]string]bool, len(units))
+	for i, u := range units {
+		for _, r := range u.PublishesConsumes {
+			if r.Provenance == domain.Inferred && r.Direction != "" && r.JoinKey == domain.JoinTopic {
+				if granted[i] == nil {
+					granted[i] = map[[2]string]bool{}
+				}
+				granted[i][[2]string{r.Name, string(r.Direction)}] = true
+			}
 		}
 	}
 	type topicCand struct {
@@ -108,7 +132,7 @@ func LinkMessageTypes(units []MapUnit) {
 			}
 			switch {
 			case joined:
-				put(i, entry{x.name, x.dir, domain.JoinMessageType}, x.src)
+				put(i, entry{x.name, x.dir, domain.JoinMessageType}, x.src, x.topics)
 			case x.typed:
 				for _, t := range x.topics {
 					cands = append(cands, topicCand{i, t, x.dir, x.src})
@@ -127,7 +151,7 @@ func LinkMessageTypes(units []MapUnit) {
 	}
 	for _, c := range cands {
 		if otherThan(topicUnits[[2]string{c.name, string(opposite(c.dir))}], c.unit) {
-			put(c.unit, entry{c.name, c.dir, domain.JoinTopic}, c.src)
+			put(c.unit, entry{c.name, c.dir, domain.JoinTopic}, c.src, []string{c.name})
 		}
 	}
 	touched := make([]int, 0, len(add))
@@ -137,25 +161,36 @@ func LinkMessageTypes(units []MapUnit) {
 	sort.Ints(touched)
 	for _, i := range touched {
 		u := &units[i]
+		// source evidence wins over the grant it confirms: the Extracted entry replaces the Inferred one
+		kept := u.PublishesConsumes[:0]
+		for _, r := range u.PublishesConsumes {
+			if r.Provenance == domain.Inferred && r.JoinKey == domain.JoinTopic && r.Direction != "" {
+				if f, ok := add[i][entry{r.Name, r.Direction, domain.JoinTopic}]; ok && configStatus(granted[i], r.Direction, f.topics) == domain.ConfigConfirmed {
+					continue
+				}
+			}
+			kept = append(kept, r)
+		}
+		u.PublishesConsumes = kept
 		have := map[entry]bool{}
 		for _, r := range u.PublishesConsumes {
 			have[entry{r.Name, r.Direction, r.JoinKey}] = true
 		}
 		directed := map[string]bool{}
-		for e, src := range add[i] {
+		for e, f := range add[i] {
 			if have[e] {
 				continue
 			}
-			src := src
+			src := f.src
 			u.PublishesConsumes = append(u.PublishesConsumes, TopicRelationship{Name: e.name, Provenance: domain.Extracted,
-				Direction: e.dir, JoinKey: e.join, Source: &src})
+				Direction: e.dir, JoinKey: e.join, Source: &src, Configuration: configStatus(granted[i], e.dir, f.topics)})
 		}
 		for _, r := range u.PublishesConsumes {
 			if r.Direction != "" {
 				directed[r.Name] = true
 			}
 		}
-		kept := u.PublishesConsumes[:0]
+		kept = u.PublishesConsumes[:0]
 		for _, r := range u.PublishesConsumes {
 			if r.Direction == "" && directed[r.Name] {
 				continue
@@ -175,4 +210,18 @@ func LinkMessageTypes(units []MapUnit) {
 		})
 		u.Fingerprint = fingerprint(*u)
 	}
+}
+
+// configStatus compares the Topics a source use names with the grants of its Unit in one direction. A Unit without
+// grants is not named by any ACL, and a use without Topics has nothing to compare: both are unannotated.
+func configStatus(grants map[[2]string]bool, dir domain.Direction, topics []string) domain.ConfigStatus {
+	if len(grants) == 0 || len(topics) == 0 {
+		return ""
+	}
+	for _, t := range topics {
+		if grants[[2]string{t, string(dir)}] {
+			return domain.ConfigConfirmed
+		}
+	}
+	return domain.ConfigMismatch
 }

@@ -322,7 +322,10 @@
   }
   // topicInterface is the Interface a Publishes / Consumes entry joined on: its Message type, or the Topic where none is named.
   // Only an entry whose join key names something other than the Topic was joined on a Message type.
-  const topicInterface = (t) => ({ kind: t.joinKey && t.joinKey !== 'topic' ? 'Message type' : 'Topic', name: t.name, direction: t.direction || '' });
+  const topicInterface = (t) => ({ kind: t.joinKey && t.joinKey !== 'topic' ? 'Message type' : 'Topic', name: t.name, direction: t.direction || '', configuration: t.configuration || '' });
+  // CONFIG_NOTES say how configuration stands toward a Publishes / Consumes entry found in source; a mismatch is a warning, never a removal.
+  const CONFIG_NOTES = { confirmed: 'confirmed by configuration', mismatch: 'mismatch: configuration does not list it' };
+  const configChip = (c) => (CONFIG_NOTES[c] ? h('span', { class: 'chip config ' + c + (c === 'mismatch' ? ' warn' : '') }, CONFIG_NOTES[c]) : null);
 
   // ---- edge tooltip ----
   const EDGE_TITLES = { topic: 'Publishes / Consumes' };
@@ -332,9 +335,9 @@
   function showEdgeTip(edge, at) {
     const tip = $('edge-tip'), ifaces = edge.data('ifaces') || [];
     tip.replaceChildren(h('strong', { class: 'tip-title' }, edgeTitle(edge.data('type'))),
-      ifaces.length ? h('ul', {}, ifaces.map((i) => h('li', { 'data-kind': i.kind, 'data-name': i.name, 'data-direction': i.direction },
+      ifaces.length ? h('ul', {}, ifaces.map((i) => h('li', { 'data-kind': i.kind, 'data-name': i.name, 'data-direction': i.direction, 'data-configuration': i.configuration || '' },
         i.direction ? h('span', { class: 'chip ' + (i.direction === 'publishes' ? 'depends' : 'calls') }, i.direction) : null,
-        (i.kind ? i.kind + ': ' : '') + i.name))) : null);
+        (i.kind ? i.kind + ': ' : '') + i.name, configChip(i.configuration)))) : null);
     tip.style.left = Math.round(at.x + 14) + 'px';
     tip.style.top = Math.round(at.y + 14) + 'px';
     tip.hidden = false;
@@ -569,7 +572,7 @@
       ...section('Deployments', (u.deployments || []).map((x) => x.tool || JSON.stringify(x))),
       ...section('Data stores', (u.dataStores || []).map((x) => [x.name, prov(x.provenance)])),
       ...section('Shares a data store', (u.sharesDataStore || []).map((x) => [x.name + ' with ', ...(x.with || []).map((k) => [unitLink(k), ' '])])),
-      ...section('Topics', (u.publishesConsumes || []).map((x) => [x.name, prov(x.provenance)])),
+      ...section('Topics', (u.publishesConsumes || []).map((x) => h('span', { 'data-topic': x.name }, x.name, prov(x.provenance), configChip(x.configuration)))),
       ...section('External systems', (u.externalSystems || []).map((x) => [x.name, h('span', { class: 'sub' }, '  ' + (x.via || []).join(', ')), prov(x.provenance)])),
       (u.externalLibraries || []).length ? h('details', {}, h('summary', {}, `${u.externalLibraries.length} external libraries`), ...libraryGroups(u.externalLibraries)) : null,
       (u.requirements || []).length ? h('details', {}, h('summary', {}, `${u.requirements.length} Requirements`), h('ul', {}, u.requirements.map(requirementRow))) : null].filter(Boolean));
