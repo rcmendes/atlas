@@ -1,6 +1,8 @@
 # Spike: parser build for the JVM messaging Extractor
 
-Status: **partly done**. The user chose ANTLR as the parser build. The ANTLR build has **not been generated or measured**, so no ANTLR figure appears in this document. The cgo tree-sitter and the pure-Go gotreesitter builds were measured and are kept as the comparison and as the bar ANTLR will be measured against.
+Status: **chosen and built (ISSUES-47)**. The build in atlas is the pure-Go tree-sitter runtime `odvcencio/gotreesitter` (v0.59.0, Java grammar), in `internal/adapters/jvmmessaging/treesitter`, wired as `jvmParser` in `internal/cli/wire.go`. It was chosen over ANTLR by the user's decision, not by measurement: the ANTLR build was never generated or measured, because that needs the ANTLR jar and Java grammar downloaded and run, which the machine guardrails blocked. The ISSUES-34 spike below (cgo tree-sitter and gotreesitter measured, ANTLR not) is kept as the record of how the choice was framed. The measurements of the build as atlas ships it are in "Measurements of the chosen build in atlas" at the end of this document.
+
+Original status of ISSUES-34: **partly done**. The user chose ANTLR as the parser build. The ANTLR build has **not been generated or measured**, so no ANTLR figure appears in this document. The cgo tree-sitter and the pure-Go gotreesitter builds were measured and are kept as the comparison and as the bar ANTLR will be measured against.
 
 Acceptance criterion 1 of ISSUES-34 ("The result names the chosen parser build with the measurements behind it") is only partly met: the chosen build is named, but the measurements behind it are missing. Criteria 2 (neutral fixtures), 3 (install docs match what is true today) and 4 (follow-on work listed) are met.
 
@@ -177,3 +179,55 @@ Build the JVM messaging Extractor in atlas's own code against a `JavaParser`-sty
 - Reuse the spike's fixture facts as the contract test for any implementation of the interface, copied into atlas's own tests with neutral fixtures.
 - Use one parser per goroutine, and a per-file size cap to bound memory.
 - Do not add a parser dependency to atlas's `go.mod` until the build is settled by ticket (a); until then the Extractor can be tested with a fake parser.
+
+## Measurements of the chosen build in atlas
+
+Decision record: the user chose gotreesitter for ISSUES-47 over the unmeasured ANTLR build. ANTLR was not generated, run or measured, so nothing here compares gotreesitter with ANTLR; the comparison is with the cgo tree-sitter figures above.
+
+Machine: Apple M2 Pro, darwin/arm64, go1.27.3, `CGO_ENABLED=0` for the binaries. Timings are single runs on a laptop with other work going on, so read them to about 10 percent.
+
+The adapter is `internal/adapters/jvmmessaging/treesitter` (`New()` returns a `*Parser` implementing `jvmmessaging.Parser`). The spike's `JavaParser` (facts as sorted lines) and the Extractor's `Parser` (a typed `File`) do not line up one to one, so the adapter reads the typed `File` directly from the tree-sitter tree: `Publishes` with `Receiver` for a receiver the class does not declare, `Extends`, `PublisherFields`, listeners with their string-literal arguments, parameter types and type parameters. The five spike fixtures are copied to `internal/adapters/jvmmessaging/treesitter/testdata` and the parser test asserts the `File` each yields; a `scan` test in `internal/cli` runs the real parser over two Repositories built from them and checks the join on the Message type, the byte cap and the time budget.
+
+### Parse time and memory, synthetic and fixture inputs
+
+`go test -bench Parse -benchtime 100x ./internal/adapters/jvmmessaging/treesitter`: parse plus the atlas walk (listeners, publish sites, locals), one `Parser` reused. Synthetic inputs are neutral generated files of 4,003 and 40,003 lines.
+
+| Input | all grammars (default tags) | `grammar_subset grammar_subset_java` | Go heap allocated per parse |
+| --- | --- | --- | --- |
+| fixture (about 1 KB) | 0.25 ms | 0.24 ms | 78 KB |
+| synthetic, 4,003 lines | 25 ms | 22 ms | 2.7 MB |
+| synthetic, 40,003 lines | 244 ms | 232 ms | 30 MB |
+
+The spike measured 173 ms for the 40,003-line file with a thinner walk; atlas's walk does more (it tracks locals and type parameters), so the figure is higher. This is Go heap only. Peak resident memory was not measured.
+
+### Parse time on a real corpus
+
+Corpus: the 35,571 production Java files (`src/main` paths) in the local checkouts under `~/workspace/master`, 180.5 MB of source, read in place and not copied or committed. Run with the subset tags: `go test -tags 'grammar_subset grammar_subset_java' ./internal/adapters/jvmmessaging/treesitter -run TestMeasureCorpus -v -args -corpus <dir>` (the test skips without `-corpus`). Listener annotations and publisher types were the common messaging ones (`KafkaListener`, `RabbitListener`, `JmsListener`, `SqsListener`; `KafkaTemplate`, `RabbitTemplate`, `JmsTemplate`, `Outbox`).
+
+| Measure | Value |
+| --- | --- |
+| Files parsed, over the 1 MiB cap | 35,571, 0 |
+| Files flagged with a syntax error | 7 |
+| Total parse time | 12.7 s |
+| Mean per file, slowest file | 0.36 ms, 27 ms |
+| Throughput | 14.2 MB/s |
+| Listeners, publish sites reported | 734, 54,920 |
+| Go heap in use at the end, runtime total from the OS | 39 MB, 63 MB |
+
+The first run, before the parser skipped undeclared receivers in classes with no `extends` clause, reported 82,227 publish sites in 15.2 s; the second figure is after that change. The publish-site count is candidates: a call on a lowercase receiver that the class does not declare, in a class that extends something, is reported with `Receiver` set and the Extractor decides whether the receiver is an inherited publisher field. So most of the 54,920 are dropped by the Extractor, and a Lombok-generated field such as a logger in a class with a superclass outside the Repository would become an Unresolved use. That noise was not measured on this corpus.
+
+### Binary size
+
+Stripped (`-trimpath -ldflags="-s -w"`), `CGO_ENABLED=0`, darwin/arm64, `go build ./cmd/atlas`. MB are 10^6 bytes.
+
+| Build | Bytes | MB | Delta |
+| --- | --- | --- | --- |
+| atlas at the base commit, no parser | 10,126,050 | 10.13 | |
+| atlas with the parser, default tags (all bundled grammars) | 36,881,794 | 36.88 | +26.8 MB |
+| atlas with the parser, `-tags 'grammar_subset grammar_subset_java'` | 16,392,610 | 16.39 | +6.3 MB |
+
+The no-parser baseline here is 10.13 MB, against the 9.82 MB the earlier spike recorded for an earlier tree. A plain `go build` without tags yields the 36.9 MB binary. Release scripts and CI do not set the tags yet; that is ISSUES-48. Only darwin/arm64 was built in this ticket; the four-target matrix was not rebuilt.
+
+### What was not measured
+
+ANTLR in any form; peak resident memory; the four-target release matrix with the parser inside atlas; Unresolved-use noise from undeclared receivers on the corpus.

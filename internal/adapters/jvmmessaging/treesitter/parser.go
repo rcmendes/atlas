@@ -375,8 +375,8 @@ func (w *walker) invocation(n *gts.Node) {
 		site.Publisher = declared
 	case ok:
 		return
-	case recv[0] >= 'A' && recv[0] <= 'Z':
-		return // a type name: a static call
+	case recv[0] >= 'A' && recv[0] <= 'Z', !hasSuperclass(w.file, w.className()):
+		return // a type name (a static call), or a class with no superclass to inherit a publisher from
 	default:
 		site.Receiver = recv
 	}
@@ -449,4 +449,10 @@ func matchesType(written string, names []string) bool {
 
 func simple(name string) string {
 	return name[strings.LastIndexByte(name, '.')+1:]
+}
+
+// hasSuperclass says whether the file declares class with an extends clause.
+func hasSuperclass(f jvmmessaging.File, class string) bool {
+	_, ok := f.Extends[class]
+	return ok
 }

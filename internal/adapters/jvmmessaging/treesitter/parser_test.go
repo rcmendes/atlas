@@ -183,3 +183,17 @@ func join(s []string) string {
 	}
 	return out
 }
+
+func TestParserReportsAnUndeclaredReceiverOnlyWhereItMayBeInherited(t *testing.T) {
+	const src = `package p;
+class Plain {
+    void m() { log.info("x"); }
+}
+class Child extends Base<String> {
+    void m() { log.info("x", new Ev()); }
+}`
+	got := parse(t, src, nil, []string{"Outbox"})
+	if len(got.Publishes) != 1 || got.Publishes[0].Class != "Child" || got.Publishes[0].Receiver != "log" || got.Publishes[0].Publisher != "" {
+		t.Errorf("publish sites = %+v, want only Child's call on log, left for the Extractor to follow up the superclass chain", got.Publishes)
+	}
+}
