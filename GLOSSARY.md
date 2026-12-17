@@ -86,6 +86,10 @@ An Interface of kind gRPC (one `.proto` file; its `rpc` methods are the Entry po
 A named message channel that Units publish to or consume from.
 _Avoid_: Channel, queue (as a generic term), stream
 
+**Message type**:
+What a message is, as the ecosystem names it: a Java or Kotlin event class, an Avro or proto schema record, an AsyncAPI message. When both sides name one, it is the Interface that Units publish and consume, and the Topic it travels on is routing recorded beside it. An ecosystem that names no message type falls back to the Topic as the Interface.
+_Avoid_: Event class, payload, schema (as a generic term)
+
 **Pin**:
 The exact version of a Library unit's package or of an Interface's published contract that a using Unit has fixed.
 _Avoid_: Lock, constraint
@@ -119,7 +123,7 @@ A Relationship in which a Unit uses a Library unit's published package.
 A Relationship in which a Unit makes synchronous requests to a Service unit's API.
 
 **Publishes / Consumes**:
-A pair of Relationships in which Units send messages to, or receive messages from, the same Topic.
+A pair of Relationships in which Units send messages to, or receive messages from, the same Message type. Units join on the Message type when both sides name it, else on the Topic. Every Publishes / Consumes has a direction.
 
 **Shares data store**:
 A Relationship in which Units use the same data store schema.
@@ -210,6 +214,10 @@ The pass that adds Inferred facts, such as Unit profiles, on top of the Extracte
 **Extractor**:
 Atlas's support for one build system, framework or deployment tool: what turns that ecosystem's files into facts.
 _Avoid_: Parser, scanner, plugin, language support
+
+**Extractor settings**:
+The parameters of one generic Extractor that a Workspace's configuration supplies, such as which classes publish messages or which annotations mark a listener. Settings never ship with a default that names a real organisation.
+_Avoid_: Extractor config, plugin options
 
 **Convention rule**:
 A declarative rule in a Workspace's configuration that turns a house file convention into facts, without writing an Extractor.
