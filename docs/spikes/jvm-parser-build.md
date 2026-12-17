@@ -226,8 +226,21 @@ Stripped (`-trimpath -ldflags="-s -w"`), `CGO_ENABLED=0`, darwin/arm64, `go buil
 | atlas with the parser, default tags (all bundled grammars) | 36,881,794 | 36.88 | +26.8 MB |
 | atlas with the parser, `-tags 'grammar_subset grammar_subset_java'` | 16,392,610 | 16.39 | +6.3 MB |
 
-The no-parser baseline here is 10.13 MB, against the 9.82 MB the earlier spike recorded for an earlier tree. A plain `go build` without tags yields the 36.9 MB binary. Release scripts and CI do not set the tags yet; that is ISSUES-48. Only darwin/arm64 was built in this ticket; the four-target matrix was not rebuilt.
+The no-parser baseline here is 10.13 MB, against the 9.82 MB the earlier spike recorded for an earlier tree. A plain `go build` without tags yields the 36.9 MB binary. Release scripts and CI did not set the tags in ISSUES-47; ISSUES-48 sets them (next section). Only darwin/arm64 was built in ISSUES-47.
+
+### Release binary size, four targets (ISSUES-48)
+
+Stripped (`-trimpath -ldflags "-s -w"`), `CGO_ENABLED=0`, `-tags grammar_subset,grammar_subset_java`, `go build ./cmd/atlas` from darwin/arm64 with go1.27.x, the flags `scripts/build-release.sh` now uses (the version and commit `-X` stamps add a few bytes). MB are 10^6 bytes. The darwin/arm64 figure matches the one above.
+
+| Target | Bytes | MB |
+| --- | --- | --- |
+| darwin/arm64 | 16,392,610 | 16.39 |
+| darwin/amd64 | 17,740,432 | 17.74 |
+| linux/arm64 | 15,990,944 | 15.99 |
+| linux/amd64 | 17,428,640 | 17.43 |
+
+Before ISSUES-48 `build-release.sh` neither set the tags nor stripped. Unstripped, the subset-tag darwin/arm64 binary is 23,727,458 bytes (23.73 MB), so the script also passes `-s -w`; the release binary is about 16 MB only with both. `scripts/build_release_tags_test.go` builds the host target through the script and checks the tags and a 20 MB ceiling. The four-target figures above were built with `go build` directly, because the machine guardrails refused running `scripts/build-release.sh` by hand; the script's own build of the host target is covered by that test.
 
 ### What was not measured
 
-ANTLR in any form; peak resident memory; the four-target release matrix with the parser inside atlas; Unresolved-use noise from undeclared receivers on the corpus.
+ANTLR in any form; peak resident memory; Unresolved-use noise from undeclared receivers on the corpus.

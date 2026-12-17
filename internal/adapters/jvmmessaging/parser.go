@@ -1,7 +1,7 @@
 package jvmmessaging
 
 // Parser reads the facts of one Java source file. The Extractor depends only on this interface, so the parser build
-// (ADR-0005, docs/spikes/jvm-parser-build.md: ANTLR, chosen by the user) is injected and can be replaced.
+// (ADR-0005, docs/spikes/jvm-parser-build.md: gotreesitter, since ISSUES-47) is injected and can be replaced.
 // A Parser need not be safe for concurrent use: the Extractor builds one per Extract call.
 type Parser interface {
 	// Parse returns the facts of src. Only a listener whose annotation is one of annotations is reported; an

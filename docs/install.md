@@ -42,15 +42,13 @@ A build straight from a checkout prints `atlas dev` plus the commit when the go 
 ## From source
 
 ```bash
-go install github.com/rcmendes/atlas/cmd/atlas@v0.1.0   # pinned
-CGO_ENABLED=0 go build ./cmd/atlas                    # from a checkout
+go install -tags grammar_subset,grammar_subset_java github.com/rcmendes/atlas/cmd/atlas@v0.1.0   # pinned
+CGO_ENABLED=0 go build -tags grammar_subset,grammar_subset_java ./cmd/atlas                    # from a checkout
 ```
 
 `go install` compiles from source on every machine; the release binaries are the fast path and are what CI should use.
 
-Today the atlas binary contains no source parser, `scripts/build-release.sh` sets no build tags, and the build needs no C compiler.
-
-Future work: the JVM messaging Extractor will need a Java parser. The spike (docs/spikes/jvm-parser-build.md) chose ANTLR, behind a small parser interface, but the ANTLR build has not been generated or measured yet, so its effect on the build, the binary size and the release matrix is unknown. Until it is measured, treat the build commands above as the only supported ones. When the Extractor ships, this section will be updated with whatever build step the chosen parser needs. This choice supersedes the go-tree-sitter/cgo Consequences in ADR-0005; the update to that ADR is pending follow-on work.
+The JVM messaging Extractor reads Java source through gotreesitter (`github.com/odvcencio/gotreesitter`, pinned in `go.mod` and `go.sum`), a pure-Go tree-sitter runtime. It needs no C compiler and no network at build time beyond fetching the pinned module. The build tags `grammar_subset` and `grammar_subset_java` embed only the Java grammar. Release builds (`scripts/build-release.sh`) always set them and strip the binary (`-s -w`), which gives about 16 MB on darwin/arm64; without the tags gotreesitter embeds every bundled grammar and the binary grows to about 37 MB. A local build or `go install` without the tags still works and reads Java the same way, only larger, so the tags are recommended and not required. Measured sizes per target are in `docs/spikes/jvm-parser-build.md`. ADR-0005 records the decision.
 
 ## Cutting a release
 
