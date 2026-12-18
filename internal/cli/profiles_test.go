@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,6 +89,68 @@ func TestOneRepositoryNameOnTwoHostsIsRefused(t *testing.T) {
 	if want := []string{"https://github.com/acme/orders"}; code != 0 || !slices.Equal(reposOutput(t, out), want) {
 		t.Fatalf("atlas repos --profile b = %d, %q, %s; want %q", code, out, errOut, want)
 	}
+}
+
+func TestScanClassifiesInternalByAnyProfileOwnersAndPrefixes(t *testing.T) {
+	root, ws, _ := fixture(t)
+	repo := filepath.Join(root, "orders")
+	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\n[dependencies]\n"+
+		"billing-client = { git = \"git@github.com:acme/billing.git\", tag = \"v1.2.0\" }\n"+
+		"tools = { git = \"https://gitlab.com/acme/platform/tools.git\" }\n"+
+		"labs = { git = \"https://github.com/acme-labs/labs.git\" }\n"+
+		"acme-ghost = \"0.3\"\nserde = \"1.0\"\n")
+	git(t, repo, "commit", "-qam", "deps")
+	bill := filepath.Join(root, "billing")
+	git(t, root, "init", "-q", "-b", "main", bill)
+	write(t, filepath.Join(bill, "Cargo.toml"), "[package]\nname = \"billing-client\"\n")
+	git(t, bill, "add", ".")
+	git(t, bill, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n"+
+		"  - name: payments\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n"+
+		"    owners: [github.com/acme]\n"+
+		"  - name: platform\n    core:\n      - url: git@github.com:acme/orders.git\n"+
+		"    owners: [gitlab.com/acme/platform]\n    prefixes: [acme-]\n")
+	if code, errOut := atlas(root, ws); code != 0 || !cleanRun(errOut) {
+		t.Fatalf("atlas scan = %d, %s", code, errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Units []struct {
+			Key                               string
+			DependsOn                         []struct{ To, Pin string }
+			ExternalLibraries, UnresolvedUses []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err, string(raw))
+	}
+	names := func(ds []struct{ Name string }) []string {
+		var out []string
+		for _, d := range ds {
+			out = append(out, d.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, u := range m.Units {
+		if u.Key != "acme/orders" {
+			continue
+		}
+		if len(u.DependsOn) != 1 || u.DependsOn[0].To != "acme/billing" || u.DependsOn[0].Pin != "v1.2.0" {
+			t.Errorf("acme/orders DependsOn = %+v, want acme/billing at v1.2.0 (git URL under github.com/acme)", u.DependsOn)
+		}
+		if got, want := names(u.UnresolvedUses), []string{"acme-ghost", "tools"}; !slices.Equal(got, want) {
+			t.Errorf("acme/orders UnresolvedUses = %q, want %q (Internal by prefix acme- and owner gitlab.com/acme/platform)", got, want)
+		}
+		if got, want := names(u.ExternalLibraries), []string{"labs", "serde"}; !slices.Equal(got, want) {
+			t.Errorf("acme/orders ExternalLibraries = %q, want %q", got, want)
+		}
+		return
+	}
+	t.Fatalf("map.json has no acme/orders Unit: %s", raw)
 }
 
 func TestProfilesWithNoCoreRepositoriesAreRefused(t *testing.T) {

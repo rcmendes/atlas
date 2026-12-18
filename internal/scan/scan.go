@@ -238,7 +238,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	}
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 	facts = append(facts, core.InferDomainFacts(facts, areas)...)
-	units := core.MergeFacts(facts, core.Classifier{Prefixes: cfg.InternalPrefixes, Orgs: cfg.InternalOrgs})
+	units := core.MergeFacts(facts, cfg.Classifier())
 	unmatched, ambiguous := core.LinkTopicGrants(units, grants)
 	core.LinkMessageTypes(units)
 	if len(unmatched) > 0 {
