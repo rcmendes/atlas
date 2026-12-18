@@ -70,3 +70,29 @@ func TestACoreRepositoryFlaggedInAProfileIsAKnowledgeRepository(t *testing.T) {
 		t.Fatalf("map.json Repositories = %+v, want acme/orders as a Knowledge repository", m.Repositories)
 	}
 }
+
+func TestOneRepositoryNameOnTwoHostsIsRefused(t *testing.T) {
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n"+
+		"  - name: a\n    core:\n      - url: git@github.com:acme/orders.git\n"+
+		"  - name: b\n    core:\n      - url: https://gitlab.com/acme/orders\n      - url: https://github.com/acme/orders\n")
+	code, _, errOut := runCLI([]string{"-C", ws, "repos"}, "")
+	if code == 0 || !strings.Contains(errOut, "profiles[1].core[0]") || !strings.Contains(errOut, "same folder") {
+		t.Fatalf("atlas repos = %d, %s; want gitlab.com/acme/orders refused beside github.com/acme/orders", code, errOut)
+	}
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n"+
+		"  - name: a\n    core:\n      - url: git@github.com:acme/orders.git\n"+
+		"  - name: b\n    core:\n      - url: https://github.com/acme/orders\n      - url: https://github.com/acme/orders\n")
+	code, out, errOut := runCLI([]string{"-C", ws, "repos", "--profile", "b"}, "")
+	if want := []string{"https://github.com/acme/orders"}; code != 0 || !slices.Equal(reposOutput(t, out), want) {
+		t.Fatalf("atlas repos --profile b = %d, %q, %s; want %q", code, out, errOut, want)
+	}
+}
+
+func TestProfilesWithNoCoreRepositoriesAreRefused(t *testing.T) {
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: empty\n")
+	if code, _, errOut := runCLI([]string{"-C", ws, "repos"}, ""); code == 0 || !strings.Contains(errOut, "at least one") {
+		t.Fatalf("atlas repos = %d, %s; want a refusal", code, errOut)
+	}
+}

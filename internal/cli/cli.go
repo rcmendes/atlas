@@ -400,7 +400,7 @@ func listRepos(ws, profile string, stdout io.Writer) error {
 	}
 	urls := cfg.RemoteURLs
 	if profile != "" {
-		p, ok := cfg.Profile(profile)
+		p, ok := cfg.WorkspaceProfile(profile)
 		if !ok {
 			return unknownProfile(cfg, profile)
 		}

@@ -80,9 +80,6 @@ func Load(dir string) (Workspace, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
 	}
-	if len(doc.Repositories) == 0 && len(doc.Profiles) == 0 {
-		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
-	}
 	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
 	if p := doc.Requirements.Pattern; p != "" {
 		re, err := regexp.Compile(p)
@@ -143,8 +140,10 @@ func Load(dir string) (Workspace, error) {
 			if err != nil {
 				return Workspace{}, err
 			}
-			p.Repositories = append(p.Repositories, n)
-			p.RemoteURLs = append(p.RemoteURLs, strings.TrimSpace(c.URL))
+			if !slices.Contains(p.Repositories, n) {
+				p.Repositories = append(p.Repositories, n)
+				p.RemoteURLs = append(p.RemoteURLs, strings.TrimSpace(c.URL))
+			}
 			if c.Knowledge && !slices.Contains(w.Knowledge, n) {
 				w.Knowledge = append(w.Knowledge, n)
 			}
@@ -157,6 +156,12 @@ func Load(dir string) (Workspace, error) {
 			p.Owners = append(p.Owners, owner)
 		}
 		w.Profiles = append(w.Profiles, p)
+	}
+	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+	}
+	if len(w.Repositories) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
 	for i, u := range doc.Knowledge {
 		n, err := domain.RepositoryNameOfRemote(u)
@@ -171,6 +176,16 @@ func Load(dir string) (Workspace, error) {
 	return w, nil
 }
 
+// remoteOwner is the Git owner of a remote URL, or empty for a form with no host such as file://, so the SSH
+// and HTTPS forms of one remote compare equal.
+func remoteOwner(url string) domain.GitOwner {
+	o, err := domain.GitOwnerOfRemote(url)
+	if err != nil {
+		return ""
+	}
+	return o
+}
+
 // addRepository adds the remote at the key named by label to the Workspace's Repositories. A Repository already
 // listed is skipped when listedTwice is allowed, as a profile may list one another profile lists; two different
 // Repositories that share a folder under --root are refused.
@@ -179,8 +194,8 @@ func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.Re
 	if err != nil {
 		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
 	}
-	for _, o := range w.Repositories {
-		if listedTwice && o == n {
+	for i, o := range w.Repositories {
+		if listedTwice && o == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(url) {
 			return n, nil
 		}
 		if o.Folder() == n.Folder() {

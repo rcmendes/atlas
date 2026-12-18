@@ -43,8 +43,8 @@ type WorkspaceProfile struct {
 	Prefixes     []string
 }
 
-// Profile returns the Workspace profile with that name, and whether it exists.
-func (w Workspace) Profile(name string) (WorkspaceProfile, bool) {
+// WorkspaceProfile returns the Workspace profile with that name, and whether it exists.
+func (w Workspace) WorkspaceProfile(name string) (WorkspaceProfile, bool) {
 	for _, p := range w.Profiles {
 		if p.Name == name {
 			return p, true
