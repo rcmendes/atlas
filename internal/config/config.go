@@ -274,7 +274,7 @@ func checkRemote(label, url string) error {
 	if i := strings.LastIndex(authority, "@"); i >= 0 {
 		user = authority[:i]
 	}
-	if strings.Contains(user, ":") || domain.LooksLikeSecret(url) {
+	if strings.Contains(user, ":") || domain.LooksLikeSecret(user) {
 		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL carries credentials; remove them and leave authentication to git", label)
 	}
 	return nil

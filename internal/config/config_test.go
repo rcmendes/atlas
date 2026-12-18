@@ -227,7 +227,7 @@ func TestRemoteURLCarryingCredentialsIsRefusedWithoutEchoingThem(t *testing.T) {
 }
 
 func TestRemoteURLWithAPlainSSHUserIsAccepted(t *testing.T) {
-	for _, u := range []string{"git@github.com:acme/orders.git", "ssh://git@github.com:2222/acme/orders.git", "https://github.com/acme/orders"} {
+	for _, u := range []string{"git@github.com:acme/orders.git", "ssh://git@github.com:2222/acme/orders.git", "https://github.com/acme/orders", "git@github.com:acme/sk-payments-reconciliation-svc.git"} {
 		if _, err := load(t, profileWith(u)); err != nil {
 			t.Fatalf("Load(%q) error = %v, want none", u, err)
 		}
