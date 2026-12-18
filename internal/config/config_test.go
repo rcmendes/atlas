@@ -232,3 +232,19 @@ func TestRemoteURLWithAPlainSSHUserIsAccepted(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateProfileNamesAreRefusedNamingTheProfile(t *testing.T) {
+	_, err := load(t, "profiles:\n  - name: payments\n    core:\n      - url: git@github.com:acme/orders.git\n  - name: payments\n    core:\n      - url: git@github.com:acme/hub.git\n")
+	if err == nil || !strings.Contains(err.Error(), "profiles[1]") || !strings.Contains(err.Error(), `"payments"`) {
+		t.Fatalf("Load(two profiles named payments) error = %v, want a refusal naming profiles[1] and \"payments\"", err)
+	}
+}
+
+func TestZeroProfilesIsRefused(t *testing.T) {
+	for _, y := range []string{"profiles: []\n", "exclude:\n  - spikes\n"} {
+		_, err := load(t, y)
+		if err == nil || !strings.Contains(err.Error(), "profiles") || !strings.Contains(err.Error(), "at least one Workspace profile") {
+			t.Fatalf("Load(%q) error = %v, want a refusal asking for at least one Workspace profile", y, err)
+		}
+	}
+}

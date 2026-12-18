@@ -134,6 +134,9 @@ func Load(dir string) (Workspace, error) {
 		}
 	}
 	for i, dp := range doc.Profiles {
+		if _, dup := w.WorkspaceProfile(dp.Name); dup {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d]: the Workspace profile name %q is used twice; give each profile its own name", i, dp.Name)
+		}
 		p := core.WorkspaceProfile{Name: dp.Name, Prefixes: dp.Prefixes}
 		for j, c := range dp.Core {
 			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL, true)
@@ -158,7 +161,7 @@ func Load(dir string) (Workspace, error) {
 		w.Profiles = append(w.Profiles, p)
 	}
 	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
-		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Workspace profile with its Core Repositories under core")
 	}
 	if len(w.Repositories) == 0 {
 		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
