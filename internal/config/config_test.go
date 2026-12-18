@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -191,5 +192,92 @@ func TestGraphQLPluginConventionRuleEscapingTheRepositoryIsAConfigurationError(t
 		if err == nil || !strings.Contains(err.Error(), "conventions[0]") || !strings.Contains(err.Error(), `"schema-plugin"`) || !strings.Contains(err.Error(), "escapes the Repository") {
 			t.Fatal(f, err)
 		}
+	}
+}
+
+func profileWith(url string) string {
+	return "profiles:\n  - name: main\n    core:\n      - url: \"" + url + "\"\n"
+}
+
+func TestRemoteURLStartingWithADashIsRefused(t *testing.T) {
+	_, err := load(t, profileWith("--upload-pack=touch /tmp/pwned/x"))
+	if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "starts with -") {
+		t.Fatalf("Load(dash URL) error = %v, want a refusal naming profiles[0].core[0]", err)
+	}
+	_, err = load(t, "repositories:\n  - \"-oProxyCommand=x/y\"\n")
+	if err == nil || !strings.Contains(err.Error(), "repositories[0]") {
+		t.Fatalf("Load(dash URL under repositories) error = %v, want a refusal naming repositories[0]", err)
+	}
+}
+
+func TestRemoteURLCarryingCredentialsIsRefusedWithoutEchoingThem(t *testing.T) {
+	for _, u := range []string{
+		"https://alice:hunter2pass@github.com/acme/orders.git",
+		"https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/orders.git",
+		"alice:hunter2pass@github.com:acme/orders.git",
+		"https://glpat-hunter2pass0123456789@gitlab.com/acme/orders.git",
+		"https://0123456789abcdef0123456789abcdef01234567@github.com/acme/orders.git",
+		"http://hunter2pass@git.internal/acme/orders.git",
+		"HTTPS://hunter2pass@github.com/acme/orders.git",
+	} {
+		_, err := load(t, profileWith(u))
+		if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "credentials") {
+			t.Fatalf("Load(%q) error = %v, want a credentials refusal naming profiles[0].core[0]", u, err)
+		}
+		if strings.Contains(err.Error(), "hunter2pass") || strings.Contains(err.Error(), "ghp_") || strings.Contains(err.Error(), "0123456789abcdef") {
+			t.Fatalf("Load(%q) error %q echoes the secret", u, err)
+		}
+	}
+}
+
+func TestRemoteURLWithAPlainSSHUserIsAccepted(t *testing.T) {
+	for _, u := range []string{"git@github.com:acme/orders.git", "ssh://git@github.com:2222/acme/orders.git", "https://github.com/acme/orders", "git@github.com:acme/sk-payments-reconciliation-svc.git"} {
+		if _, err := load(t, profileWith(u)); err != nil {
+			t.Fatalf("Load(%q) error = %v, want none", u, err)
+		}
+	}
+}
+
+func TestDuplicateProfileNamesAreRefusedNamingTheProfile(t *testing.T) {
+	_, err := load(t, "profiles:\n  - name: payments\n    core:\n      - url: git@github.com:acme/orders.git\n  - name: payments\n    core:\n      - url: git@github.com:acme/hub.git\n")
+	if err == nil || !strings.Contains(err.Error(), "profiles[1]") || !strings.Contains(err.Error(), `"payments"`) {
+		t.Fatalf("Load(two profiles named payments) error = %v, want a refusal naming profiles[1] and \"payments\"", err)
+	}
+}
+
+func TestZeroProfilesIsRefused(t *testing.T) {
+	for _, y := range []string{"profiles: []\n", "exclude:\n  - spikes\n"} {
+		_, err := load(t, y)
+		if err == nil || !strings.Contains(err.Error(), "profiles") || !strings.Contains(err.Error(), "at least one Workspace profile") {
+			t.Fatalf("Load(%q) error = %v, want a refusal asking for at least one Workspace profile", y, err)
+		}
+	}
+}
+
+// inRepositoryMap makes a git Repository with the given origin and writes yaml to its .atlas/workspace.yaml.
+func inRepositoryMap(t *testing.T, origin, yaml string) string {
+	t.Helper()
+	top := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", origin}} {
+		if out, err := exec.Command("git", append([]string{"-C", top}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	ws := filepath.Join(top, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+// The loader reads workspace.yaml only; whether an In-Repository Map's host is a Core Repository is checked by
+// the caller that resolves the scan root.
+func TestLoadDoesNotCheckTheInRepositoryMapHost(t *testing.T) {
+	ws := inRepositoryMap(t, "git@github.com:acme/platform.git", profileWith("git@github.com:acme/orders.git"))
+	if _, err := config.Load(ws); err != nil {
+		t.Fatalf("Load(%s) error = %v, want none", ws, err)
 	}
 }

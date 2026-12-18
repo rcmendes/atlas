@@ -134,6 +134,9 @@ func Load(dir string) (Workspace, error) {
 		}
 	}
 	for i, dp := range doc.Profiles {
+		if _, dup := w.WorkspaceProfile(dp.Name); dup {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d]: the Workspace profile name %q is used twice; give each profile its own name", i, dp.Name)
+		}
 		p := core.WorkspaceProfile{Name: dp.Name, Prefixes: dp.Prefixes}
 		for j, c := range dp.Core {
 			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL, true)
@@ -158,12 +161,15 @@ func Load(dir string) (Workspace, error) {
 		w.Profiles = append(w.Profiles, p)
 	}
 	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
-		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Workspace profile with its Core Repositories under core")
 	}
 	if len(w.Repositories) == 0 {
 		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
 	for i, u := range doc.Knowledge {
+		if err := checkRemote(fmt.Sprintf("knowledge[%d]", i), u); err != nil {
+			return Workspace{}, err
+		}
 		n, err := domain.RepositoryNameOfRemote(u)
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
@@ -190,6 +196,9 @@ func remoteOwner(url string) domain.GitOwner {
 // listed is skipped when listedTwice is allowed, as a profile may list one another profile lists; two different
 // Repositories that share a folder under --root are refused.
 func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.RepositoryName, error) {
+	if err := checkRemote(label, url); err != nil {
+		return "", err
+	}
 	n, err := domain.RepositoryNameOfRemote(url)
 	if err != nil {
 		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
@@ -205,4 +214,28 @@ func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.Re
 	w.Repositories = append(w.Repositories, n)
 	w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(url))
 	return n, nil
+}
+
+// checkRemote refuses a remote URL that git could read as an option, or that carries a password or token in its
+// user part. Any user part on an http(s) URL is refused, as a token alone is a credential there; SSH keeps its
+// plain user such as git@. The error never repeats the URL, so a credential is not printed.
+func checkRemote(label, url string) error {
+	u := strings.TrimSpace(url)
+	if strings.HasPrefix(u, "-") {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL starts with -, which git would read as an option", label)
+	}
+	scheme, rest, ok := strings.Cut(u, "://")
+	if ok {
+		u = rest
+	}
+	web := ok && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http"))
+	authority, _, _ := strings.Cut(u, "/")
+	i := strings.LastIndex(authority, "@")
+	if i < 0 {
+		return nil
+	}
+	if user := authority[:i]; web || strings.Contains(user, ":") || domain.LooksLikeSecret(user) {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL carries credentials; remove them and leave authentication to git", label)
+	}
+	return nil
 }

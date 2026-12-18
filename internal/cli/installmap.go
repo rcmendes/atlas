@@ -8,7 +8,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 )
@@ -125,7 +124,7 @@ func (e registryEntry) mapFolder(home string) string {
 // recordWorkspace lists the Workspace whose Map folder is ws, reading its Repositories from
 // workspace.yaml. homes are the spellings of the same Map home that may already be listed.
 func recordWorkspace(home string, e registryEntry, ws string, homes ...string) error {
-	cfg, err := config.Load(ws)
+	cfg, err := loadWorkspace(ws)
 	if err != nil {
 		return err
 	}

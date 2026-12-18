@@ -394,7 +394,7 @@ func orUsage(err error) error {
 // listRepos prints the remote URL of each Repository in the Workspace, or only of one Workspace profile's Core
 // Repositories when profile is set, one per line, for scripts that clone them.
 func listRepos(ws, profile string, stdout io.Writer) error {
-	cfg, err := config.Load(ws)
+	cfg, err := loadWorkspace(ws)
 	if err != nil {
 		return err
 	}
