@@ -76,6 +76,14 @@ func TestMergeAfterAFileWithNoTrailingNewlineProposesKnowledgeOnNewClones(t *tes
 	}
 }
 
+func TestMergeRefusesTheOldFormWithItsEquivalentProfile(t *testing.T) {
+	d := Discovery{Repositories: []Repository{{Remote: "git@github.com:acme/new.git", Name: "acme/new"}}}
+	_, _, err := merge([]byte("repositories:\n  - git@github.com:acme/old.git\n"), d)
+	if err == nil || !strings.Contains(err.Error(), "profiles:\n  - name: default\n    core:\n      - url: \"git@github.com:acme/old.git\"") {
+		t.Errorf("merge(old form) error = %v, want the equivalent default profile", err)
+	}
+}
+
 func TestMergeRefusesToRewriteAFlowList(t *testing.T) {
 	d := Discovery{Repositories: []Repository{{Remote: "git@github.com:acme/new.git", Name: "acme/new"}}}
 	if _, _, err := merge([]byte("profiles:\n  - name: default\n    core: [{url: git@github.com:acme/old.git}]\n"), d); err == nil || !strings.HasSuffix(err.Error(), "add git@github.com:acme/new.git by hand") {

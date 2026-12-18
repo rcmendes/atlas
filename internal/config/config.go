@@ -49,12 +49,6 @@ func Load(dir string) (Workspace, error) {
 				Repositories []string `yaml:"repositories"`
 			} `yaml:"excluded"`
 		} `yaml:"profiles"`
-		Repositories []string `yaml:"repositories"`
-		Knowledge    []string `yaml:"knowledge"`
-		Internal     struct {
-			Prefixes []string `yaml:"prefixes"`
-			GitOrgs  []string `yaml:"git_orgs"`
-		} `yaml:"internal"`
 		Requirements struct {
 			Pattern string `yaml:"pattern"`
 			URL     string `yaml:"url"`
@@ -84,7 +78,10 @@ func Load(dir string) (Workspace, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
 	}
-	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
+	if err := RefuseOldForm(raw); err != nil {
+		return Workspace{}, err
+	}
+	var w Workspace
 	if p := doc.Requirements.Pattern; p != "" {
 		re, err := regexp.Compile(p)
 		if err != nil {
@@ -132,18 +129,13 @@ func Load(dir string) (Workspace, error) {
 		}
 		w.Conventions = append(w.Conventions, r)
 	}
-	for i, u := range doc.Repositories {
-		if _, err := addRepository(&w, fmt.Sprintf("repositories[%d]", i), u, false); err != nil {
-			return Workspace{}, err
-		}
-	}
 	for i, dp := range doc.Profiles {
 		if _, dup := w.WorkspaceProfile(dp.Name); dup {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d]: the Workspace profile name %q is used twice; give each profile its own name", i, dp.Name)
 		}
 		p := core.WorkspaceProfile{Name: dp.Name, Prefixes: dp.Prefixes}
 		for j, c := range dp.Core {
-			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL, true)
+			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL)
 			if err != nil {
 				return Workspace{}, err
 			}
@@ -192,19 +184,6 @@ func Load(dir string) (Workspace, error) {
 	if len(w.Repositories) == 0 {
 		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
-	for i, u := range doc.Knowledge {
-		if err := checkRemote(fmt.Sprintf("knowledge[%d]", i), u); err != nil {
-			return Workspace{}, err
-		}
-		n, err := domain.RepositoryNameOfRemote(u)
-		if err != nil {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
-		}
-		if !slices.Contains(w.Repositories, n) {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s is not listed under repositories", i, u)
-		}
-		w.Knowledge = append(w.Knowledge, n)
-	}
 	return w, nil
 }
 
@@ -219,9 +198,9 @@ func remoteOwner(url string) domain.GitOwner {
 }
 
 // addRepository adds the remote at the key named by label to the Workspace's Repositories. A Repository already
-// listed is skipped when listedTwice is allowed, as a profile may list one another profile lists; two different
-// Repositories that share a folder under --root are refused.
-func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.RepositoryName, error) {
+// listed is skipped, as a profile may list one another profile lists; two different Repositories that share a
+// folder under --root are refused.
+func addRepository(w *Workspace, label, url string) (domain.RepositoryName, error) {
 	if err := checkRemote(label, url); err != nil {
 		return "", err
 	}
@@ -230,7 +209,7 @@ func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.Re
 		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
 	}
 	for i, o := range w.Repositories {
-		if listedTwice && o == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(url) {
+		if o == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(url) {
 			return n, nil
 		}
 		if o.Folder() == n.Folder() {
