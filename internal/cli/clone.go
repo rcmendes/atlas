@@ -19,35 +19,42 @@ import (
 // missing from the clone folder this machine records for the Workspace, or only one profile's. It never touches a
 // clone that exists (ADR-0019), and keeps going when one Repository fails.
 func clone(args []string, stdout io.Writer, log *slog.Logger) error {
+	root, urls, err := cloneSetup("clone", args, stdout)
+	if err != nil {
+		return err
+	}
+	return cloneMissing("clone", root, urls, log)
+}
+
+// cloneSetup parses clone's and sync's shared arguments and returns the clone folder and the remote URLs of the
+// Core Repositories they work on.
+func cloneSetup(command string, args []string, stdout io.Writer) (root string, urls []string, err error) {
 	var profile, rootArg string
-	fs, ws, err := parseFlags("clone", args, func(fs *flag.FlagSet) {
+	fs, ws, err := parseFlags(command, args, func(fs *flag.FlagSet) {
 		fs.StringVar(&rootArg, "root", "", "folder to clone into, recorded for this Workspace on this machine (default: the recorded one)")
 		fs.StringVar(&profile, "profile", "", "clone only this Workspace profile's Core Repositories")
 	})
 	if err != nil || fs.NArg() > 0 {
-		return orUsage(err)
+		return "", nil, orUsage(err)
 	}
 	cfg, err := loadWorkspace(ws)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	urls := cfg.RemoteURLs
+	urls = cfg.RemoteURLs
 	if profile != "" {
 		p, ok := cfg.WorkspaceProfile(profile)
 		if !ok {
-			return unknownProfile(cfg, profile)
+			return "", nil, unknownProfile(cfg, profile)
 		}
 		urls = p.RemoteURLs
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	root, err := cloneRoot(home, ws, rootArg, stdout)
-	if err != nil {
-		return err
-	}
-	return cloneMissing(root, urls, log)
+	root, err = cloneRoot(home, ws, rootArg, stdout)
+	return root, urls, err
 }
 
 // cloneRoot is the clone folder: rootArg, which is then recorded in the Workspace list (replacing an earlier one,
@@ -95,8 +102,8 @@ func cloneRoot(home, ws, rootArg string, stdout io.Writer) (string, error) {
 }
 
 // cloneMissing clones each of urls that no clone directly under root has as its origin, logging one line per
-// Repository. A failure is named and the rest go on; any failure makes the returned error.
-func cloneMissing(root string, urls []string, log *slog.Logger) error {
+// Repository. A failure is named and the rest go on; any failure makes the returned error, which names command.
+func cloneMissing(command, root string, urls []string, log *slog.Logger) error {
 	present := map[string]bool{}
 	clones, err := listClones(root)
 	if err != nil {
@@ -141,7 +148,7 @@ func cloneMissing(root string, urls []string, log *slog.Logger) error {
 		log.Info("clone", "repository", n, "result", "cloned", "folder", target)
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("atlas clone: %d of %d Repositories failed: %s", len(failed), len(urls), strings.Join(failed, "; "))
+		return fmt.Errorf("atlas %s: %d of %d Repositories failed: %s", command, len(failed), len(urls), strings.Join(failed, "; "))
 	}
 	return nil
 }
