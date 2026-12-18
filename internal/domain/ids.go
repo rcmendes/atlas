@@ -298,6 +298,8 @@ func RemoteIdentity(raw string) string {
 	s := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(raw), ".git"), "/")
 	// User-info may hold credentials that do not parse as a URL, so it is cut off as text first: everything
 	// after the scheme up to the last "@".
+	// shortcut: an "@" in the path (no git host allows one in owner or name) also cuts the host; parse the
+	// authority by hand if such remotes appear.
 	scheme, rest, ok := strings.Cut(s, "://")
 	if !ok {
 		scheme, rest = "", s
