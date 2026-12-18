@@ -51,7 +51,7 @@ func TestScanWithAMissingCloneLeavesTheMapAndKeepsAPrivateJournalOutsideIt(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: https://github.com/acme/ghost.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git", "https://github.com/acme/ghost.git"))
 	code, _, errOut := scanCLI(root, ws)
 	if code == 0 || !strings.Contains(errOut, "acme/ghost: no clone found") {
 		t.Fatalf("exit %d, want non-zero naming acme/ghost and its reason:\n%s", code, errOut)

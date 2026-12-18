@@ -17,7 +17,7 @@ import (
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
-const threeRepositories = "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/ghost.git\n      - url: git@github.com:acme/billing.git\n"
+var threeRepositories = profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/ghost.git", "git@github.com:acme/billing.git")
 
 // progressFixture clones three Repositories under root and lists them in workspace.yaml.
 func progressFixture(t *testing.T) (root, ws string) {

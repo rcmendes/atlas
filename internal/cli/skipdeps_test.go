@@ -58,7 +58,7 @@ func TestScanIgnoresOpenAPIAndConventionMatchesInDependencyFolders(t *testing.T)
 			"vendor/p/contract.pin.json":       `{"provider":"acme/billing","tag":"v1","asset":"openapi.yaml"}`,
 			"node_modules/p/contract.pin.json": `{"provider":"acme/billing","tag":"v1","asset":"openapi.yaml"}`,
 		},
-	}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/web.git\n"+
+	}, profileYAML("git@github.com:acme/billing.git", "git@github.com:acme/web.git")+
 		"conventions:\n  - name: pinned-contract\n    file: contract.pin.json\n    fields: {provider: provider, tag: tag, asset: asset}\n")
 	billing, web := unitByKey(units, "acme/billing"), unitByKey(units, "acme/web")
 	if billing == nil || web == nil {
@@ -81,7 +81,7 @@ func TestScanReadsDescriptorEvenWhenExcluded(t *testing.T) {
 			"Cargo.toml":  "[package]\nname = \"hub\"\nversion = \"0.1.0\"\n",
 			".atlas.yaml": "units:\n  - {path: \"\", kind: App}\n",
 		},
-	}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\nexclude:\n  - .atlas.yaml\n")
+	}, profileYAML("git@github.com:acme/hub.git")+"exclude:\n  - .atlas.yaml\n")
 	if u := unitByKey(units, "acme/hub"); u == nil || u["kind"] != "App" {
 		t.Fatalf("%v", units)
 	}
@@ -131,7 +131,7 @@ func TestScanRecordsSkippedPathGroupsNotFiles(t *testing.T) {
 		"libs/x/fixtures/f.json":  "x",
 		"legacy/a/b.go":           "x",
 		"legacy/c.go":             "x",
-	}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\nexclude:\n  - legacy\n")
+	}, profileYAML("git@github.com:acme/hub.git")+"exclude:\n  - legacy\n")
 	got, _ := repos[0]["skipped"].([]any)
 	var lines []string
 	for _, g := range got {
@@ -158,7 +158,7 @@ func TestScanRecordsRootDocHashesNotContent(t *testing.T) {
 		"package.json": `{"name":"hub"}`,
 		"README.md":    "hello\n",
 		"AGENTS.md":    "SECRET-PROSE\n",
-	}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\n")
+	}, profileYAML("git@github.com:acme/hub.git"))
 	h, _ := repos[0]["docHashes"].(map[string]any)
 	// git hash-object of "hello\n".
 	if h["README.md"] != "ce013625030ba8dba906f756967f9e9ca394464a" || len(h) != 2 {
@@ -171,7 +171,7 @@ func TestScanRecordsRootDocHashesNotContent(t *testing.T) {
 }
 
 func TestScanWithoutRootDocsRecordsNoHashes(t *testing.T) {
-	_, repos := scanMapFiles(t, map[string]string{"package.json": `{"name":"hub"}`}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\n")
+	_, repos := scanMapFiles(t, map[string]string{"package.json": `{"name":"hub"}`}, profileYAML("git@github.com:acme/hub.git"))
 	if _, ok := repos[0]["docHashes"]; ok {
 		t.Fatalf("%v", repos[0])
 	}

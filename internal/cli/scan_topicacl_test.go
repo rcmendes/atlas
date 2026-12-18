@@ -9,13 +9,7 @@ import (
 	"testing"
 )
 
-const aclWorkspace = `profiles:
-  - name: default
-    core:
-      - url: git@github.com:acme/orders.git
-      - url: git@github.com:acme/payments.git
-      - url: git@github.com:acme/platform-deploy.git
-conventions:
+var aclWorkspace = profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/payments.git", "git@github.com:acme/platform-deploy.git") + `conventions:
   - name: topic-acls
     kind: topic-acl
     file: "acls/{unit}.yaml"

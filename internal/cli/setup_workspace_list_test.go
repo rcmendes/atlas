@@ -112,7 +112,7 @@ func TestSetupMovesALegacyNestedMapFolderUpWithItsHistory(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
 	legacy := filepath.Join(home, ".atlas", "acme", "acme")
-	write(t, filepath.Join(legacy, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(legacy, "workspace.yaml"), profileYAML("git@github.com:acme/billing.git", "git@github.com:acme/orders.git"))
 	write(t, filepath.Join(legacy, "profiles", "kept.json"), "{}\n")
 	git(t, filepath.Dir(legacy), "init", "-q", "-b", "main", legacy)
 	git(t, legacy, "add", ".")
@@ -182,7 +182,7 @@ func TestSetupStoppedByAMissingCloneStillListsTheMovedMapAndInstallsTheSkill(t *
 	root := setupRoot(t)
 	legacy := filepath.Join(home, ".atlas", "acme", "acme")
 	// The v0.16 Map lists a Repository with no clone on this machine, so the scan will stop.
-	write(t, filepath.Join(legacy, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/legacy.git\n")
+	write(t, filepath.Join(legacy, "workspace.yaml"), profileYAML("git@github.com:acme/billing.git", "git@github.com:acme/orders.git", "git@github.com:acme/legacy.git"))
 	git(t, filepath.Dir(legacy), "init", "-q", "-b", "main", legacy)
 	git(t, legacy, "add", ".")
 	git(t, legacy, "commit", "-q", "-m", "legacy Map")
@@ -206,7 +206,7 @@ func TestSetupRefusesToWriteIntoAMapThisMachineJoined(t *testing.T) {
 	root := setupRoot(t)
 	// `atlas join` cloned the team's Map to ~/.atlas/acme and listed it without a scan root.
 	joined := filepath.Join(home, ".atlas", "acme")
-	write(t, filepath.Join(joined, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(joined, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git"))
 	git(t, filepath.Dir(joined), "init", "-q", "-b", "main", joined)
 	git(t, joined, "remote", "add", "origin", "git@github.com:acme/map.git")
 	git(t, joined, "add", ".")

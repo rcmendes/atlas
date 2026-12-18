@@ -23,7 +23,7 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 	}
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -63,7 +63,7 @@ func TestDeploymentsRenderedOnUnitAndRepositoryPages(t *testing.T) {
 	write(t, filepath.Join(repo, "api/Dockerfile"), "FROM scratch\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -104,7 +104,7 @@ units:
 `)
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}

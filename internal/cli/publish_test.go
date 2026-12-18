@@ -44,7 +44,7 @@ func bareRemote(t *testing.T) string {
 func wsFolder(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "work")
-	write(t, filepath.Join(dir, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(dir, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git"))
 	return dir
 }
 
@@ -66,7 +66,7 @@ func TestPublishNeedsExactlyOneRemote(t *testing.T) {
 
 func TestPublishRefusesAnInRepositoryMapBeforeAskingOrCreatingAnything(t *testing.T) {
 	repo := initRepo(t, t.TempDir(), "orders", "git@github.com:acme/orders.git")
-	write(t, filepath.Join(repo, ".atlas", "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(repo, ".atlas", "workspace.yaml"), profileYAML("git@github.com:acme/orders.git"))
 	var created []string
 	defer cli.WithGitHubCreator(func(n string) (string, error) { created = append(created, n); return "", nil })()
 

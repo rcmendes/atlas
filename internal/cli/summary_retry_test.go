@@ -132,7 +132,7 @@ func TestScanRetriesARateLimitedPullRequestCallBeforeFallingBackToCommitMessages
 	}
 	t.Cleanup(func() { pullRequests = old })
 	root, ws := summaryFixture(t)
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git")+"requirements:\n  pattern: 'REQ-[0-9]+'\n")
 	var stderr bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatalf("exit %d, want the fallback to succeed:\n%s", code, stderr.String())

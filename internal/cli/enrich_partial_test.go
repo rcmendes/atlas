@@ -47,7 +47,7 @@ func threeUnitMapRepository(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	root, ws := t.TempDir(), t.TempDir()
-	yaml := "profiles:\n  - name: default\n    core:\n"
+	var core []string
 	for _, name := range []string{"orders", "billing", "shipping"} {
 		repo := filepath.Join(root, name)
 		runGit(t, root, "init", "-q", "-b", "main", repo)
@@ -57,9 +57,9 @@ func threeUnitMapRepository(t *testing.T) string {
 		}
 		runGit(t, repo, "add", ".")
 		runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-		yaml += "      - url: git@github.com:acme/" + name + ".git\n"
+		core = append(core, "git@github.com:acme/"+name+".git")
 	}
-	yaml += "enrichment:\n  provider: anthropic\n  model: some-model\n"
+	yaml := profileYAML(core...) + "enrichment:\n  provider: anthropic\n  model: some-model\n"
 	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
