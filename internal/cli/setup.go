@@ -94,6 +94,13 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		}
 	}
 
+	// bootstrap.Update refuses an old-form workspace.yaml too, but only after the legacy folder moved.
+	for _, dir := range []string{ws, legacy} {
+		if err := refuseOldFormIn(dir); err != nil {
+			return err
+		}
+	}
+
 	d, err := bootstrap.Discover(rootAbs)
 	if err != nil {
 		return err
@@ -266,6 +273,18 @@ func listAndInstall(home string, e registryEntry, ws, harnesses string, stdout i
 	return installOrNote([]string{"--harness", harnesses}, stdout, log)
 }
 
+// refuseOldFormIn returns config.RefuseOldForm's error for dir's workspace.yaml; a folder without one passes.
+func refuseOldFormIn(dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "workspace.yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return config.RefuseOldForm(raw)
+}
+
 // moveLegacyMapFolder moves a v0.16 Map folder from ~/.atlas/<name>/<name> up to
 // ~/.atlas/<name>, keeping its git history, before setup writes there. It refuses when the
 // parent holds anything else, so nothing is overwritten or swallowed by the new repository.
@@ -307,10 +326,11 @@ func requirementProposal(root, ws string, d bootstrap.Discovery) (core.Requireme
 		return core.RequirementProposal{}, false
 	}
 	names := make([]domain.RepositoryName, len(d.Repositories))
+	remotes := make([]string, len(d.Repositories))
 	for i, r := range d.Repositories {
-		names[i] = r.Name
+		names[i], remotes[i] = r.Name, r.Remote
 	}
-	return detectRequirementPattern(root, names)
+	return detectRequirementPattern(root, names, remotes)
 }
 
 func addRequirementPattern(ws string, p core.RequirementProposal, ok bool, stdout io.Writer) {

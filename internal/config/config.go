@@ -221,13 +221,17 @@ func addRepository(w *Workspace, label, url string) (domain.RepositoryName, erro
 	return n, nil
 }
 
-// checkRemote refuses a remote URL that git could read as an option, or that carries a password or token in its
-// user part. Any user part on an http(s) URL is refused, as a token alone is a credential there; SSH keeps its
+// checkRemote refuses a remote URL that git could read as an option, that has a query string or fragment, or that
+// carries a password or token in its user part. Any user part on an http(s) URL is refused, as a token alone is a credential there; SSH keeps its
 // plain user such as git@. The error never repeats the URL, so a credential is not printed.
 func checkRemote(label, url string) error {
 	u := strings.TrimSpace(url)
 	if strings.HasPrefix(u, "-") {
 		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL starts with -, which git would read as an option", label)
+	}
+	// A query can carry a token (?private_token=), and no git remote needs a query or a fragment.
+	if strings.ContainsAny(u, "?#") {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL has a query string or fragment, which can carry a token; remove it and leave authentication to git", label)
 	}
 	scheme, rest, ok := strings.Cut(u, "://")
 	if ok {

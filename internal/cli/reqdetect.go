@@ -18,12 +18,21 @@ import (
 const historySample = 1000
 
 // detectRequirementPattern samples default-branch commit subjects and merged pull request titles
-// of the clones under root and proposes a requirements.pattern. Missing clones and unavailable
-// GitHub access are skipped: detection is advice, never a reason to fail.
-func detectRequirementPattern(root string, repos []domain.RepositoryName) (core.RequirementProposal, bool) {
+// of the clones under root and proposes a requirements.pattern. remotes[i] is the remote URL of
+// repos[i]; its clone is found by origin. Missing clones and unavailable GitHub access are
+// skipped: detection is advice, never a reason to fail.
+func detectRequirementPattern(root string, repos []domain.RepositoryName, remotes []string) (core.RequirementProposal, bool) {
 	var msgs []string
-	for _, name := range repos {
-		view, err := gitrepo.Open(filepath.Join(root, name.Folder()), name, nil)
+	clones := clonesByOrigin(root)
+	for i, name := range repos {
+		if i >= len(remotes) {
+			continue
+		}
+		dir, ok := clones[domain.RemoteIdentity(remotes[i])]
+		if !ok {
+			continue
+		}
+		view, err := gitrepo.Open(dir, name, nil)
 		if err != nil {
 			continue
 		}

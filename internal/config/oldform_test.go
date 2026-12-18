@@ -84,3 +84,10 @@ func TestTheOldFormHintNeverEchoesCredentials(t *testing.T) {
 		t.Errorf("Load(old form with a credentialed remote) = %v, want a credentials error without the secret", err)
 	}
 }
+
+func TestTheOldFormHintNeverEchoesAQueryToken(t *testing.T) {
+	_, err := load(t, "repositories:\n  - https://gitlab.com/acme/orders.git?private_token=hunter2pass\n")
+	if err == nil || strings.Contains(err.Error(), "hunter2pass") || !strings.Contains(err.Error(), "query string or fragment") {
+		t.Errorf("Load(old form with a query token) = %v, want a query error without the secret", err)
+	}
+}

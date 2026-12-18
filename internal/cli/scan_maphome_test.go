@@ -283,3 +283,21 @@ func TestScanLinksRequirementsThroughTheTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrichRefusesAnInRepositoryMapWhoseHostIsNotACoreRepository(t *testing.T) {
+	setupHome(t)
+	root := t.TempDir()
+	repo := filepath.Join(root, "orders")
+	git(t, root, "init", "-q", "-b", "main", repo)
+	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+	ws := filepath.Join(repo, ".atlas")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/other.git"))
+	write(t, filepath.Join(ws, "map.json"), "{}")
+
+	for _, args := range [][]string{{"enrich"}, {"enrich", "claim"}, {"enrich", "pending"}} {
+		code, _, errOut := runCLI(append([]string{"-C", ws}, args...), "")
+		if code != 1 || !strings.Contains(errOut, "github.com/acme/orders") || !strings.Contains(errOut, "not a Core Repository") {
+			t.Errorf("atlas %s on a mis-hosted In-Repository Map: exit %d, want 1 naming the host:\n%s", strings.Join(args, " "), code, errOut)
+		}
+	}
+}

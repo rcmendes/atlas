@@ -153,6 +153,24 @@ func cloneMissing(command, root string, urls []string, log *slog.Logger) error {
 	return nil
 }
 
+// clonesByOrigin maps the origin identity (domain.RemoteIdentity) of each clone directly under root to its folder
+// path. As in scan, the first clone in folder order wins. This is the one way Atlas finds a Core Repository's clone:
+// by origin, never by folder name. An unreadable root gives an empty map.
+func clonesByOrigin(root string) map[string]string {
+	dirs := map[string]string{}
+	clones, err := listClones(root)
+	if err != nil {
+		return dirs
+	}
+	for _, c := range clones {
+		id := domain.RemoteIdentity(c.Origin)
+		if _, taken := dirs[id]; c.Origin != "" && !taken {
+			dirs[id] = filepath.Join(root, c.Folder)
+		}
+	}
+	return dirs
+}
+
 // listClones returns the git clones directly under root, in folder order, each with its origin remote ("" when
 // it has none).
 func listClones(root string) ([]scan.Clone, error) {

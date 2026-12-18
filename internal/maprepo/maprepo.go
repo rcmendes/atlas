@@ -186,21 +186,21 @@ func TopLevel(dir string) string {
 	return filepath.Clean(out)
 }
 
-// Sync clones url into dir, or fast-forwards an existing clone. shortcut: whole-repository
-// clone; use a sparse checkout when a Map repository gets heavy.
+// Sync clones url into dir, or fast-forwards an existing clone, with git limited and non-interactive as in Clone.
+// shortcut: whole-repository clone; use a sparse checkout when a Map repository gets heavy.
 func Sync(url, dir string) error {
 	if IsRepo(dir) {
-		_, err := git(dir, "pull", "-q", "--ff-only")
-		return err
+		cmd := exec.Command("git", "-C", dir, "pull", "-q", "--ff-only")
+		cmd.Env = GitEnv(dir)
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("git pull failed (%v); run git pull in %s to see why", err, dir)
+		}
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	out, err := exec.Command("git", "clone", "-q", url, dir).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return Clone(url, dir)
 }
 
 // Clone clones the Repository at url into dir, which must not exist. url comes from a shared workspace.yaml, so
@@ -208,10 +208,43 @@ func Sync(url, dir string) error {
 // allows), and `--` keeps url from being read as an option. Authentication is left to git's own configuration.
 func Clone(url, dir string) error {
 	cmd := exec.Command("git", "clone", "-q", "--", url, dir)
-	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
+	cmd.Env = GitEnv("")
+	// git's own message can carry the URL with its credentials or a token in its query, so only the exit status is
+	// kept, as sync does for fetch.
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git clone failed (%v); run git clone yourself to see why", err)
 	}
 	return nil
+}
+
+// GitEnv is the environment of a git process that may reach a remote, run in the repository dir ("" for none). git
+// may use only the https, ssh and file transports, whatever git's own config allows. When no one can answer a prompt
+// (stdin is not a terminal, or CI is set), git never waits on one: GIT_TERMINAL_PROMPT=0 stops credential prompts,
+// and ssh runs with BatchMode=yes, so a remote that needs credentials git cannot find fails at once. At a terminal
+// outside CI git keeps its prompts. An ssh the user chose (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand) is kept as is.
+func GitEnv(dir string) []string {
+	env := append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file")
+	if StdinIsTerminal() && os.Getenv("CI") == "" {
+		return env
+	}
+	env = append(env, "GIT_TERMINAL_PROMPT=0")
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return env
+	}
+	args := []string{"config", "--get", "core.sshCommand"}
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	// Exit 1 means core.sshCommand is unset; any other failure also leaves it to the default ssh.
+	if out, err := exec.Command("git", args...).Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+}
+
+// StdinIsTerminal reports whether stdin is a terminal, where someone can answer git's prompts. It is a variable so
+// tests can choose the answer.
+var StdinIsTerminal = func() bool {
+	st, err := os.Stdin.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }

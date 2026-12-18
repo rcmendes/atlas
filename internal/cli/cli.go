@@ -331,6 +331,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
+		// enrich reads workspace.yaml with config.Load; this refuses an In-Repository Map with a foreign host first.
+		if _, err := loadWorkspace(wsAbs); err != nil {
+			return err
+		}
 		switch sub {
 		case "claim":
 			claimOpts := agent.options()
