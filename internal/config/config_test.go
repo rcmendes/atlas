@@ -269,14 +269,11 @@ func inRepositoryMap(t *testing.T, origin, yaml string) string {
 	return ws
 }
 
-func TestInRepositoryMapHostMustBeACoreRepository(t *testing.T) {
+// The loader reads workspace.yaml only; whether an In-Repository Map's host is a Core Repository is checked by
+// the caller that resolves the scan root.
+func TestLoadDoesNotCheckTheInRepositoryMapHost(t *testing.T) {
 	ws := inRepositoryMap(t, "git@github.com:acme/platform.git", profileWith("git@github.com:acme/orders.git"))
-	_, err := config.Load(ws)
-	if err == nil || !strings.Contains(err.Error(), "acme/platform") || !strings.Contains(err.Error(), "Core Repository") {
-		t.Fatalf("Load(%s) error = %v, want a refusal naming the host Repository acme/platform", ws, err)
-	}
-	ws = inRepositoryMap(t, "https://github.com/acme/platform", profileWith("git@github.com:acme/platform.git"))
 	if _, err := config.Load(ws); err != nil {
-		t.Fatalf("Load(%s) with the host listed as core: error = %v, want none", ws, err)
+		t.Fatalf("Load(%s) error = %v, want none", ws, err)
 	}
 }

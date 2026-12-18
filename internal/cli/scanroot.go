@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/config"
@@ -14,7 +13,7 @@ import (
 
 // inferScanRoot finds the parent folder of the Repository that hosts an in-Repository Map.
 // The host is identified by its origin remote because that remote is what workspace.yaml
-// entries and Unit keys are made from.
+// entries and Unit keys are made from, so a host that is not a Core Repository is refused.
 func inferScanRoot(ws string) (string, error) {
 	cfg, err := config.Load(ws)
 	if err != nil {
@@ -32,21 +31,13 @@ func inferScanRoot(ws string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot infer --root: %s", err)
 	}
-	if !slices.Contains(cfg.Repositories, name) {
-		return "", fmt.Errorf("cannot infer --root: %s is %s by its origin remote, but workspace.yaml does not list that Repository; add its remote to repositories or pass --root <dir>", top, name)
-	}
 	originID := remoteIdentity(remote)
-	matchesOrigin := false
 	for i, candidate := range cfg.Repositories {
 		if candidate == name && i < len(cfg.RemoteURLs) && remoteIdentity(cfg.RemoteURLs[i]) == originID {
-			matchesOrigin = true
-			break
+			return filepath.Dir(top), nil
 		}
 	}
-	if !matchesOrigin {
-		return "", fmt.Errorf("cannot infer --root: workspace.yaml lists %s, but its remote does not match origin %s; correct the repositories entry or pass --root <dir>", name, remote)
-	}
-	return filepath.Dir(top), nil
+	return "", fmt.Errorf("invalid workspace.yaml: the In-Repository Map's host Repository %s is not a Core Repository of any Workspace profile; add its remote under a profile's core", originID)
 }
 
 // remoteIdentity canonicalises a git remote enough to compare the same repository across
