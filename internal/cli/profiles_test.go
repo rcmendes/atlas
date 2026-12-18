@@ -160,3 +160,55 @@ func TestProfilesWithNoCoreRepositoriesAreRefused(t *testing.T) {
 		t.Fatalf("atlas repos = %d, %s; want a refusal", code, errOut)
 	}
 }
+
+func TestScanRecordsTheWorkspaceProfilesThatListEachRepository(t *testing.T) {
+	root, ws, _ := fixture(t)
+	bill := filepath.Join(root, "billing")
+	git(t, root, "init", "-q", "-b", "main", bill)
+	write(t, filepath.Join(bill, "Cargo.toml"), "[package]\nname = \"billing-client\"\n")
+	git(t, bill, "add", ".")
+	git(t, bill, "commit", "-q", "-m", "init")
+	membership := func() map[string][]string {
+		t.Helper()
+		if code, errOut := atlas(root, ws); code != 0 || !cleanRun(errOut) {
+			t.Fatalf("atlas scan = %d, %s", code, errOut)
+		}
+		raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Repositories []struct {
+				Name     string
+				Profiles []string
+			}
+		}
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]string{}
+		for _, r := range m.Repositories {
+			got[r.Name] = r.Profiles
+		}
+		return got
+	}
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n"+
+		"  - name: payments\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n"+
+		"  - name: platform\n    core:\n      - url: git@github.com:acme/orders.git\n")
+	got := membership()
+	if !slices.Equal(got["acme/orders"], []string{"payments", "platform"}) || !slices.Equal(got["acme/billing"], []string{"payments"}) {
+		t.Fatalf("map.json profiles by Repository = %v, want acme/orders in payments and platform, acme/billing in payments", got)
+	}
+	page, err := os.ReadFile(filepath.Join(ws, "repositories", "acme__orders.md"))
+	if err != nil || !strings.Contains(string(page), "- Workspace profiles: payments, platform\n") {
+		t.Fatalf("repositories/acme__orders.md = %q, %v; want a Workspace profiles line naming payments and platform", page, err)
+	}
+
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n"+
+		"  - name: payments\n    core:\n      - url: git@github.com:acme/billing.git\n"+
+		"  - name: platform\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n")
+	got = membership()
+	if !slices.Equal(got["acme/orders"], []string{"platform"}) || !slices.Equal(got["acme/billing"], []string{"payments", "platform"}) {
+		t.Fatalf("map.json profiles by Repository after editing the profiles = %v, want acme/orders in platform, acme/billing in payments and platform", got)
+	}
+}
