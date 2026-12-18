@@ -26,6 +26,7 @@ func TestHelpPrintsTheCommandsUsageAndFlagsAndExitsZero(t *testing.T) {
 		{[]string{"publish", "-h"}, []string{"atlas publish [<workspace>]", "-github", "-yes"}},
 		{[]string{"install", "--help"}, []string{"atlas install", "-harness"}},
 		{[]string{"repos", "-h"}, []string{"atlas repos [<workspace>]"}},
+		{[]string{"sync", "-h"}, []string{"atlas sync [<workspace>]", "-root", "-profile"}},
 		{[]string{"enrich", "-h"}, []string{"atlas enrich [<workspace>]", "-all", "-unit"}},
 		{[]string{"enrich", "run", "-h"}, []string{"atlas enrich [<workspace>]", "-all", "-unit"}},
 		{[]string{"enrich", "apply", "--help"}, []string{"atlas enrich apply <unit> [<workspace>]"}},

@@ -62,6 +62,10 @@ atlas scan [<workspace>] [--root <dir>]           # scan the clones and write th
                                                   # in a dedicated Map repository
 atlas clone [<workspace>] [--root <dir>] [--profile <name>]
                                                   # clone the missing Core Repositories; --root records the clone folder
+atlas sync [<workspace>] [--root <dir>] [--profile <name>]
+                                                  # clone the missing ones, then fast-forward each clone's current
+                                                  # branch; a clone with uncommitted changes, a detached HEAD, a
+                                                  # diverged branch or no upstream is skipped and named
 atlas repos [<workspace>] [--profile <name>]      # list the Workspace's Repository remote URLs, or one profile's (for CI)
 atlas enrich [<workspace>] [--all] [--unit <key>]... # headless API-mode Enrichment
 atlas enrich pending|apply ...                    # Agent mode, driven by /atlas-enrich
