@@ -51,7 +51,7 @@
   // when the first snapshot arrives; filter values wait for that snapshot too, since the selects fill from it.
   const list = (v) => (v ? v.split(',').filter(Boolean) : []);
   const pick = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
-  const urlFilters = { 'f-kind': hashParams.get('kind') || '', 'f-repo': hashParams.get('repo') || '', 'f-domain': hashParams.get('domain') || '', 'f-profile': hashParams.get('profile') || '' };
+  const urlFilters = { 'f-kind': hashParams.get('kind') || '', 'f-repo': hashParams.get('repo') || '', 'f-domain': hashParams.get('domain') || '', 'f-profile': hashParams.get('profile') || '', 'f-wsprofile': hashParams.get('wsprofile') || '' };
   state.view = pick(hashParams.get('view'), ['graph', 'index'], 'graph');
   state.placed = new Set(list(hashParams.get('placed')));
   state.expanded = new Set(list(hashParams.get('expanded')));
@@ -86,7 +86,7 @@
     if (state.followDir !== 'both') p.set('dir', state.followDir);
     if (state.revealDepth !== 1) p.set('depth', String(state.revealDepth));
     if (state.theme) p.set('theme', state.theme);
-    for (const [name, id] of [['kind', 'f-kind'], ['repo', 'f-repo'], ['domain', 'f-domain'], ['profile', 'f-profile']]) if ($(id).value) p.set(name, $(id).value);
+    for (const [name, id] of [['kind', 'f-kind'], ['repo', 'f-repo'], ['domain', 'f-domain'], ['profile', 'f-profile'], ['wsprofile', 'f-wsprofile']]) if ($(id).value) p.set(name, $(id).value);
     const on = Object.keys(state.edgeOn).filter((id) => state.edgeOn[id]);
     if (on.join() !== Object.keys(state.edgeOn).filter((id) => EDGES_ON.includes(id)).join()) p.set('edges', on.join(','));
     const frag = p.toString();
@@ -187,7 +187,9 @@
       if (dir !== 'users') for (const k of follow(key, depth, providers)) out.add(k);
       return out;
     };
-    return { ws: body.workspace || {}, units, byKey, impact, callers, within, repos: m.repositories || [] };
+    // profilesOf names the Workspace profiles that list each Repository.
+    const profilesOf = new Map((m.repositories || []).map((r) => [r.name, r.profiles || []]));
+    return { ws: body.workspace || {}, units, byKey, impact, callers, within, repos: m.repositories || [], profilesOf };
   }
   const profileState = (u) => (!u.profile ? 'missing' : u.profile.stale ? 'stale' : 'current');
   // A Unit's Domains are its own plus those of its Components, as INDEX.md lists them.
@@ -199,11 +201,14 @@
     const p = u.profile || {};
     return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
   };
-  // passesFilters is the kind, repository, domain and profile selects; the search box is handled by the caller.
+  // inWsProfile says whether a Workspace profile lists the Unit's Repository.
+  const inWsProfile = (u, name) => (state.snap.profilesOf.get(u.repository) || []).includes(name);
+  // passesFilters is the kind, repository, domain, Workspace profile and Unit profile selects; the search box is handled by the caller.
   function passesFilters(u) {
     if ($('f-kind').value && u.kind !== $('f-kind').value) return false;
     if ($('f-repo').value && u.repository !== $('f-repo').value) return false;
     if ($('f-domain').value && !domainsOf(u).includes($('f-domain').value)) return false;
+    if ($('f-wsprofile').value && !inWsProfile(u, $('f-wsprofile').value)) return false;
     return !$('f-profile').value || profileState(u) === $('f-profile').value;
   }
 
@@ -283,6 +288,7 @@
       fillSelect($('f-kind'), 'Any kind', s.units.map((u) => u.kind));
       fillSelect($('f-repo'), 'Any repository', s.units.map((u) => u.repository));
       fillSelect($('f-domain'), 'Any domain', s.units.flatMap(domainsOf));
+      fillSelect($('f-wsprofile'), 'Any Workspace profile', s.repos.flatMap((r) => r.profiles || []));
       applyUrlState(s);
     }
     applyTheme();
@@ -589,7 +595,7 @@
   $('tab-graph').addEventListener('click', () => { state.view = 'graph'; state.layoutKey = ''; render(); });
   $('tab-index').addEventListener('click', () => { state.view = 'index'; render(); });
   $('q').addEventListener('keydown', (e) => { const first = e.key === 'Enter' && state.view === 'graph' ? searchResults()[0] : null; if (first) place(first.key); });
-  for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
+  for (const id of ['q', 'f-kind', 'f-repo', 'f-domain', 'f-profile', 'f-wsprofile']) $(id).addEventListener('input', () => { state.layoutKey = ''; render(); });
   $('theme').addEventListener('input', () => { state.theme = $('theme').value; state.layoutKey = ''; render(); });
   $('impact-chip').addEventListener('click', () => { state.impactOf = null; state.layoutKey = ''; render(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) { state.selected = null; render(); } });
