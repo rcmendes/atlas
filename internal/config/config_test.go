@@ -193,3 +193,42 @@ func TestGraphQLPluginConventionRuleEscapingTheRepositoryIsAConfigurationError(t
 		}
 	}
 }
+
+func profileWith(url string) string {
+	return "profiles:\n  - name: main\n    core:\n      - url: \"" + url + "\"\n"
+}
+
+func TestRemoteURLStartingWithADashIsRefused(t *testing.T) {
+	_, err := load(t, profileWith("--upload-pack=touch /tmp/pwned/x"))
+	if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "starts with -") {
+		t.Fatalf("Load(dash URL) error = %v, want a refusal naming profiles[0].core[0]", err)
+	}
+	_, err = load(t, "repositories:\n  - \"-oProxyCommand=x/y\"\n")
+	if err == nil || !strings.Contains(err.Error(), "repositories[0]") {
+		t.Fatalf("Load(dash URL under repositories) error = %v, want a refusal naming repositories[0]", err)
+	}
+}
+
+func TestRemoteURLCarryingCredentialsIsRefusedWithoutEchoingThem(t *testing.T) {
+	for _, u := range []string{
+		"https://alice:hunter2pass@github.com/acme/orders.git",
+		"https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/orders.git",
+		"alice:hunter2pass@github.com:acme/orders.git",
+	} {
+		_, err := load(t, profileWith(u))
+		if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "credentials") {
+			t.Fatalf("Load(%q) error = %v, want a credentials refusal naming profiles[0].core[0]", u, err)
+		}
+		if strings.Contains(err.Error(), "hunter2pass") || strings.Contains(err.Error(), "ghp_") {
+			t.Fatalf("Load(%q) error %q echoes the secret", u, err)
+		}
+	}
+}
+
+func TestRemoteURLWithAPlainSSHUserIsAccepted(t *testing.T) {
+	for _, u := range []string{"git@github.com:acme/orders.git", "ssh://git@github.com:2222/acme/orders.git", "https://github.com/acme/orders"} {
+		if _, err := load(t, profileWith(u)); err != nil {
+			t.Fatalf("Load(%q) error = %v, want none", u, err)
+		}
+	}
+}

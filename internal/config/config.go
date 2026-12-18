@@ -164,6 +164,9 @@ func Load(dir string) (Workspace, error) {
 		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
 	for i, u := range doc.Knowledge {
+		if err := checkRemote(fmt.Sprintf("knowledge[%d]", i), u); err != nil {
+			return Workspace{}, err
+		}
 		n, err := domain.RepositoryNameOfRemote(u)
 		if err != nil {
 			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
@@ -190,6 +193,9 @@ func remoteOwner(url string) domain.GitOwner {
 // listed is skipped when listedTwice is allowed, as a profile may list one another profile lists; two different
 // Repositories that share a folder under --root are refused.
 func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.RepositoryName, error) {
+	if err := checkRemote(label, url); err != nil {
+		return "", err
+	}
 	n, err := domain.RepositoryNameOfRemote(url)
 	if err != nil {
 		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
@@ -205,4 +211,25 @@ func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.Re
 	w.Repositories = append(w.Repositories, n)
 	w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(url))
 	return n, nil
+}
+
+// checkRemote refuses a remote URL that git could read as an option, or that carries a password or token in its
+// user part. The error never repeats the URL, so a credential is not printed.
+func checkRemote(label, url string) error {
+	u := strings.TrimSpace(url)
+	if strings.HasPrefix(u, "-") {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL starts with -, which git would read as an option", label)
+	}
+	if _, rest, ok := strings.Cut(u, "://"); ok {
+		u = rest
+	}
+	authority, _, _ := strings.Cut(u, "/")
+	user := ""
+	if i := strings.LastIndex(authority, "@"); i >= 0 {
+		user = authority[:i]
+	}
+	if strings.Contains(user, ":") || domain.LooksLikeSecret(url) {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL carries credentials; remove them and leave authentication to git", label)
+	}
+	return nil
 }
