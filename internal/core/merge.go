@@ -192,12 +192,12 @@ const GraphQLSchemaKind = "graphql-schema"
 // MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
 const MessageTypeKind = "message-type"
 
-// Classifier decides Internal vs External from the Workspace's own name prefixes and Git owners, and the old
-// internal key's host-less git organisations. A git URL under an Excluded Git owner is never Internal.
+// Classifier decides Internal vs External from the Workspace's own name prefixes and Git owners. A git URL under
+// an Excluded Git owner is never Internal.
 type Classifier struct {
-	Prefixes, Orgs []string
-	Owners         []domain.GitOwner
-	Excluded       []domain.GitOwner
+	Prefixes []string
+	Owners   []domain.GitOwner
+	Excluded []domain.GitOwner
 }
 
 // Internal reports whether d is a path dependency, starts with an own prefix, or has a git URL under an own Git owner,
@@ -227,20 +227,15 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 					return true
 				}
 			}
-			for _, o := range c.Orgs {
-				// shortcut: internal.git_orgs names carry no host, so each is read on the dependency's own host; profiles bring full Git owners.
-				if domain.GitOwner(owner.Host() + "/" + o).Covers(owner) {
-					return true
-				}
-			}
 		}
 	}
 	return false
 }
 
 // InternalName reports whether a free-form name (an env var or host label) plausibly references an Internal
-// service: normalised to lower-case hyphenated form, it carries an internal prefix or git-organisation token,
-// so ACME_BILLING_URL reads as acme-billing-url while STRIPE_API_URL stays External.
+// service: normalised to lower-case hyphenated form, it carries an internal prefix or the first namespace segment
+// of an own Git owner (github.com/acme and gitlab.com/acme/platform both give acme), so ACME_BILLING_URL reads as
+// acme-billing-url while STRIPE_API_URL stays External.
 func (c Classifier) InternalName(name string) bool {
 	n := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 	for _, p := range c.Prefixes {
@@ -248,8 +243,10 @@ func (c Classifier) InternalName(name string) bool {
 			return true
 		}
 	}
-	for _, o := range c.Orgs {
-		if o = strings.ToLower(o); n == o || strings.HasPrefix(n, o+"-") {
+	for _, o := range c.Owners {
+		_, ns, _ := strings.Cut(string(o), "/")
+		tok, _, _ := strings.Cut(strings.ToLower(ns), "/")
+		if n == tok || strings.HasPrefix(n, tok+"-") {
 			return true
 		}
 	}
