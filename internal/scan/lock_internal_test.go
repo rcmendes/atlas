@@ -17,6 +17,7 @@ import (
 	"github.com/rcmendes/atlas/internal/mapwriter"
 	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/runjournal"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 // A claim that lands between the scan's lease check and its journal save must not leave both running: the
@@ -24,7 +25,7 @@ import (
 func TestScanStartRacingAClaimNeverLetsBothProceed(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ws := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(testutil.ProfileYAML("git@github.com:acme/orders.git")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	unit := core.MapUnit{Key: "acme/a", DisplayName: "a", Kind: "service", Repository: "acme/orders"}
