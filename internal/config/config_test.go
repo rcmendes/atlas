@@ -215,12 +215,16 @@ func TestRemoteURLCarryingCredentialsIsRefusedWithoutEchoingThem(t *testing.T) {
 		"https://alice:hunter2pass@github.com/acme/orders.git",
 		"https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/orders.git",
 		"alice:hunter2pass@github.com:acme/orders.git",
+		"https://glpat-hunter2pass0123456789@gitlab.com/acme/orders.git",
+		"https://0123456789abcdef0123456789abcdef01234567@github.com/acme/orders.git",
+		"http://hunter2pass@git.internal/acme/orders.git",
+		"HTTPS://hunter2pass@github.com/acme/orders.git",
 	} {
 		_, err := load(t, profileWith(u))
 		if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "credentials") {
 			t.Fatalf("Load(%q) error = %v, want a credentials refusal naming profiles[0].core[0]", u, err)
 		}
-		if strings.Contains(err.Error(), "hunter2pass") || strings.Contains(err.Error(), "ghp_") {
+		if strings.Contains(err.Error(), "hunter2pass") || strings.Contains(err.Error(), "ghp_") || strings.Contains(err.Error(), "0123456789abcdef") {
 			t.Fatalf("Load(%q) error %q echoes the secret", u, err)
 		}
 	}

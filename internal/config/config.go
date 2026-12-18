@@ -217,21 +217,24 @@ func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.Re
 }
 
 // checkRemote refuses a remote URL that git could read as an option, or that carries a password or token in its
-// user part. The error never repeats the URL, so a credential is not printed.
+// user part. Any user part on an http(s) URL is refused, as a token alone is a credential there; SSH keeps its
+// plain user such as git@. The error never repeats the URL, so a credential is not printed.
 func checkRemote(label, url string) error {
 	u := strings.TrimSpace(url)
 	if strings.HasPrefix(u, "-") {
 		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL starts with -, which git would read as an option", label)
 	}
-	if _, rest, ok := strings.Cut(u, "://"); ok {
+	scheme, rest, ok := strings.Cut(u, "://")
+	if ok {
 		u = rest
 	}
+	web := ok && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http"))
 	authority, _, _ := strings.Cut(u, "/")
-	user := ""
-	if i := strings.LastIndex(authority, "@"); i >= 0 {
-		user = authority[:i]
+	i := strings.LastIndex(authority, "@")
+	if i < 0 {
+		return nil
 	}
-	if strings.Contains(user, ":") || domain.LooksLikeSecret(user) {
+	if user := authority[:i]; web || strings.Contains(user, ":") || domain.LooksLikeSecret(user) {
 		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL carries credentials; remove them and leave authentication to git", label)
 	}
 	return nil
