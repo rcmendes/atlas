@@ -724,7 +724,7 @@ func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
 		git(t, dir, "commit", "-q", "-m", "init")
 	}
 	mk("orders", map[string]string{
-		"go.mod":  "module github.com/acme/orders\n\nrequire (\n\tgithub.com/acme/billing v1.2.0\n\tgithub.com/acme/shared v0.3.0\n\tgithub.com/acme/ghost v0.1.0\n\tgithub.com/spf13/cobra v1.8.0\n)\n\nreplace github.com/acme/shared => ../shared\n",
+		"go.mod":  "module github.com/acme/orders\n\nrequire (\n\tgithub.com/acme/billing v1.2.0\n\tgithub.com/acme/shared v0.3.0\n\tgithub.com/acme/ghost v0.1.0\n\tgithub.com/acme-labs/x v1.0.0\n\tgithub.com/spf13/cobra v1.8.0\n)\n\nreplace github.com/acme/shared => ../shared\n",
 		"main.go": "package main\n\nfunc main() {}\n",
 	})
 	mk("billing", map[string]string{"go.mod": "module github.com/acme/billing\n"})
@@ -749,7 +749,7 @@ func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
 	if o.Key != "acme/orders" || o.Kind != "Tool" ||
 		len(o.DependsOn) != 2 || o.DependsOn[0].To != "acme/billing" || o.DependsOn[0].Pin != "v1.2.0" ||
 		o.DependsOn[1].To != "acme/shared" || o.DependsOn[1].Pin != "v0.3.0" ||
-		len(o.ExternalLibraries) != 1 || o.ExternalLibraries[0].Name != "github.com/spf13/cobra" ||
+		len(o.ExternalLibraries) != 2 || o.ExternalLibraries[0].Name != "github.com/acme-labs/x" || o.ExternalLibraries[1].Name != "github.com/spf13/cobra" ||
 		len(o.UnresolvedUses) != 1 || o.UnresolvedUses[0].Name != "github.com/acme/ghost" {
 		t.Fatalf("%+v", o)
 	}

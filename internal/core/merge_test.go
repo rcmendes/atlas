@@ -23,6 +23,8 @@ func TestInternalIsDecidedByPrefixOrGitOrg(t *testing.T) {
 		{domain.Dependency{Name: "billing", Kind: domain.GitDependency, GitURL: "git@github.com:acme/billing.git"}, true},
 		{domain.Dependency{Name: "serde", Kind: domain.GitDependency, GitURL: "https://github.com/serde-rs/serde"}, false},
 		{domain.Dependency{Name: "acmeish", Kind: domain.GitDependency, GitURL: "https://github.com/acmeish/x"}, false},
+		{domain.Dependency{Name: "x", Kind: domain.GitDependency, GitURL: "https://github.com/acme-labs/x"}, false},
+		{domain.Dependency{Name: "x", Kind: domain.GitDependency, GitURL: "https://gitlab.com/acme/platform/x.git"}, true},
 		{domain.Dependency{Name: "serde", Kind: domain.RegistryDependency}, false},
 	} {
 		if got := c.Internal(tc.d); got != tc.want {
