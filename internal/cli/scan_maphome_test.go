@@ -294,8 +294,10 @@ func TestEnrichRefusesAnInRepositoryMapWhoseHostIsNotACoreRepository(t *testing.
 	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/other.git"))
 	write(t, filepath.Join(ws, "map.json"), "{}")
 
-	code, _, errOut := runCLI([]string{"-C", ws, "enrich"}, "")
-	if code != 1 || !strings.Contains(errOut, "github.com/acme/orders") || !strings.Contains(errOut, "not a Core Repository") {
-		t.Fatalf("atlas enrich on a mis-hosted In-Repository Map: exit %d, want 1 naming the host:\n%s", code, errOut)
+	for _, args := range [][]string{{"enrich"}, {"enrich", "claim"}, {"enrich", "pending"}} {
+		code, _, errOut := runCLI(append([]string{"-C", ws}, args...), "")
+		if code != 1 || !strings.Contains(errOut, "github.com/acme/orders") || !strings.Contains(errOut, "not a Core Repository") {
+			t.Errorf("atlas %s on a mis-hosted In-Repository Map: exit %d, want 1 naming the host:\n%s", strings.Join(args, " "), code, errOut)
+		}
 	}
 }
