@@ -65,6 +65,9 @@ func writeLayout(dir string, repos []Repository, units []core.MapUnit) error {
 	for _, r := range repos {
 		var b strings.Builder
 		fmt.Fprintf(&b, "# %s\n\n- Default branch: %s\n- Last scanned SHA: %s\n", r.Name, r.DefaultBranch, r.SHA)
+		if len(r.Profiles) > 0 {
+			fmt.Fprintf(&b, "- Workspace profiles: %s\n", strings.Join(r.Profiles, ", "))
+		}
 		owners := map[string]bool{}
 		var held []core.MapUnit
 		for _, u := range units {

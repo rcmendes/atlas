@@ -10,6 +10,9 @@ type Repository struct {
 	// WebBase is the https URL of the Repository on its host, with no credentials; empty when the host gives no links.
 	WebBase   string `json:"webBase,omitempty"`
 	Knowledge bool   `json:"knowledge,omitempty"`
+	// Profiles names the Workspace profiles whose Core Repositories include this one, in workspace.yaml order;
+	// recomputed on every scan.
+	Profiles []string `json:"profiles,omitempty"`
 	// Docs are the Repository's own AGENTS.md and README files at its root, linked from its page.
 	Docs []string `json:"docs,omitempty"`
 	// DocHashes are the git blob hashes of Docs at the scanned commit, never their content; they reveal Docs drift.
