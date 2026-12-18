@@ -171,8 +171,8 @@ func proceedAnswer(stdin io.Reader, stdout io.Writer) bool {
 
 // printPlanTail prints the plan lines a folder of clones and one Repository share.
 func printPlanTail(stdout io.Writer, d bootstrap.Discovery, pattern core.RequirementProposal, hasPattern bool, found []string) {
-	if len(d.InternalOrgs) != 0 {
-		fmt.Fprintf(stdout, "  Internal orgs: %s\n", strings.Join(d.InternalOrgs, ", "))
+	if len(d.Owners) != 0 {
+		fmt.Fprintf(stdout, "  Git owners: %s\n", joinOwners(d))
 	}
 	if hasPattern {
 		fmt.Fprintf(stdout, "  Detected %s\n", describeProposal(pattern))

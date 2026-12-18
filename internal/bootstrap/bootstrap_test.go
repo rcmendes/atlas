@@ -57,10 +57,9 @@ func TestRenderLeavesOptionalBlocksAsComments(t *testing.T) {
 	}
 }
 
-func TestMergeProposesInternalAndKnowledgeOnlyWhenAbsent(t *testing.T) {
+func TestMergeOfTheOldFormProposesKnowledgeOnlyWhenAbsent(t *testing.T) {
 	d := Discovery{
 		Repositories: []Repository{{Remote: "git@github.com:acme/docs.git", Name: "acme/docs"}},
-		InternalOrgs: []string{"acme"},
 		Knowledge:    []KnowledgeCandidate{{Remote: "git@github.com:acme/docs.git"}},
 	}
 	bare := "repositories:\n- git@github.com:acme/docs.git" // no trailing newline, unindented items
@@ -68,7 +67,7 @@ func TestMergeProposesInternalAndKnowledgeOnlyWhenAbsent(t *testing.T) {
 	if err != nil || len(missing) != 0 {
 		t.Fatal(err, missing)
 	}
-	if !strings.HasPrefix(string(got), bare+"\n\ninternal:\n  git_orgs: [acme]\n") || !strings.Contains(string(got), "knowledge:\n  - git@github.com:acme/docs.git\n") {
+	if !strings.HasPrefix(string(got), bare+"\n\n") || strings.Contains(string(got), "internal:") || !strings.Contains(string(got), "knowledge:\n  - git@github.com:acme/docs.git\n") {
 		t.Errorf("absent keys not proposed:\n%s", got)
 	}
 
