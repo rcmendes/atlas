@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 func mavenPom(artifact, packaging, body string) string {
@@ -93,7 +95,8 @@ func TestScanPromotedMavenModuleIsNotAlsoAComponentOfItsOldUnit(t *testing.T) {
 	write(t, filepath.Join(hub, "docs/product/areas/client/spec.md"), "# Client\n")
 	git(t, hub, "add", ".")
 	git(t, hub, "commit", "-q", "-m", "areas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), cli.WorkspaceProfile{Core: []string{"git@github.com:acme/shop.git", "git@github.com:acme/orders.git", "git@github.com:acme/hub.git"},
+		Knowledge: []string{"git@github.com:acme/hub.git"}}.YAML())
 
 	if code, out, errOut := scanCLI(root, ws); code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -138,7 +141,7 @@ func TestScanRecordsMavenExternalLibrariesPerArtifactOnTheDeclaringUnit(t *testi
 	write(t, filepath.Join(repo, "worker/pom.xml"), mavenPom("shop-worker", "jar", "<dependencies>"+lib("web", "5.1")+"</dependencies>"+boot))
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "shop")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/shop.git"))
 
 	run := func() string {
 		if code, out, errOut := scanCLI(root, ws); code != 0 {

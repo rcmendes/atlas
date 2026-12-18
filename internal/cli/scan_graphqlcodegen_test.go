@@ -32,7 +32,7 @@ func TestScanOfGraphQLCodegenFixtureShowsACallWithItsInterfaceAndAnUnresolvedUse
 	summaryClone(t, root, "orders", map[string]string{"Cargo.toml": "[package]\nname = \"orders\"\n", "Dockerfile": "FROM scratch\n",
 		"src/main/resources/schema.graphqls": "type Query { a: Int }\n"})
 	summaryClone(t, root, "web", map[string]string{"pom.xml": codegenFixturePom, "Dockerfile": "FROM scratch\n"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/web.git\n")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/web.git"))
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {
 		t.Fatalf("scan exit %d:\n%s", code, errb.String())
