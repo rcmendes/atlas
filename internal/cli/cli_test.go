@@ -279,6 +279,33 @@ func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	}
 }
 
+func TestScanRefusesAnUnsafeOrAmbiguousWorkspaceYaml(t *testing.T) {
+	profile := func(name, url string) string {
+		return "  - name: " + name + "\n    core:\n      - url: \"" + url + "\"\n"
+	}
+	for _, tc := range []struct{ name, yaml, want, secret string }{
+		{"remote URL starting with a dash", "profiles:\n" + profile("main", "--upload-pack=touch /tmp/pwned"), "starts with -", ""},
+		{"password in the user part", "profiles:\n" + profile("main", "https://alice:hunter2pass@github.com/acme/orders.git"), "carries credentials", "hunter2pass"},
+		{"token as the user", "profiles:\n" + profile("main", "https://glpat-hunter2pass01234567@gitlab.com/acme/orders.git"), "carries credentials", "glpat-"},
+		{"duplicate profile name", "profiles:\n" + profile("payments", "git@github.com:acme/orders.git") + profile("payments", "git@github.com:acme/hub.git"), `"payments" is used twice`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, ws, _ := fixture(t)
+			write(t, filepath.Join(ws, "workspace.yaml"), tc.yaml)
+			code, errOut := atlas(root, ws)
+			if code != 1 || !strings.Contains(errOut, "invalid workspace.yaml") {
+				t.Fatalf("exit %d, want 1 with an invalid workspace.yaml error:\n%s", code, errOut)
+			}
+			if !strings.Contains(errOut, tc.want) {
+				t.Errorf("stderr lacks %q:\n%s", tc.want, errOut)
+			}
+			if tc.secret != "" && strings.Contains(errOut, tc.secret) {
+				t.Errorf("stderr echoes the credential %q:\n%s", tc.secret, errOut)
+			}
+		})
+	}
+}
+
 func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
 	_, ws, _ := fixture(t)
 	write(t, filepath.Join(ws, "workspace.yaml"),
