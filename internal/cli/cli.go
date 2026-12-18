@@ -71,6 +71,7 @@ var (
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
 		"       atlas repos [<workspace>] [--profile <name>]\n" +
+		"       atlas clone [<workspace>] [--root <dir>] [--profile <name>]\n" +
 		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>] [--resume | --fresh]\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich claim [<workspace>] [--lease <duration>] [--all] [--unit <key>]... [--retry-failed]\n" +
@@ -97,6 +98,7 @@ a Map folder, a clone of one of its Repositories, or its folder of clones.
   atlas scan           scan the Workspace's clones and write the Map
   atlas enrich         write Unit profiles with the Anthropic API (agents use /atlas-enrich)
   atlas install        install or refresh the atlas skill in Claude Code, Codex or Devin
+  atlas clone          clone the Core Repositories missing from this machine's clone folder
   atlas repos          list the Workspace's Repository remote URLs, or one profile's (for CI)
   atlas view           open the read-only Map view in the browser (until Ctrl-C)
   atlas benchmark      measure Discovery quality on past Requirements
@@ -263,6 +265,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			renderScanSummary(stderr, summary)
 		}
 		return nil
+	case len(args) > 0 && args[0] == "clone":
+		return clone(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "repos":
 		var profile string
 		fs, wsAbs, err := parseFlags("repos", args[1:], func(fs *flag.FlagSet) {

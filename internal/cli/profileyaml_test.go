@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// WorkspaceProfile is the one `default` Workspace profile a fixture's workspace.yaml lists.
+// WorkspaceProfile is one Workspace profile a fixture's workspace.yaml lists, named `default` unless Name says.
 type WorkspaceProfile struct {
+	Name      string
 	Core      []string // core Repository URLs, in order
 	Knowledge []string // core URLs flagged `knowledge: true`
 	Owners    []string
@@ -16,9 +17,20 @@ type WorkspaceProfile struct {
 }
 
 // YAML renders the profile block; append settings such as enrichment or conventions after it.
-func (p WorkspaceProfile) YAML() string {
+func (p WorkspaceProfile) YAML() string { return profilesYAML(p) }
+
+// profilesYAML renders workspace.yaml's profiles block with each profile, in order.
+func profilesYAML(ps ...WorkspaceProfile) string {
 	var b strings.Builder
-	b.WriteString("profiles:\n  - name: default\n")
+	b.WriteString("profiles:\n")
+	for _, p := range ps {
+		p.entry(&b)
+	}
+	return b.String()
+}
+
+func (p WorkspaceProfile) entry(b *strings.Builder) {
+	b.WriteString("  - name: " + firstNonEmpty(p.Name, "default") + "\n")
 	if len(p.Core) == 0 {
 		b.WriteString("    core: []\n")
 	} else {
@@ -43,14 +55,16 @@ func (p WorkspaceProfile) YAML() string {
 		}
 		b.WriteString("    " + list.key + ": [" + strings.Join(quoted, ", ") + "]\n")
 	}
-	return b.String()
 }
 
 // profileYAML renders a `default` profile listing these core URLs.
 func profileYAML(core ...string) string { return WorkspaceProfile{Core: core}.YAML() }
 
-// ProfileYAML exports profileYAML to package cli_test.
-var ProfileYAML = profileYAML
+// ProfileYAML and ProfilesYAML export profileYAML and profilesYAML to package cli_test.
+var (
+	ProfileYAML  = profileYAML
+	ProfilesYAML = profilesYAML
+)
 
 func TestProfileYAMLRendersTheDefaultWorkspaceProfile(t *testing.T) {
 	for _, tc := range []struct {
@@ -69,6 +83,8 @@ func TestProfileYAMLRendersTheDefaultWorkspaceProfile(t *testing.T) {
 		}.YAML(),
 			"profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/api.git\n      - url: git@github.com:acme/hub.git\n        knowledge: true\n" +
 				"    owners: [\"github.com/acme\"]\n    prefixes: [\"@acme/\", \"acme-\"]\n"},
+		{"two named profiles", profilesYAML(WorkspaceProfile{Name: "payments", Core: []string{"git@github.com:acme/api.git"}}, WorkspaceProfile{Name: "web"}),
+			"profiles:\n  - name: payments\n    core:\n      - url: git@github.com:acme/api.git\n  - name: web\n    core: []\n"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, tc.got, tc.want)
