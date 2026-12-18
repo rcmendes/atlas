@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -246,5 +247,36 @@ func TestZeroProfilesIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "profiles") || !strings.Contains(err.Error(), "at least one Workspace profile") {
 			t.Fatalf("Load(%q) error = %v, want a refusal asking for at least one Workspace profile", y, err)
 		}
+	}
+}
+
+// inRepositoryMap makes a git Repository with the given origin and writes yaml to its .atlas/workspace.yaml.
+func inRepositoryMap(t *testing.T, origin, yaml string) string {
+	t.Helper()
+	top := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", origin}} {
+		if out, err := exec.Command("git", append([]string{"-C", top}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	ws := filepath.Join(top, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+func TestInRepositoryMapHostMustBeACoreRepository(t *testing.T) {
+	ws := inRepositoryMap(t, "git@github.com:acme/platform.git", profileWith("git@github.com:acme/orders.git"))
+	_, err := config.Load(ws)
+	if err == nil || !strings.Contains(err.Error(), "acme/platform") || !strings.Contains(err.Error(), "Core Repository") {
+		t.Fatalf("Load(%s) error = %v, want a refusal naming the host Repository acme/platform", ws, err)
+	}
+	ws = inRepositoryMap(t, "https://github.com/acme/platform", profileWith("git@github.com:acme/platform.git"))
+	if _, err := config.Load(ws); err != nil {
+		t.Fatalf("Load(%s) with the host listed as core: error = %v, want none", ws, err)
 	}
 }

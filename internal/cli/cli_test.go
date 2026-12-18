@@ -271,7 +271,7 @@ func TestScanReportsWhyARepositoryCouldNotBeOpened(t *testing.T) {
 func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	root, ws, _ := fixture(t)
 	write(t, filepath.Join(ws, "workspace.yaml"), "repositories: []\n")
-	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "workspace.yaml") || !strings.Contains(err, "repositories") {
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "workspace.yaml") || !strings.Contains(err, "profiles") {
 		t.Fatal(code, err)
 	}
 	if code, err := atlas(root, t.TempDir()); code != 1 || !strings.Contains(err, "workspace.yaml") {

@@ -202,7 +202,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
 
 		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
-		if code != 1 || !strings.Contains(errOut, "does not match") {
+		if code != 1 || !strings.Contains(errOut, "gitlab.com/acme/orders") || !strings.Contains(errOut, "not a Core Repository") {
 			t.Fatalf("exit %d:\n%s", code, errOut)
 		}
 	})
@@ -218,7 +218,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}
-		for _, want := range []string{"acme/orders", "workspace.yaml does not list", "--root"} {
+		for _, want := range []string{"github.com/acme/orders", "not a Core Repository"} {
 			if !strings.Contains(errOut, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, errOut)
 			}

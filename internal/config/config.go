@@ -15,6 +15,7 @@ import (
 
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 // Workspace and Enrichment live in core so use cases can depend on them without importing this adapter.
@@ -179,7 +180,49 @@ func Load(dir string) (Workspace, error) {
 		}
 		w.Knowledge = append(w.Knowledge, n)
 	}
+	if err := checkHost(w, dir); err != nil {
+		return Workspace{}, err
+	}
 	return w, nil
+}
+
+// checkHost refuses an In-Repository Map whose host Repository is not a Core Repository, as Unit keys are made
+// from the remote names of Core Repositories. A host with no readable origin is left to the scan to report.
+func checkHost(w Workspace, dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil || filepath.Base(abs) != ".atlas" || !maprepo.IsRepo(abs) {
+		return nil
+	}
+	top := maprepo.TopLevel(abs)
+	if !sameFolder(filepath.Join(top, ".atlas"), abs) {
+		return nil
+	}
+	origin := maprepo.RemoteURL(top)
+	n, err := domain.RepositoryNameOfRemote(origin)
+	if err != nil {
+		return nil
+	}
+	for i, r := range w.Repositories {
+		if r == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(origin) {
+			return nil
+		}
+	}
+	host := string(n)
+	if o := remoteOwner(origin); o != "" {
+		host = string(o) + "/" + path.Base(host)
+	}
+	return fmt.Errorf("invalid workspace.yaml: the In-Repository Map's host Repository %s is not a Core Repository of any Workspace profile; add its remote under a profile's core", host)
+}
+
+// sameFolder compares two folders after resolving symlinks, as git reports /private/var for /var on macOS.
+func sameFolder(a, b string) bool {
+	clean := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	return clean(a) == clean(b)
 }
 
 // remoteOwner is the Git owner of a remote URL, or empty for a form with no host such as file://, so the SSH

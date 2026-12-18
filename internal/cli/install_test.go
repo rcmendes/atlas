@@ -192,6 +192,18 @@ func gitRepoWith(t *testing.T, files map[string]string) (dir, url string) {
 
 const wsYAML = "repositories:\n  - git@github.com:acme/api.git\n  - https://github.com/acme/web.git\n"
 
+// gitRepoHostingMap makes a Repository whose .atlas/workspace.yaml lists the Repository itself, as an
+// In-Repository Map's host must be a Core Repository.
+func gitRepoHostingMap(t *testing.T) string {
+	t.Helper()
+	dir, url := gitRepoWith(t, map[string]string{".atlas/workspace.yaml": wsYAML})
+	if err := os.WriteFile(filepath.Join(dir, ".atlas/workspace.yaml"), []byte(wsYAML+"  - "+url+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "commit", "-qam", "host is core")
+	return url
+}
+
 func TestInstallMapPointsAtJoin(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
@@ -232,7 +244,7 @@ func TestJoinRegistersADedicatedMapAtItsRepositoryRoot(t *testing.T) {
 func TestJoinRegistersAnInRepositoryMapHostedInAnotherRepository(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	_, url := gitRepoWith(t, map[string]string{".atlas/workspace.yaml": wsYAML})
+	url := gitRepoHostingMap(t)
 	if code, out := runJoin(t, home, url); code != 0 {
 		t.Fatal(out)
 	}
@@ -284,7 +296,7 @@ func TestJoinRejectsAMapWithoutWorkspaceYaml(t *testing.T) {
 func TestJoinNameFlagNamesTheWorkspaceAndATakenNameIsRefused(t *testing.T) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	_, url := gitRepoWith(t, map[string]string{".atlas/workspace.yaml": wsYAML})
+	url := gitRepoHostingMap(t)
 	if code, out := runJoin(t, home, url, "--name", "teramigo"); code != 0 {
 		t.Fatal(out)
 	}
