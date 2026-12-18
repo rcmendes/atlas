@@ -114,6 +114,7 @@ func (e registryEntry) mapFolder(home string) string {
 		return filepath.Join(e.Home, filepath.FromSlash(e.Path))
 	}
 	if e.Root != "" && e.Path != "." {
+		// shortcut: reads every clone's origin under Root on each call; cache per root if large roots get slow.
 		if host, ok := clonesByOrigin(e.Root)[domain.RemoteIdentity(e.Home)]; ok {
 			return filepath.Join(host, filepath.FromSlash(e.Path))
 		}
