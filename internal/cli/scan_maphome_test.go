@@ -224,6 +224,19 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 			}
 		}
 	})
+	t.Run("not listed, with --root", func(t *testing.T) {
+		root := t.TempDir()
+		repo := filepath.Join(root, "orders")
+		git(t, root, "init", "-q", "-b", "main", repo)
+		git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
+		ws := filepath.Join(repo, ".atlas")
+		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/other.git\n")
+
+		code, _, errOut := runCLI([]string{"-C", ws, "scan", "--root", root}, "")
+		if code != 1 || !strings.Contains(errOut, "github.com/acme/orders") || !strings.Contains(errOut, "not a Core Repository") {
+			t.Fatalf("exit %d:\n%s", code, errOut)
+		}
+	})
 }
 
 func TestScanLinksRequirementsThroughTheTemplate(t *testing.T) {

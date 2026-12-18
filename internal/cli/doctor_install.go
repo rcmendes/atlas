@@ -215,7 +215,7 @@ func legacyFolderChecks(home string) []checkResult {
 // and the Map repository with its remote.
 func workspaceChecks(dir string) []checkResult {
 	name := "Workspace " + dir
-	ws, err := config.Load(dir)
+	ws, err := loadWorkspace(dir)
 	if err != nil {
 		return []checkResult{{name: name, fix: err.Error() + "; run `atlas setup <folder of clones>`"}}
 	}
