@@ -30,8 +30,8 @@ func TestScanSummaryNamesEachStrayCloneAsUnlistedOrExcluded(t *testing.T) {
 	out := stderr.String()
 	for _, want := range []string{
 		"Skipped clones: 2",
-		"  scratch (git@github.com:acme/scratch.git): unlisted in every Workspace profile",
-		`  lib (https://gitlab.com/acme/vendored/lib.git): excluded by excluded Git owner gitlab.com/acme/vendored of Workspace profile "default"`,
+		"  scratch (github.com/acme/scratch): unlisted in every Workspace profile",
+		`  lib (gitlab.com/acme/vendored/lib): excluded by excluded Git owner gitlab.com/acme/vendored of Workspace profile "default"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary lacks %q:\n%s", want, out)
@@ -48,7 +48,24 @@ func TestAFailedScanSummaryStillNamesStrayClones(t *testing.T) {
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code == 0 {
 		t.Fatal("scan succeeded with a Core Repository that has no clone")
 	}
-	if out := stderr.String(); !strings.Contains(out, "  orders (git@github.com:acme/orders.git): unlisted") {
+	if out := stderr.String(); !strings.Contains(out, "  orders (github.com/acme/orders): unlisted") {
 		t.Errorf("the failed scan's summary does not name the unlisted clone:\n%s", out)
+	}
+}
+
+func TestStrayCloneCredentialsNeverReachTheSummaryOrLog(t *testing.T) {
+	withTerminalStderr(t)
+	root, ws := summaryFixture(t)
+	strayClone(t, root, "secretive", "https://user:s3cret@github.com/acme/secretive.git")
+	var stderr bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	out := stderr.String()
+	if strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
+		t.Errorf("a stray clone's credential reached stderr:\n%s", out)
+	}
+	if !strings.Contains(out, "secretive (github.com/acme/secretive): unlisted") {
+		t.Errorf("the stray clone is not named by its remote without credentials:\n%s", out)
 	}
 }

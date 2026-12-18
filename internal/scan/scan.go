@@ -103,6 +103,7 @@ type Clone struct {
 // Stray is a clone in the scan root that the scan skipped: no Workspace profile lists its origin, or the origin
 // falls under an exclusion.
 type Stray struct {
+	// Origin is the clone's origin as host and path, without scheme or credentials; "" when it has none.
 	Folder, Origin string
 	// Excluded is the exclusion the origin falls under; nil when the clone is merely unlisted.
 	Excluded *core.Exclusion
@@ -425,6 +426,8 @@ func matchClones(root, wsDir string, cfg core.Workspace, deps Deps) (map[domain.
 	for _, c := range clones {
 		dir := filepath.Join(root, c.Folder)
 		name, listed := coreByRemote[domain.RemoteIdentity(c.Origin)]
+		// shortcut: a second clone of a mapped Core Repository is reported as unlisted, the first folder wins;
+		// give it its own status if duplicate clones turn out to be common.
 		if _, taken := dirs[name]; listed && c.Origin != "" && !taken {
 			dirs[name] = dir
 			continue
@@ -432,7 +435,8 @@ func matchClones(root, wsDir string, cfg core.Workspace, deps Deps) (map[domain.
 		if _, inside := mapFolderIn(dir, wsDir); inside || sameDir(dir, wsDir) {
 			continue
 		}
-		s := Stray{Folder: c.Folder, Origin: c.Origin}
+		// The identity drops any credentials an origin URL carries, as the Stray is logged and printed.
+		s := Stray{Folder: c.Folder, Origin: domain.RemoteIdentity(c.Origin)}
 		if e, ok := cfg.Exclusion(c.Origin); ok {
 			s.Excluded = &e
 		}
