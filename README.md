@@ -170,7 +170,7 @@ The individual commands remain useful for scripted or unusual layouts; see the c
 
 ## CI
 
-`templates/atlas-map.yml` is a GitHub Actions template that clones the Workspace's Repositories (via `atlas repos`), scans default branches nightly and on manual dispatch, runs API-mode Enrichment when a key is configured, and commits the Map directly — pin `ATLAS_VERSION` to a released tag.
+`templates/atlas-map.yml` is a GitHub Actions template that clones the Workspace's Core Repositories (via `atlas clone`), scans default branches nightly and on manual dispatch, runs API-mode Enrichment when a key is configured, and commits the Map directly — pin `ATLAS_VERSION` to a released tag.
 
 ## Develop
 
