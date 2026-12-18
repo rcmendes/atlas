@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
 	"github.com/rcmendes/atlas/internal/scan"
 )
 
@@ -121,12 +121,12 @@ func isAncestor(dir, a, b string) (bool, error) {
 	return true, nil
 }
 
-// syncGit runs git in dir and returns its trimmed stdout. Like maprepo.Clone it lets git use only the https, ssh
-// and file transports, whatever the clone's own config allows, and it takes no optional locks, so a read leaves
-// .git untouched.
+// syncGit runs git in dir and returns its trimmed stdout. Like maprepo.Clone it runs with maprepo.GitEnv, so git
+// uses only the https, ssh and file transports and never waits on a prompt, and it takes no optional locks, so a
+// read leaves .git untouched.
 func syncGit(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir, "--no-optional-locks"}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file")
+	cmd.Env = maprepo.GitEnv(dir)
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
