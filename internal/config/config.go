@@ -36,6 +36,15 @@ func Load(dir string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	var doc struct {
+		Profiles []struct {
+			Name string `yaml:"name"`
+			Core []struct {
+				URL       string `yaml:"url"`
+				Knowledge bool   `yaml:"knowledge"`
+			} `yaml:"core"`
+			Owners   []string `yaml:"owners"`
+			Prefixes []string `yaml:"prefixes"`
+		} `yaml:"profiles"`
 		Repositories []string `yaml:"repositories"`
 		Knowledge    []string `yaml:"knowledge"`
 		Internal     struct {
@@ -70,9 +79,6 @@ func Load(dir string) (Workspace, error) {
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
-	}
-	if len(doc.Repositories) == 0 {
-		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
 	}
 	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
 	if p := doc.Requirements.Pattern; p != "" {
@@ -123,17 +129,39 @@ func Load(dir string) (Workspace, error) {
 		w.Conventions = append(w.Conventions, r)
 	}
 	for i, u := range doc.Repositories {
-		n, err := domain.RepositoryNameOfRemote(u)
-		if err != nil {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+		if _, err := addRepository(&w, fmt.Sprintf("repositories[%d]", i), u, false); err != nil {
+			return Workspace{}, err
 		}
-		for _, o := range w.Repositories {
-			if o.Folder() == n.Folder() {
-				return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s and %s map to the same folder %q under --root", i, o, n, n.Folder())
+	}
+	for i, dp := range doc.Profiles {
+		p := core.WorkspaceProfile{Name: dp.Name, Prefixes: dp.Prefixes}
+		for j, c := range dp.Core {
+			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL, true)
+			if err != nil {
+				return Workspace{}, err
+			}
+			if !slices.Contains(p.Repositories, n) {
+				p.Repositories = append(p.Repositories, n)
+				p.RemoteURLs = append(p.RemoteURLs, strings.TrimSpace(c.URL))
+			}
+			if c.Knowledge && !slices.Contains(w.Knowledge, n) {
+				w.Knowledge = append(w.Knowledge, n)
 			}
 		}
-		w.Repositories = append(w.Repositories, n)
-		w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(u))
+		for j, o := range dp.Owners {
+			owner, err := domain.GitOwnerFrom(o)
+			if err != nil {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].owners[%d]: %w", i, j, err)
+			}
+			p.Owners = append(p.Owners, owner)
+		}
+		w.Profiles = append(w.Profiles, p)
+	}
+	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+	}
+	if len(w.Repositories) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
 	for i, u := range doc.Knowledge {
 		n, err := domain.RepositoryNameOfRemote(u)
@@ -146,4 +174,35 @@ func Load(dir string) (Workspace, error) {
 		w.Knowledge = append(w.Knowledge, n)
 	}
 	return w, nil
+}
+
+// remoteOwner is the Git owner of a remote URL, or empty for a form with no host such as file://, so the SSH
+// and HTTPS forms of one remote compare equal.
+func remoteOwner(url string) domain.GitOwner {
+	o, err := domain.GitOwnerOfRemote(url)
+	if err != nil {
+		return ""
+	}
+	return o
+}
+
+// addRepository adds the remote at the key named by label to the Workspace's Repositories. A Repository already
+// listed is skipped when listedTwice is allowed, as a profile may list one another profile lists; two different
+// Repositories that share a folder under --root are refused.
+func addRepository(w *Workspace, label, url string, listedTwice bool) (domain.RepositoryName, error) {
+	n, err := domain.RepositoryNameOfRemote(url)
+	if err != nil {
+		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+	}
+	for i, o := range w.Repositories {
+		if listedTwice && o == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(url) {
+			return n, nil
+		}
+		if o.Folder() == n.Folder() {
+			return "", fmt.Errorf("invalid workspace.yaml: %s: %s and %s map to the same folder %q under --root", label, o, n, n.Folder())
+		}
+	}
+	w.Repositories = append(w.Repositories, n)
+	w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(url))
+	return n, nil
 }
