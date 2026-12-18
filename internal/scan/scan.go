@@ -19,7 +19,11 @@ import (
 
 // Deps are the adapters the use case needs, wired by the composition root.
 type Deps struct {
-	LoadWorkspace    func(dir string) (core.Workspace, error)
+	LoadWorkspace func(dir string) (core.Workspace, error)
+	// Clones lists the git clones directly under the scan root with their origin remotes. Core Repositories are
+	// matched to clones by origin, and every other clone is a Stray. Nil means each Core Repository is looked
+	// for in the folder named after it, and no Strays are reported.
+	Clones           func(root string) ([]Clone, error)
 	OpenRepository   func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error)
 	ReadDescriptor   func(ports.RepositoryView) (ports.Descriptor, error)
 	ReadGlossary     func(ports.RepositoryView) []domain.GlossaryTerm
@@ -91,6 +95,33 @@ func (d Deps) emit(e Event) {
 	}
 }
 
+// Clone is a git clone directly under the scan root: its folder name and its origin remote, "" when it has none.
+type Clone struct {
+	Folder, Origin string
+}
+
+// Stray is a clone in the scan root that the scan skipped: no Workspace profile lists its origin, the origin
+// falls under an exclusion, or it is a second clone of a Core Repository already mapped from another folder.
+type Stray struct {
+	// Origin is the clone's origin as host and path, without scheme or credentials; "" when it has none.
+	Folder, Origin string
+	// Excluded is the exclusion the origin falls under; nil when the clone is merely unlisted.
+	Excluded *core.Exclusion
+	// DuplicateOf is the Core Repository this clone is a second copy of; "" when it is not one.
+	DuplicateOf domain.RepositoryName
+}
+
+// Status is "duplicate", "excluded" or "unlisted".
+func (s Stray) Status() string {
+	switch {
+	case s.DuplicateOf != "":
+		return "duplicate"
+	case s.Excluded != nil:
+		return "excluded"
+	}
+	return "unlisted"
+}
+
 // RepositorySummary is one Repository's scan outcome for a person reading the terminal summary.
 type RepositorySummary struct {
 	Name           domain.RepositoryName
@@ -122,6 +153,8 @@ type Summary struct {
 	EntryPoints map[domain.InterfaceKind]int
 	// Enrichment is workspace.yaml's enrichment block, so the next step names the right mode.
 	Enrichment core.Enrichment
+	// Strays are the clones in the scan root that were skipped, in folder order.
+	Strays []Stray
 }
 
 // Run scans every Repository of the Workspace in wsDir found under root and writes the Map there.
@@ -155,6 +188,18 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		return Summary{}, err
 	}
 	log.Info("scan started", "root", root, "workspace", wsDir)
+	dirs, strays, err := matchClones(root, wsDir, cfg, deps)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary.Strays = strays
+	for _, s := range strays {
+		attrs := []any{"folder", s.Folder, "status", s.Status()}
+		if s.Excluded != nil {
+			attrs = append(attrs, "exclusion", s.Excluded.String())
+		}
+		log.Info("clone skipped", append(attrs, "origin", s.Origin)...)
+	}
 	var facts []domain.UnitFact
 	var grants []domain.TopicGrant
 	var areas []domain.ProductArea
@@ -174,7 +219,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		rowOf[name] = i
 	}
 	var failed []string
-	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log}
+	in := RepositoryInput{Root: root, WorkspaceDir: wsDir, Config: cfg, Extractors: xs, Deps: deps, Log: log, Dirs: dirs}
 	journal, err := startJournal(wsDir, cfg, deps, opts)
 	if err != nil {
 		return Summary{}, err
@@ -362,6 +407,57 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	}
 	log.Info("scan completed", "repositories", len(repos), "units", len(units))
 	return summary, nil
+}
+
+// matchClones finds each Core Repository's clone under root by its origin remote, and lists every other clone
+// as a Stray. A clone holding the Map folder wsDir is neither: it is the Map's own repository. With no
+// Deps.Clones it returns nil maps, so Repositories are located by folder name.
+func matchClones(root, wsDir string, cfg core.Workspace, deps Deps) (map[domain.RepositoryName]string, []Stray, error) {
+	if deps.Clones == nil {
+		return nil, nil, nil
+	}
+	clones, err := deps.Clones(root)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the clones under %s: %w", root, err)
+	}
+	coreByRemote := map[string]domain.RepositoryName{}
+	for i, u := range cfg.RemoteURLs {
+		if i < len(cfg.Repositories) {
+			coreByRemote[domain.RemoteIdentity(u)] = cfg.Repositories[i]
+		}
+	}
+	dirs := map[domain.RepositoryName]string{}
+	var strays []Stray
+	for _, c := range clones {
+		dir := filepath.Join(root, c.Folder)
+		name, listed := coreByRemote[domain.RemoteIdentity(c.Origin)]
+		listed = listed && c.Origin != ""
+		_, taken := dirs[name]
+		if listed && !taken {
+			dirs[name] = dir
+			continue
+		}
+		if _, inside := mapFolderIn(dir, wsDir); inside || sameDir(dir, wsDir) {
+			continue
+		}
+		// The identity drops any credentials an origin URL carries, as the Stray is logged and printed.
+		s := Stray{Folder: c.Folder, Origin: domain.RemoteIdentity(c.Origin)}
+		if listed {
+			// The first folder in folder order is mapped; later clones of the same origin are skipped.
+			s.DuplicateOf = name
+		} else if e, ok := cfg.Exclusion(c.Origin); ok {
+			s.Excluded = &e
+		}
+		strays = append(strays, s)
+	}
+	return dirs, strays, nil
+}
+
+// sameDir reports whether a and b are the same folder once symlinks are resolved.
+func sameDir(a, b string) bool {
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
 }
 
 // interrupted keeps the Run journal (in-flight Work items back to pending) and builds the interrupted outcome.

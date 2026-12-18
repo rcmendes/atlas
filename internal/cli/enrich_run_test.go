@@ -53,6 +53,7 @@ func scannedWSWithRoot(t *testing.T) (ws, root string) {
 	for _, c := range [][]string{{"init", "-q", "-b", "main", repo}} {
 		runGit(t, root, c...)
 	}
+	addOrigin(t, repo)
 	os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n"), 0o644)
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")

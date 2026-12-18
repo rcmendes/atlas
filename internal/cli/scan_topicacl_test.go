@@ -24,6 +24,7 @@ func aclFixture(t *testing.T, deployFiles map[string]string) (root, ws string) {
 	for _, name := range []string{"orders", "payments"} {
 		repo := filepath.Join(root, name)
 		git(t, root, "init", "-q", "-b", "main", repo)
+		addOrigin(t, repo)
 		write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \""+name+"\"\n")
 		write(t, filepath.Join(repo, "Dockerfile"), "FROM scratch\n")
 		git(t, repo, "add", ".")
@@ -31,6 +32,7 @@ func aclFixture(t *testing.T, deployFiles map[string]string) (root, ws string) {
 	}
 	deploy := filepath.Join(root, "platform-deploy")
 	git(t, root, "init", "-q", "-b", "main", deploy)
+	addOrigin(t, deploy)
 	for f, c := range deployFiles {
 		write(t, filepath.Join(deploy, f), c)
 	}

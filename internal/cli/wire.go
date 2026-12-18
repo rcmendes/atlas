@@ -72,6 +72,7 @@ var newProvider = func(e config.Enrichment) (ports.ProfileProvider, error) {
 func scanDeps() scan.Deps {
 	return scan.Deps{
 		LoadWorkspace: loadWorkspace,
+		Clones:        listClones,
 		OpenRepository: func(dir string, name domain.RepositoryName, exclude []string) (ports.RepositoryView, error) {
 			return gitrepo.Open(dir, name, exclude)
 		},

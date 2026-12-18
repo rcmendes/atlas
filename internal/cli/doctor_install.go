@@ -298,7 +298,7 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 		dir := filepath.Join(root, repo.Folder())
 		cloned := maprepo.IsRepo(dir) && sameFolder(maprepo.TopLevel(dir), dir)
 		if cloned && i < len(ws.RemoteURLs) {
-			if origin := maprepo.RemoteURL(dir); origin == "" || remoteIdentity(origin) != remoteIdentity(ws.RemoteURLs[i]) {
+			if origin := maprepo.RemoteURL(dir); origin == "" || domain.RemoteIdentity(origin) != domain.RemoteIdentity(ws.RemoteURLs[i]) {
 				cloned = false
 			}
 		}

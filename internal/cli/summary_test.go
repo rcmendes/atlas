@@ -18,6 +18,13 @@ func summaryGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// addOrigin gives the clone at dir the origin git@github.com:acme/<folder>.git, the remote fixtures list in
+// workspace.yaml, as a scan matches Core Repositories to clones by origin.
+func addOrigin(t *testing.T, dir string) {
+	t.Helper()
+	summaryGit(t, dir, "remote", "add", "origin", "git@github.com:acme/"+filepath.Base(dir)+".git")
+}
+
 func summaryWrite(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -32,6 +39,7 @@ func summaryFixture(t *testing.T) (root, ws string) {
 	root, ws = t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "orders")
 	summaryGit(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	summaryWrite(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
 	summaryWrite(t, filepath.Join(repo, "src/lib.rs"), "")
 	summaryGit(t, repo, "add", ".")
@@ -51,6 +59,7 @@ func summaryClone(t *testing.T, root, folder string, files map[string]string) {
 	t.Helper()
 	repo := filepath.Join(root, folder)
 	summaryGit(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	for path, content := range files {
 		summaryWrite(t, filepath.Join(repo, path), content)
 	}

@@ -75,7 +75,7 @@ func sameHome(a, b string) bool {
 	if filepath.IsAbs(a) && filepath.IsAbs(b) {
 		return sameFolder(a, b)
 	}
-	return a == b || remoteIdentity(a) == remoteIdentity(b)
+	return a == b || domain.RemoteIdentity(a) == domain.RemoteIdentity(b)
 }
 
 // claim checks that name is free for a Map at one of homes (the same Map can be listed by its

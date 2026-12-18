@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// scanLinked scans a one-Repository Workspace whose clone has the given origin ("" for none) and an
+// scanLinked scans a one-Repository Workspace whose clone and workspace.yaml have the given origin, and an
 // OpenAPI file at a path with a space; it returns the SHA, the Entry point URLs, map.json and the summary text.
 func scanLinked(t *testing.T, remote string) (sha string, urls []string, mapJSON, summary string) {
 	t.Helper()
@@ -17,9 +18,9 @@ func scanLinked(t *testing.T, remote string) (sha string, urls []string, mapJSON
 	write(t, filepath.Join(repo, "my api/openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "api")
-	if remote != "" {
-		git(t, repo, "remote", "add", "origin", remote)
-	}
+	git(t, repo, "remote", "set-url", "origin", remote)
+	// workspace.yaml lists the remote without credentials, as a maintainer writes it.
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML(regexp.MustCompile(`//[^/@]+@`).ReplaceAllString(remote, "//")))
 	sha = git(t, repo, "rev-parse", "HEAD")
 	code, out, errOut := scanCLI(root, ws)
 	if code != 0 {
@@ -62,8 +63,8 @@ func TestScanLinksEntryPointsAtTheScannedSHAPerHost(t *testing.T) {
 	}
 }
 
-func TestScanGivesNoLinkAndNamesTheRepositoryOnUnknownHostOrNoRemote(t *testing.T) {
-	for _, remote := range []string{"https://git.example.com/acme/orders.git", ""} {
+func TestScanGivesNoLinkAndNamesTheRepositoryOnUnknownHost(t *testing.T) {
+	for _, remote := range []string{"https://git.example.com/acme/orders.git"} {
 		_, urls, _, out := scanLinked(t, remote)
 		if len(urls) != 1 || urls[0] != "" {
 			t.Errorf("%q: got %v, want one entry point with no URL", remote, urls)
@@ -90,7 +91,7 @@ func TestUnitPageLinksEntryPointsToTheirFile(t *testing.T) {
 	write(t, filepath.Join(repo, "openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "api")
-	git(t, repo, "remote", "add", "origin", "https://github.com/acme/orders.git")
+	git(t, repo, "remote", "set-url", "origin", "https://github.com/acme/orders.git")
 	sha := git(t, repo, "rev-parse", "HEAD")
 	if code, out, errOut := scanCLI(root, ws); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, out, errOut)

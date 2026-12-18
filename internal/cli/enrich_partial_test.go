@@ -51,6 +51,7 @@ func threeUnitMapRepository(t *testing.T) string {
 	for _, name := range []string{"orders", "billing", "shipping"} {
 		repo := filepath.Join(root, name)
 		runGit(t, root, "init", "-q", "-b", "main", repo)
+		addOrigin(t, repo)
 		cargo := "[package]\nname = \"" + name + "-api\"\nversion = \"0.1.0\"\n"
 		if err := os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte(cargo), 0o644); err != nil {
 			t.Fatal(err)

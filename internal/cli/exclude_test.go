@@ -12,6 +12,7 @@ func scanRepo(t *testing.T, files map[string]string, workspaceYAML string) []map
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	for p, c := range files {
 		write(t, filepath.Join(repo, p), c)
 	}

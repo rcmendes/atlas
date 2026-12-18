@@ -12,6 +12,7 @@ import (
 
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
+	"github.com/rcmendes/atlas/internal/scan"
 )
 
 // clone implements `atlas clone [<workspace>] [--root <dir>] [--profile <name>]`: it clones every Core Repository
@@ -97,17 +98,13 @@ func cloneRoot(home, ws, rootArg string, stdout io.Writer) (string, error) {
 // Repository. A failure is named and the rest go on; any failure makes the returned error.
 func cloneMissing(root string, urls []string, log *slog.Logger) error {
 	present := map[string]bool{}
-	entries, err := os.ReadDir(root)
+	clones, err := listClones(root)
 	if err != nil {
 		return err
 	}
-	for _, d := range entries {
-		dir := filepath.Join(root, d.Name())
-		if !fileExists(filepath.Join(dir, ".git")) {
-			continue
-		}
-		if origin, err := scanGit(dir, "remote", "get-url", "origin"); err == nil && origin != "" {
-			present[remoteIdentity(origin)] = true
+	for _, c := range clones {
+		if c.Origin != "" {
+			present[domain.RemoteIdentity(c.Origin)] = true
 		}
 	}
 	var failed []string
@@ -122,7 +119,7 @@ func cloneMissing(root string, urls []string, log *slog.Logger) error {
 			fail(url, err.Error())
 			continue
 		}
-		if present[remoteIdentity(url)] {
+		if present[domain.RemoteIdentity(url)] {
 			log.Info("clone", "repository", n, "result", "already present")
 			continue
 		}
@@ -147,4 +144,27 @@ func cloneMissing(root string, urls []string, log *slog.Logger) error {
 		return fmt.Errorf("atlas clone: %d of %d Repositories failed: %s", len(failed), len(urls), strings.Join(failed, "; "))
 	}
 	return nil
+}
+
+// listClones returns the git clones directly under root, in folder order, each with its origin remote ("" when
+// it has none).
+func listClones(root string) ([]scan.Clone, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var clones []scan.Clone
+	for _, d := range entries {
+		dir := filepath.Join(root, d.Name())
+		if !fileExists(filepath.Join(dir, ".git")) {
+			continue
+		}
+		// A clone with no readable origin is still a clone; it matches no Core Repository.
+		origin, err := scanGit(dir, "remote", "get-url", "origin")
+		if err != nil {
+			origin = ""
+		}
+		clones = append(clones, scan.Clone{Folder: d.Name(), Origin: origin})
+	}
+	return clones, nil
 }

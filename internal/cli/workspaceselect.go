@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rcmendes/atlas/internal/domain"
 )
 
 // errWorkspaceFlag answers the --workspace flag removed by ADR-0010 with one line, not the usage list.
@@ -110,7 +112,7 @@ func (r registry) forFolder(cwd, top string) []registryEntry {
 		origin, _ := scanGit(top, "remote", "get-url", "origin")
 		for _, e := range r.Workspaces {
 			for _, repo := range e.Repositories {
-				if origin != "" && remoteIdentity(repo) == remoteIdentity(origin) {
+				if origin != "" && domain.RemoteIdentity(repo) == domain.RemoteIdentity(origin) {
 					out = append(out, e)
 					break
 				}

@@ -45,6 +45,7 @@ func fixture(t *testing.T) (root, ws, sha string) {
 	root, ws = t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "orders")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
 	write(t, filepath.Join(repo, "src/lib.rs"), "")
 	git(t, repo, "add", ".")
@@ -164,6 +165,7 @@ func TestScanMapInsideRepositoryDoesNotChurnSHA(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"hub\"\nversion = \"0.1.0\"\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
@@ -248,21 +250,19 @@ func TestScanWarnsAboutUnopenableRepositoryAsStructuredLog(t *testing.T) {
 
 func TestScanReportsWhyARepositoryCouldNotBeOpened(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
-	// A folder under --root that is not a git repository.
-	write(t, filepath.Join(root, "plain", "README.md"), "x")
 	// A git repository whose only branch is not a default branch.
 	feat := filepath.Join(root, "feat")
 	git(t, root, "init", "-q", "-b", "feature", feat)
+	addOrigin(t, feat)
 	write(t, filepath.Join(feat, "a.txt"), "x")
 	git(t, feat, "add", ".")
 	git(t, feat, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/plain.git", "git@github.com:acme/feat.git"))
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/feat.git"))
 	code, err := atlas(root, ws)
 	if code != 1 {
 		t.Fatal(code)
 	}
-	if !strings.Contains(err, "not the top level of a git repository") ||
-		!strings.Contains(err, "cannot determine default branch") ||
+	if !strings.Contains(err, "cannot determine default branch") ||
 		strings.Contains(err, "no clone found") {
 		t.Fatal(err)
 	}
@@ -346,6 +346,7 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 	git(t, repo, "commit", "-qam", "deps")
 	bill := filepath.Join(root, "billing")
 	git(t, root, "init", "-q", "-b", "main", bill)
+	addOrigin(t, bill)
 	write(t, filepath.Join(bill, "Cargo.toml"), "[workspace]\nmembers = [\"crates/*\"]\n")
 	write(t, filepath.Join(bill, "crates/billing-client/Cargo.toml"), "[package]\nname = \"billing-client\"\n")
 	git(t, bill, "add", ".")
@@ -451,6 +452,7 @@ func TestKnowledgeProductAreasInferComponentDomains(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	api := filepath.Join(root, "api")
 	git(t, root, "init", "-q", "-b", "main", api)
+	addOrigin(t, api)
 	for p, c := range map[string]string{
 		"Cargo.toml":                       "[workspace]\nmembers = [\"crates/*\"]\n",
 		"crates/scheduling/Cargo.toml":     "[package]\nname = \"scheduling\"\n",
@@ -467,6 +469,7 @@ func TestKnowledgeProductAreasInferComponentDomains(t *testing.T) {
 	git(t, api, "commit", "-q", "-m", "init")
 	hub := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", hub)
+	addOrigin(t, hub)
 	write(t, filepath.Join(hub, "docs/product/areas/scheduling/spec.md"), "# Scheduling\n")
 	write(t, filepath.Join(hub, "docs/product/areas/discovery-portal/acceptance.md"), "# Discovery and Portal\n")
 	git(t, hub, "add", ".")
@@ -595,6 +598,7 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 	mk := func(name string, files map[string]string) {
 		dir := filepath.Join(root, name)
 		git(t, root, "init", "-q", "-b", "main", dir)
+		addOrigin(t, dir)
 		for p, c := range files {
 			write(t, filepath.Join(dir, p), c)
 		}
@@ -634,6 +638,7 @@ func TestFlutterNativeRustBuildHookBundlesCargoLibrary(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	mobile := filepath.Join(root, "mobile")
 	git(t, root, "init", "-q", "-b", "main", mobile)
+	git(t, mobile, "remote", "add", "origin", "git@github.com:apoema-ai/mobile.git")
 	for p, c := range map[string]string{
 		"pubspec.yaml":  "name: teramigo\ndependencies:\n  flutter:\n    sdk: flutter\n  native_toolchain_rust: ^1.0.7\n",
 		"lib/main.dart": "",
@@ -653,6 +658,7 @@ void main(List<String> args) async {
 	git(t, mobile, "commit", "-q", "-m", "init")
 	notes := filepath.Join(root, "notes-core")
 	git(t, root, "init", "-q", "-b", "main", notes)
+	git(t, notes, "remote", "add", "origin", "git@github.com:apoema-ai/notes-core.git")
 	write(t, filepath.Join(notes, "Cargo.toml"), "[package]\nname = \"notes-core\"\n")
 	write(t, filepath.Join(notes, "src/lib.rs"), "")
 	git(t, notes, "add", ".")
@@ -704,12 +710,14 @@ func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	web, ui := filepath.Join(root, "web"), filepath.Join(root, "ui")
 	git(t, root, "init", "-q", "-b", "main", web)
+	addOrigin(t, web)
 	write(t, filepath.Join(web, "package.json"), `{"name":"web","workspaces":["apps/*"]}`)
 	write(t, filepath.Join(web, "apps/site/package.json"), `{"name":"@acme/site","dependencies":{
 		"@acme/ui":"github:acme/ui#v1.4.0","@acme/ghost":"^1","react":"^18"}}`)
 	git(t, web, "add", ".")
 	git(t, web, "commit", "-q", "-m", "init")
 	git(t, root, "init", "-q", "-b", "main", ui)
+	addOrigin(t, ui)
 	write(t, filepath.Join(ui, "bun.lock"), "")
 	write(t, filepath.Join(ui, "package.json"), `{"name":"@acme/ui"}`)
 	git(t, ui, "add", ".")
@@ -746,6 +754,7 @@ func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
 	mk := func(name string, files map[string]string) {
 		dir := filepath.Join(root, name)
 		git(t, root, "init", "-q", "-b", "main", dir)
+		addOrigin(t, dir)
 		for p, c := range files {
 			write(t, filepath.Join(dir, p), c)
 		}
@@ -875,6 +884,7 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 	mk := func(folder string, files map[string]string) {
 		repo := filepath.Join(root, folder)
 		git(t, root, "init", "-q", "-b", "main", repo)
+		addOrigin(t, repo)
 		for p, c := range files {
 			write(t, filepath.Join(repo, p), c)
 		}
@@ -939,6 +949,7 @@ func TestPinnedContractConventionLinksToProviderOpenAPI(t *testing.T) {
 	} {
 		repo := filepath.Join(root, name)
 		git(t, root, "init", "-q", "-b", "main", repo)
+		addOrigin(t, repo)
 		for f, c := range files {
 			write(t, filepath.Join(repo, f), c)
 		}
@@ -1044,6 +1055,9 @@ func (groupedEntryExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact
 func TestUnitPageGroupsEntryPointsUnderTheirInterface(t *testing.T) {
 	defer cli.WithExtractors(groupedEntryExtractor{})()
 	root, ws, _ := fixture(t)
+	// An unknown host gives no links, so the page shows plain locations.
+	git(t, filepath.Join(root, "orders"), "remote", "set-url", "origin", "https://git.example.com/acme/orders.git")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("https://git.example.com/acme/orders.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -1068,4 +1082,11 @@ func TestUnitPageGroupsEntryPointsUnderTheirInterface(t *testing.T) {
 	if strings.Index(sec, "### Commands") < strings.Index(sec, "- `GET /o299`") {
 		t.Error("commands group must follow the Interface groups")
 	}
+}
+
+// addOrigin gives the clone at dir the origin git@github.com:acme/<folder>.git, the remote fixtures list in
+// workspace.yaml, as a scan matches Core Repositories to clones by origin.
+func addOrigin(t *testing.T, dir string) {
+	t.Helper()
+	git(t, dir, "remote", "add", "origin", "git@github.com:acme/"+filepath.Base(dir)+".git")
 }

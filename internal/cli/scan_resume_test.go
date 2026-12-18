@@ -48,6 +48,7 @@ func cloneGhost(t *testing.T, root string) {
 	t.Helper()
 	repo := filepath.Join(root, "ghost")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"ghost-api\"\nversion = \"0.1.0\"\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
