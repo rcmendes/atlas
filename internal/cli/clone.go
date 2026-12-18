@@ -1,0 +1,150 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/maprepo"
+)
+
+// clone implements `atlas clone [<workspace>] [--root <dir>] [--profile <name>]`: it clones every Core Repository
+// missing from the clone folder this machine records for the Workspace, or only one profile's. It never touches a
+// clone that exists (ADR-0019), and keeps going when one Repository fails.
+func clone(args []string, stdout io.Writer, log *slog.Logger) error {
+	var profile, rootArg string
+	fs, ws, err := parseFlags("clone", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&rootArg, "root", "", "folder to clone into, recorded for this Workspace on this machine (default: the recorded one)")
+		fs.StringVar(&profile, "profile", "", "clone only this Workspace profile's Core Repositories")
+	})
+	if err != nil || fs.NArg() > 0 {
+		return orUsage(err)
+	}
+	cfg, err := loadWorkspace(ws)
+	if err != nil {
+		return err
+	}
+	urls := cfg.RemoteURLs
+	if profile != "" {
+		p, ok := cfg.WorkspaceProfile(profile)
+		if !ok {
+			return unknownProfile(cfg, profile)
+		}
+		urls = p.RemoteURLs
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	root, err := cloneRoot(home, ws, rootArg, stdout)
+	if err != nil {
+		return err
+	}
+	return cloneMissing(root, urls, log)
+}
+
+// cloneRoot is the clone folder: rootArg, which is then recorded in the Workspace list (replacing an earlier one,
+// which it says), else the folder already recorded there.
+func cloneRoot(home, ws, rootArg string, stdout io.Writer) (string, error) {
+	if rootArg == "" {
+		if root := listedRoot(home, ws); root != "" {
+			return root, nil
+		}
+		return "", errors.New("no clone folder is recorded for this Workspace on this machine; pass --root <dir> once to record it")
+	}
+	root, err := filepath.Abs(rootArg)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	reg, err := readRegistry(home)
+	if err != nil {
+		return "", err
+	}
+	e, listed := registryEntry{Home: ws, Path: "."}, false
+	for _, old := range reg.Workspaces {
+		if sameFolder(old.mapFolder(home), ws) {
+			e, listed = old, true
+			break
+		}
+	}
+	if !listed {
+		if filepath.Base(ws) == ".atlas" { // an In-Repository Map read in place
+			e.Home, e.Path = filepath.Dir(ws), ".atlas"
+		}
+		name, err := domain.WorkspaceNameFrom(filepath.Base(e.Home))
+		if err != nil {
+			return "", err
+		}
+		e.Name = string(name)
+	}
+	if e.Root != "" && !sameFolder(e.Root, root) {
+		fmt.Fprintf(stdout, "the clone folder of %s is now %s (was %s)\n", e.Name, root, e.Root)
+	}
+	e.Root = root
+	return root, recordWorkspace(home, e, ws, e.Home)
+}
+
+// cloneMissing clones each of urls that no clone directly under root has as its origin, logging one line per
+// Repository. A failure is named and the rest go on; any failure makes the returned error.
+func cloneMissing(root string, urls []string, log *slog.Logger) error {
+	present := map[string]bool{}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, d := range entries {
+		dir := filepath.Join(root, d.Name())
+		if !fileExists(filepath.Join(dir, ".git")) {
+			continue
+		}
+		if origin, err := scanGit(dir, "remote", "get-url", "origin"); err == nil && origin != "" {
+			present[remoteIdentity(origin)] = true
+		}
+	}
+	var failed []string
+	fail := func(name, reason string) {
+		log.Error("clone", "repository", name, "result", "failed", "reason", reason)
+		failed = append(failed, name+" ("+reason+")")
+	}
+	for _, url := range urls {
+		url = strings.TrimSpace(url)
+		n, err := domain.RepositoryNameOfRemote(url)
+		if err != nil {
+			fail(url, err.Error())
+			continue
+		}
+		if present[remoteIdentity(url)] {
+			log.Info("clone", "repository", n, "result", "already present")
+			continue
+		}
+		// The folder is one path segment, so the clone lands directly inside root and nowhere else.
+		folder := n.Folder()
+		if folder == "" || folder == "." || folder == ".." || strings.ContainsAny(folder, `/\`) {
+			fail(string(n), fmt.Sprintf("its folder name %q would resolve outside the clone folder", folder))
+			continue
+		}
+		target := filepath.Join(root, folder)
+		if _, err := os.Lstat(target); err == nil {
+			fail(string(n), target+" exists and is not a clone of this Repository; it was left untouched")
+			continue
+		}
+		if err := maprepo.Clone(url, target); err != nil {
+			fail(string(n), err.Error())
+			continue
+		}
+		log.Info("clone", "repository", n, "result", "cloned", "folder", target)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("atlas clone: %d of %d Repositories failed: %s", len(failed), len(urls), strings.Join(failed, "; "))
+	}
+	return nil
+}

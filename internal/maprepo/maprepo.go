@@ -202,3 +202,16 @@ func Sync(url, dir string) error {
 	}
 	return nil
 }
+
+// Clone clones the Repository at url into dir, which must not exist. url comes from a shared workspace.yaml, so
+// git may use only the https, ssh and file transports (never ext:: and the like, whatever git's own config
+// allows), and `--` keeps url from being read as an option. Authentication is left to git's own configuration.
+func Clone(url, dir string) error {
+	cmd := exec.Command("git", "clone", "-q", "--", url, dir)
+	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

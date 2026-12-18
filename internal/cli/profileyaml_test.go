@@ -95,6 +95,8 @@ func TestProfileYAMLRendersTheDefaultWorkspaceProfile(t *testing.T) {
 		}.YAML(),
 			"profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/api.git\n      - url: git@github.com:acme/hub.git\n        knowledge: true\n" +
 				"    owners: [\"github.com/acme\"]\n    prefixes: [\"@acme/\", \"acme-\"]\n"},
+		{"two named profiles", profilesYAML(WorkspaceProfile{Name: "payments", Core: []string{"git@github.com:acme/api.git"}}, WorkspaceProfile{Name: "web"}),
+			"profiles:\n  - name: payments\n    core:\n      - url: git@github.com:acme/api.git\n  - name: web\n    core: []\n"},
 		{"two named profiles with exclusions", profilesYAML(
 			WorkspaceProfile{Name: "main", Core: []string{"git@github.com:acme/api.git"}, ExcludedOwners: []string{"github.com/vendor"}},
 			WorkspaceProfile{Name: "labs", Core: []string{"git@github.com:acme/lab.git"}, ExcludedRepositories: []string{"github.com/acme/*-fork"}},

@@ -60,6 +60,8 @@ atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]
                                                   # push a local Map to a remote after an explicit yes
 atlas scan [<workspace>] [--root <dir>]           # scan the clones and write the Map; commits it
                                                   # in a dedicated Map repository
+atlas clone [<workspace>] [--root <dir>] [--profile <name>]
+                                                  # clone the missing Core Repositories; --root records the clone folder
 atlas repos [<workspace>] [--profile <name>]      # list the Workspace's Repository remote URLs, or one profile's (for CI)
 atlas enrich [<workspace>] [--all] [--unit <key>]... # headless API-mode Enrichment
 atlas enrich pending|apply ...                    # Agent mode, driven by /atlas-enrich
