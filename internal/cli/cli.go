@@ -343,6 +343,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		case "pending":
 			return enrich.Pending(wsAbs, sel, stdout, stderr, log)
 		case "run":
+			// enrich.Run reads workspace.yaml itself; this refuses an In-Repository Map with a foreign host first.
+			if _, err := loadWorkspace(wsAbs); err != nil {
+				return err
+			}
 			// Ctrl-C stops Enrichment between Units and keeps its Run journal for --resume.
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
