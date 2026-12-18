@@ -63,3 +63,23 @@ func TestWorkspaceNameRefusesRunsBecauseItIsTheRunJournalFolder(t *testing.T) {
 		t.Errorf("WorkspaceNameFrom(%q) = %q, %v, want it accepted", "acme-runs", got, err)
 	}
 }
+
+func TestGitOwnerOfRemoteIsHostPlusNamespacePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:acme/x.git":              "github.com/acme",
+		"https://github.com/acme/x":              "github.com/acme",
+		"ssh://git@GitHub.com:22/acme/x.git":     "github.com/acme",
+		"gitlab.com/acme/platform/x":             "gitlab.com/acme/platform",
+		"https://gitlab.com/acme/platform/x.git": "gitlab.com/acme/platform",
+	} {
+		got, err := domain.GitOwnerOfRemote(in)
+		if err != nil || string(got) != want {
+			t.Errorf("GitOwnerOfRemote(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "acme/x", "https://github.com/x", "git@github.com:x.git"} {
+		if got, err := domain.GitOwnerOfRemote(in); err == nil {
+			t.Errorf("GitOwnerOfRemote(%q) = %q, want an error", in, got)
+		}
+	}
+}
