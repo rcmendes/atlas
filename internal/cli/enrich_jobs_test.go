@@ -40,7 +40,7 @@ func workspaceWithUnits(t *testing.T, n int) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	ws := t.TempDir()
-	yaml := "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: some-model\n"
+	yaml := "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: some-model\n"
 	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}

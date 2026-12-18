@@ -126,7 +126,7 @@ func prefixWorkspace(t *testing.T) string {
 // mapFolder makes dir a Map folder that commands find with -C: it holds workspace.yaml.
 func mapFolder(t *testing.T, dir string) string {
 	t.Helper()
-	write(t, filepath.Join(dir, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(dir, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	return dir
 }
 

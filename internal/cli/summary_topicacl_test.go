@@ -18,7 +18,7 @@ func TestScanSummaryCountsPublishesConsumesByJoinKey(t *testing.T) {
 		"acls/orders.yaml":   "writes: [orders.created]\nreads: [payments.settled]\n",
 		"acls/payments.yaml": "writes: [payments.settled]\nreads: [orders.created]\n",
 	})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/payments.git\n  - git@github.com:acme/platform-deploy.git\n"+
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/payments.git\n      - url: git@github.com:acme/platform-deploy.git\n"+
 		"conventions:\n  - name: acls\n    kind: topic-acl\n    file: \"acls/{unit}.yaml\"\n    fields: {read: reads, write: writes}\n")
 	var stderr bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
@@ -54,7 +54,7 @@ func TestScanSummaryWarnsOfACLFilesThatNameNoUnitOrSeveral(t *testing.T) {
 		"acls/ghost.yaml":  "writes: [ghost.topic]\npassword: do-not-record\n",
 		"acls/api.yaml":    "writes: [api.topic]\n",
 	})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/twin-a.git\n  - git@github.com:acme/twin-b.git\n  - git@github.com:acme/platform-deploy.git\n"+
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/twin-a.git\n      - url: git@github.com:acme/twin-b.git\n      - url: git@github.com:acme/platform-deploy.git\n"+
 		"conventions:\n  - name: acls\n    kind: topic-acl\n    file: \"acls/{unit}.yaml\"\n    fields: {read: reads, write: writes}\n")
 	var stderr bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {

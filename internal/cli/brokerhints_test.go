@@ -22,7 +22,7 @@ services:
   bus: {image: "redpandadata/redpanda"}
 `,
 		"config/app.yml": "queue: ${KAFKA_BOOTSTRAP_HOST}\n",
-	}, "repositories:\n  - git@github.com:acme/hub.git\n")
+	}, "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\n")
 	raw, err := os.ReadFile(filepath.Join(ws, "map.json"))
 	if err != nil {
 		t.Fatal(err)

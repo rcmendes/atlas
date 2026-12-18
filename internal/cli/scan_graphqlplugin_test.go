@@ -28,7 +28,7 @@ func TestScanOfGraphQLPluginFixtureShowsACallToTheInterfaceAndAnUnresolvedUse(t 
 	summaryClone(t, root, "orders", map[string]string{"Cargo.toml": "[package]\nname = \"orders\"\n", "Dockerfile": "FROM scratch\n",
 		"src/main/resources/schema.graphqls": "type Query { a: Int }\n"})
 	summaryClone(t, root, "web", map[string]string{"pom.xml": pluginFixturePom, "Dockerfile": "FROM scratch\n"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/web.git\n"+
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/web.git\n"+
 		"conventions:\n  - name: schema-plugin\n    kind: graphql-plugin\n    file: pom.xml\n    fields: {element: plugin/configuration/schemaProvider}\n")
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {

@@ -46,7 +46,7 @@ func publishScan(t *testing.T) (mapJSON, stderr, root, ws string) {
 		publishMain: "orders publisher", publishTest: "orders test"})
 	summaryClone(t, root, "billing", map[string]string{"Cargo.toml": "[package]\nname = \"billing\"\n", "Dockerfile": "FROM scratch\n",
 		consumeMain: "billing listener"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"+
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n"+
 		"extractors:\n  jvmmessaging:\n    listenerAnnotations: [OnMessage]\n    publisherTypes: [Outbox]\n")
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {

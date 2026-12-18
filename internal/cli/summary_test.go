@@ -36,7 +36,7 @@ func summaryFixture(t *testing.T) (root, ws string) {
 	summaryWrite(t, filepath.Join(repo, "src/lib.rs"), "")
 	summaryGit(t, repo, "add", ".")
 	summaryGit(t, repo, "commit", "-q", "-m", "init")
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	return root, ws
 }
 
@@ -63,7 +63,7 @@ func TestScanSummaryExplainsZeroUnitRepositories(t *testing.T) {
 	root, ws := summaryFixture(t)
 	summaryClone(t, root, "empty", map[string]string{"README.md": "empty\n"})
 	summaryClone(t, root, "hidden", map[string]string{"hidden/package.json": `{"name":"hidden"}`, ".atlas.yaml": "units: []\n"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/empty.git\n  - git@github.com:acme/hidden.git\nexclude:\n  - hidden\n")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/empty.git\n      - url: git@github.com:acme/hidden.git\nexclude:\n  - hidden\n")
 	var stderr bytes.Buffer
 	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 0 {
@@ -143,7 +143,7 @@ func TestScanNextStepIsAPIModeWhenTheKeyIsSet(t *testing.T) {
 func TestScanSummaryIncludesMissingCloneOnFailure(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/ghost.git\n")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/ghost.git\n")
 	var stderr bytes.Buffer
 	code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr)
 	if code != 1 {

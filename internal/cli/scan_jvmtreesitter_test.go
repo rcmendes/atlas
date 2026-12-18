@@ -39,7 +39,7 @@ func realJavaScan(t *testing.T, extra string) (mapJSON, stderr string) {
 		dir + "BaseHandler.java": javaFixture(t, "BaseHandler.java"), dir + "OrderService.java": javaFixture(t, "OrderService.java")})
 	summaryClone(t, root, "billing", map[string]string{"Cargo.toml": "[package]\nname = \"billing\"\n", "Dockerfile": "FROM scratch\n",
 		dir + "OrderListener.java": javaFixture(t, "OrderListener.java"), "src/test/java/example/orders/OrderListenerTest.java": javaFixture(t, "OrderListenerTest.java")})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"+realSettings+extra)
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n"+realSettings+extra)
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {
 		t.Fatalf("scan exit %d:\n%s", code, errb.String())

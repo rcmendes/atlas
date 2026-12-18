@@ -46,7 +46,7 @@ func prFixture(t *testing.T) (root, ws string) {
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders\"\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "REQ-9 from a commit")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
 	return
 }
 
@@ -104,7 +104,7 @@ func TestPullRequestsAndCommitsBothFeedRequirementHistory(t *testing.T) {
 // With pull request access working but nothing cited, the history source is pull_request, not mixed.
 func TestRequirementHistorySourceWithNoCitations(t *testing.T) {
 	root, ws, _ := fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
 	defer cli.WithPullRequests(map[domain.RepositoryName][]ports.PullRequest{"acme/orders": {}})()
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)

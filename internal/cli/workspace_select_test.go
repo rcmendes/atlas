@@ -134,7 +134,7 @@ func TestSeveralWorkspacesListingTheRepositoryAskForAName(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
 	for _, n := range []string{"one", "two"} {
-		write(t, filepath.Join(home, ".atlas", n, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+		write(t, filepath.Join(home, ".atlas", n, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	}
 	write(t, filepath.Join(home, ".atlas", "workspaces.yaml"), "workspaces:\n"+
 		"  - name: one\n    home: "+filepath.Join(home, ".atlas", "one")+"\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n"+

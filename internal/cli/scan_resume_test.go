@@ -26,7 +26,7 @@ func (x scannedExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) (
 	return nil, nil
 }
 
-const twoRepositories = "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n"
+const twoRepositories = "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: https://github.com/acme/ghost.git\n"
 
 // failedScan leaves a Run journal behind: acme/orders is done, acme/ghost has no clone yet.
 func failedScan(t *testing.T) (root, ws string) {

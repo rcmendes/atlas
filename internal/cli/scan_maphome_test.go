@@ -24,7 +24,7 @@ func TestScanWithoutRootUsesInRepositoryMapHostParent(t *testing.T) {
 	git(t, repo, "commit", "-q", "-m", "init")
 	ws := filepath.Join(repo, ".atlas")
 	// The SSH and HTTPS spellings of the same origin both match.
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - https://github.com/acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: https://github.com/acme/orders.git\n")
 
 	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
@@ -52,7 +52,7 @@ func TestScanNeverExtractsTheInRepositoryMapFolder(t *testing.T) {
 	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
 	ws := filepath.Join(repo, ".atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	write(t, filepath.Join(ws, "notes.md"), "not a Unit source")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
@@ -80,7 +80,7 @@ func TestMapOnlyCommitDoesNotCiteRequirements(t *testing.T) {
 	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
 	ws := filepath.Join(repo, ".atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
 	initialSHA := git(t, repo, "rev-parse", "HEAD")
@@ -125,7 +125,7 @@ func TestScanWithoutRootFindsSiblingRepositories(t *testing.T) {
 		git(t, repo, "commit", "-q", "-m", "init")
 	}
 	ws := filepath.Join(root, "hub", ".atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/hub.git\n  - git@github.com:acme/billing.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\n      - url: git@github.com:acme/billing.git\n")
 
 	code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 	if code != 0 {
@@ -149,7 +149,7 @@ func TestMapOnlyChangesDoNotStaleARootUnitProfile(t *testing.T) {
 	git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n")
 	ws := filepath.Join(repo, ".atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
 
@@ -181,7 +181,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		repo := filepath.Join(root, "orders")
 		git(t, root, "init", "-q", "-b", "main", repo)
 		ws := filepath.Join(repo, ".atlas")
-		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+		write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 
 		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 {
@@ -199,7 +199,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		git(t, root, "init", "-q", "-b", "main", repo)
 		git(t, repo, "remote", "add", "origin", "git@gitlab.com:acme/orders.git")
 		ws := filepath.Join(repo, ".atlas")
-		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+		write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 
 		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 || !strings.Contains(errOut, "does not match") {
@@ -212,7 +212,7 @@ func TestScanWithoutRootValidatesTheHostRepository(t *testing.T) {
 		git(t, root, "init", "-q", "-b", "main", repo)
 		git(t, repo, "remote", "add", "origin", "git@github.com:acme/orders.git")
 		ws := filepath.Join(repo, ".atlas")
-		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/other.git\n")
+		write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/other.git\n")
 
 		code, _, errOut := runCLI([]string{"-C", ws, "scan"}, "")
 		if code != 1 {
@@ -240,7 +240,7 @@ func TestScanLinksRequirementsThroughTheTemplate(t *testing.T) {
 		git(t, repo, "add", ".")
 		git(t, repo, "commit", "-q", "-m", "PAY-1 init")
 		ws := filepath.Join(repo, ".atlas")
-		write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'PAY-[0-9]+'\n"+tc.yaml)
+		write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'PAY-[0-9]+'\n"+tc.yaml)
 		if code, _, errOut := runCLI([]string{"-C", ws, "scan"}, ""); code != 0 {
 			t.Fatalf("exit %d: %s", code, errOut)
 		}

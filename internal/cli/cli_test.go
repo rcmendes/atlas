@@ -46,7 +46,7 @@ func fixture(t *testing.T) (root, ws, sha string) {
 	write(t, filepath.Join(repo, "src/lib.rs"), "")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n")
 	return root, ws, git(t, repo, "rev-parse", "HEAD")
 }
 
@@ -166,7 +166,7 @@ func TestScanMapInsideRepositoryDoesNotChurnSHA(t *testing.T) {
 	git(t, repo, "commit", "-q", "-m", "init")
 	// The Workspace folder (and so the Map) lives inside the scanned Repository.
 	ws := filepath.Join(repo, "atlas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/hub.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/hub.git\n")
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -202,7 +202,7 @@ func TestMissingCloneIsReportedAndLeavesPreviousMapIntact(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(ws, "map.json"))
 	before = append(before, "\n\n"...) // a rewrite would normalise this away
 	write(t, filepath.Join(ws, "map.json"), string(before))
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n  - https://github.com/acme/phantom.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: https://github.com/acme/ghost.git\n      - url: https://github.com/acme/phantom.git\n")
 	code, err := atlas(root, ws)
 	if code != 1 || !strings.Contains(err, "acme/ghost") || !strings.Contains(err, "acme/phantom") {
 		t.Fatal(code, err)
@@ -228,7 +228,7 @@ func TestScanEmitsStructuredLogEvents(t *testing.T) {
 func TestScanWarnsAboutUnopenableRepositoryAsStructuredLog(t *testing.T) {
 	root, ws, _ := fixture(t)
 	atlas(root, ws)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: https://github.com/acme/ghost.git\n")
 	code, errOut := atlas(root, ws)
 	if code != 1 {
 		t.Fatal(code, errOut)
@@ -253,7 +253,7 @@ func TestScanReportsWhyARepositoryCouldNotBeOpened(t *testing.T) {
 	write(t, filepath.Join(feat, "a.txt"), "x")
 	git(t, feat, "add", ".")
 	git(t, feat, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/plain.git\n  - git@github.com:acme/feat.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/plain.git\n      - url: git@github.com:acme/feat.git\n")
 	code, err := atlas(root, ws)
 	if code != 1 {
 		t.Fatal(code)
@@ -270,8 +270,8 @@ func TestScanReportsWhyARepositoryCouldNotBeOpened(t *testing.T) {
 
 func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 	root, ws, _ := fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories: []\n")
-	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "workspace.yaml") || !strings.Contains(err, "repositories") {
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core: []\n")
+	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "workspace.yaml") || !strings.Contains(err, "profiles") {
 		t.Fatal(code, err)
 	}
 	if code, err := atlas(root, t.TempDir()); code != 1 || !strings.Contains(err, "workspace.yaml") {
@@ -282,10 +282,10 @@ func TestInvalidOrMissingWorkspaceYaml(t *testing.T) {
 func TestReposListsWorkspaceRemoteURLs(t *testing.T) {
 	_, ws, _ := fixture(t)
 	write(t, filepath.Join(ws, "workspace.yaml"),
-		"repositories:\n"+
-			"  - git@github.com:acme/orders.git\n"+
-			"  - https://gitlab.com/acme/billing\n"+
-			"  - ssh://git@git.acme.dev/team/tools.git\n")
+		"profiles:\n  - name: default\n    core:\n"+
+			"      - url: git@github.com:acme/orders.git\n"+
+			"      - url: https://gitlab.com/acme/billing\n"+
+			"      - url: ssh://git@git.acme.dev/team/tools.git\n")
 	var out, errb bytes.Buffer
 	if code := cli.RunIO([]string{"-C", ws, "repos"}, strings.NewReader(""), &out, &errb); code != 0 {
 		t.Fatal(code, errb.String())
@@ -323,8 +323,8 @@ func TestTwoRepositoriesLinkedByGitDependencyWithPin(t *testing.T) {
 	write(t, filepath.Join(bill, "crates/billing-client/Cargo.toml"), "[package]\nname = \"billing-client\"\n")
 	git(t, bill, "add", ".")
 	git(t, bill, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"+
-		"internal:\n  prefixes: [acme-]\n  git_orgs: [acme]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n"+
+		"    owners: [github.com/acme]\n    prefixes: [acme-]\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -444,7 +444,7 @@ func TestKnowledgeProductAreasInferComponentDomains(t *testing.T) {
 	write(t, filepath.Join(hub, "docs/product/areas/discovery-portal/acceptance.md"), "# Discovery and Portal\n")
 	git(t, hub, "add", ".")
 	git(t, hub, "commit", "-q", "-m", "areas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/api.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/api.git\n      - url: git@github.com:acme/hub.git\n        knowledge: true\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -578,8 +578,8 @@ func TestFlutterAppDependsOnPinnedGitPackage(t *testing.T) {
 		"lib/main.dart": "",
 	})
 	mk("core", map[string]string{"pubspec.yaml": "name: acme_core\n", "lib/core.dart": ""})
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n  - git@github.com:acme/core.git\n"+
-		"internal:\n  prefixes: [acme_]\n  git_orgs: [acme]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/shop.git\n      - url: git@github.com:acme/core.git\n"+
+		"    owners: [github.com/acme]\n    prefixes: [acme_]\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -629,7 +629,7 @@ void main(List<String> args) async {
 	write(t, filepath.Join(notes, "src/lib.rs"), "")
 	git(t, notes, "add", ".")
 	git(t, notes, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:apoema-ai/mobile.git\n  - git@github.com:apoema-ai/notes-core.git\ninternal:\n  git_orgs: [apoema-ai]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:apoema-ai/mobile.git\n      - url: git@github.com:apoema-ai/notes-core.git\n    owners: [github.com/apoema-ai]\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -685,8 +685,8 @@ func TestNpmWorkspaceRepositoryLinkedToBunLibraryByGitTag(t *testing.T) {
 	write(t, filepath.Join(ui, "package.json"), `{"name":"@acme/ui"}`)
 	git(t, ui, "add", ".")
 	git(t, ui, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/web.git\n  - git@github.com:acme/ui.git\n"+
-		"internal:\n  prefixes: [\"@acme/\"]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/web.git\n      - url: git@github.com:acme/ui.git\n"+
+		"    prefixes: [\"@acme/\"]\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -729,7 +729,7 @@ func TestGoModulesLinkedByTagPinAndReplace(t *testing.T) {
 	})
 	mk("billing", map[string]string{"go.mod": "module github.com/acme/billing\n"})
 	mk("shared", map[string]string{"go.mod": "module github.com/acme/shared\n"})
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/shared.git\ninternal:\n  git_orgs: [acme]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/shared.git\n    owners: [github.com/acme]\n")
 	if code, err := atlas(root, ws); code != 0 || !cleanRun(err) {
 		t.Fatal(code, err)
 	}
@@ -769,7 +769,7 @@ func TestRequirementHistoryFromCommitMessages(t *testing.T) {
 	write(t, filepath.Join(repo, "crates/ledger/src.rs"), "x")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "no id here")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: 'REQ-[0-9]+'\n")
 	if code, err := atlas(root, ws); code != 0 || !strings.Contains(err, "using commit messages") {
 		t.Fatal(code, err)
 	}
@@ -834,7 +834,7 @@ func TestNoPatternMeansNoRequirementHistory(t *testing.T) {
 
 func TestInvalidRequirementPatternIsReported(t *testing.T) {
 	root, ws, _ := fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  pattern: '['\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nrequirements:\n  pattern: '['\n")
 	if code, err := atlas(root, ws); code != 1 || !strings.Contains(err, "requirements.pattern") {
 		t.Fatal(code, err)
 	}
@@ -859,7 +859,7 @@ func TestScanMatchesConsumerToProviderAndListsUnresolved(t *testing.T) {
 		"Cargo.toml":      "[package]\nname = \"orders\"\n",
 		"k8s/deploy.yaml": "env:\n  - name: BILLING_SERVICE_URL\n  - name: ACME_SHIPPING_URL\n    value: hunter2\n",
 	})
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\ninternal:\n  prefixes: [acme-]\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/orders.git\n    prefixes: [acme-]\n")
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -914,7 +914,7 @@ func TestPinnedContractConventionLinksToProviderOpenAPI(t *testing.T) {
 		git(t, repo, "add", ".")
 		git(t, repo, "commit", "-q", "-m", "init")
 	}
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/web.git\n"+
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/billing.git\n      - url: git@github.com:acme/web.git\n"+
 		"conventions:\n  - name: pinned-contract\n    file: contract.pin.json\n    fields: {provider: provider, tag: tag, asset: asset}\n")
 	if code, msg := atlas(root, ws); code != 0 {
 		t.Fatal(code, msg)
@@ -942,7 +942,7 @@ func TestPinnedContractConventionLinksToProviderOpenAPI(t *testing.T) {
 
 func TestInvalidConventionRuleFailsConfigValidation(t *testing.T) {
 	root, ws, _ := fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nconventions:\n  - name: pin\n    file: x.json\n    fields: {provider: p}\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/orders.git\nconventions:\n  - name: pin\n    file: x.json\n    fields: {provider: p}\n")
 	code, msg := atlas(root, ws)
 	if code != 1 || !strings.Contains(msg, "conventions[0]: fields.tag") {
 		t.Fatal(code, msg)

@@ -190,7 +190,7 @@ func gitRepoWith(t *testing.T, files map[string]string) (dir, url string) {
 	return dir, "file://localhost" + dir
 }
 
-const wsYAML = "repositories:\n  - git@github.com:acme/api.git\n  - https://github.com/acme/web.git\n"
+const wsYAML = "profiles:\n  - name: default\n    core:\n      - url: git@github.com:acme/api.git\n      - url: https://github.com/acme/web.git\n"
 
 func TestInstallMapPointsAtJoin(t *testing.T) {
 	home := t.TempDir()
@@ -216,7 +216,7 @@ func TestJoinRegistersADedicatedMapAtItsRepositoryRoot(t *testing.T) {
 	// The clone root is the Workspace folder itself: workspace.yaml sits at its top.
 	read(t, filepath.Join(home, ".atlas/maps/workspace.yaml"))
 	// A refresh pull of the same root picks up new Repositories.
-	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(wsYAML+"  - git@github.com:acme/jobs.git\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(wsYAML+"      - url: git@github.com:acme/jobs.git\n"), 0o644)
 	gitRun(t, dir, "commit", "-qam", "more")
 	if code, out := runJoin(t, home, url); code != 0 {
 		t.Fatal(out)
