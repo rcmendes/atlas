@@ -59,3 +59,14 @@ func TestReposWithAnUnknownProfileListsTheKnownOnes(t *testing.T) {
 		t.Fatalf("atlas repos --profile nope = %d, stdout %q, stderr %q; want a non-zero exit naming the known profiles", code, out, errOut)
 	}
 }
+
+func TestACoreRepositoryFlaggedInAProfileIsAKnowledgeRepository(t *testing.T) {
+	root, ws, _ := fixture(t)
+	write(t, filepath.Join(ws, "workspace.yaml"), "profiles:\n  - name: docs\n    core:\n      - url: git@github.com:acme/orders.git\n        knowledge: true\n")
+	if code, errOut := atlas(root, ws); code != 0 || !cleanRun(errOut) {
+		t.Fatalf("atlas scan = %d, %s", code, errOut)
+	}
+	if m, _ := readMap(t, ws); len(m.Repositories) != 1 || m.Repositories[0].Name != "acme/orders" || !m.Repositories[0].Knowledge {
+		t.Fatalf("map.json Repositories = %+v, want acme/orders as a Knowledge repository", m.Repositories)
+	}
+}
