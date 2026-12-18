@@ -39,6 +39,26 @@ func TestScanSummaryNamesEachStrayCloneAsUnlistedOrExcluded(t *testing.T) {
 	}
 }
 
+func TestScanSummaryNamesASecondCloneOfACoreRepositoryAsADuplicate(t *testing.T) {
+	withTerminalStderr(t)
+	root, ws := summaryFixture(t)
+	strayClone(t, root, "orders-copy", "https://github.com/acme/orders.git")
+	var stderr bytes.Buffer
+	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	out := stderr.String()
+	if want := "  orders-copy (github.com/acme/orders): duplicate clone of Core Repository acme/orders"; !strings.Contains(out, want) {
+		t.Errorf("summary lacks %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "folder=orders-copy status=duplicate") {
+		t.Errorf("the log does not name the second clone as a duplicate:\n%s", out)
+	}
+	if strings.Contains(out, "orders-copy (github.com/acme/orders): unlisted") {
+		t.Errorf("a listed origin is called unlisted:\n%s", out)
+	}
+}
+
 func TestAFailedScanSummaryStillNamesStrayClones(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)

@@ -100,18 +100,23 @@ type Clone struct {
 	Folder, Origin string
 }
 
-// Stray is a clone in the scan root that the scan skipped: no Workspace profile lists its origin, or the origin
-// falls under an exclusion.
+// Stray is a clone in the scan root that the scan skipped: no Workspace profile lists its origin, the origin
+// falls under an exclusion, or it is a second clone of a Core Repository already mapped from another folder.
 type Stray struct {
 	// Origin is the clone's origin as host and path, without scheme or credentials; "" when it has none.
 	Folder, Origin string
 	// Excluded is the exclusion the origin falls under; nil when the clone is merely unlisted.
 	Excluded *core.Exclusion
+	// DuplicateOf is the Core Repository this clone is a second copy of; "" when it is not one.
+	DuplicateOf domain.RepositoryName
 }
 
-// Status is "excluded" or "unlisted".
+// Status is "duplicate", "excluded" or "unlisted".
 func (s Stray) Status() string {
-	if s.Excluded != nil {
+	switch {
+	case s.DuplicateOf != "":
+		return "duplicate"
+	case s.Excluded != nil:
 		return "excluded"
 	}
 	return "unlisted"
@@ -426,9 +431,9 @@ func matchClones(root, wsDir string, cfg core.Workspace, deps Deps) (map[domain.
 	for _, c := range clones {
 		dir := filepath.Join(root, c.Folder)
 		name, listed := coreByRemote[domain.RemoteIdentity(c.Origin)]
-		// shortcut: a second clone of a mapped Core Repository is reported as unlisted, the first folder wins;
-		// give it its own status if duplicate clones turn out to be common.
-		if _, taken := dirs[name]; listed && c.Origin != "" && !taken {
+		listed = listed && c.Origin != ""
+		_, taken := dirs[name]
+		if listed && !taken {
 			dirs[name] = dir
 			continue
 		}
@@ -437,7 +442,10 @@ func matchClones(root, wsDir string, cfg core.Workspace, deps Deps) (map[domain.
 		}
 		// The identity drops any credentials an origin URL carries, as the Stray is logged and printed.
 		s := Stray{Folder: c.Folder, Origin: domain.RemoteIdentity(c.Origin)}
-		if e, ok := cfg.Exclusion(c.Origin); ok {
+		if listed {
+			// The first folder in folder order is mapped; later clones of the same origin are skipped.
+			s.DuplicateOf = name
+		} else if e, ok := cfg.Exclusion(c.Origin); ok {
 			s.Excluded = &e
 		}
 		strays = append(strays, s)

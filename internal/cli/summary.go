@@ -116,7 +116,10 @@ func renderStrays(w io.Writer, strays []scan.Stray) {
 			origin = "no origin remote"
 		}
 		why := "unlisted in every Workspace profile"
-		if s.Excluded != nil {
+		switch {
+		case s.DuplicateOf != "":
+			why = "duplicate clone of Core Repository " + string(s.DuplicateOf) + ", mapped from another folder"
+		case s.Excluded != nil:
 			why = "excluded by " + s.Excluded.String()
 		}
 		fmt.Fprintf(w, "  %s (%s): %s\n", s.Folder, origin, why)
