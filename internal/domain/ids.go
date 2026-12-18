@@ -90,6 +90,17 @@ func GitOwnerOfRemote(url string) (GitOwner, error) {
 	return GitOwner(string(h) + "/" + strings.Join(segs[:len(segs)-1], "/")), nil
 }
 
+// GitOwnerFrom validates an owner written as a host plus a namespace path, such as github.com/acme; a
+// trailing slash is dropped.
+func GitOwnerFrom(s string) (GitOwner, error) {
+	host, p, _ := strings.Cut(strings.TrimSuffix(strings.TrimSpace(s), "/"), "/")
+	h, err := HostFrom(host)
+	if err != nil || p == "" || slices.Contains(strings.Split(p, "/"), "") || strings.ContainsAny(p, " \t\n") {
+		return "", fmt.Errorf("invalid Git owner %q: expected a host and a namespace path, such as github.com/acme", s)
+	}
+	return GitOwner(string(h) + "/" + p), nil
+}
+
 // Covers reports whether other is o itself or one of its subgroups, matching whole path segments only:
 // github.com/acme covers github.com/acme/platform but not github.com/acme-labs.
 func (o GitOwner) Covers(other GitOwner) bool {

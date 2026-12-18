@@ -83,3 +83,20 @@ func TestGitOwnerOfRemoteIsHostPlusNamespacePath(t *testing.T) {
 		}
 	}
 }
+
+func TestGitOwnerFromTakesAHostAndANamespacePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"github.com/acme":          "github.com/acme",
+		"GitLab.com/acme/platform": "gitlab.com/acme/platform",
+		" github.com/acme/ ":       "github.com/acme",
+	} {
+		if got, err := domain.GitOwnerFrom(in); err != nil || string(got) != want {
+			t.Errorf("GitOwnerFrom(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "acme", "github.com", "github.com/", "github.com//acme", "github.com/ac me"} {
+		if got, err := domain.GitOwnerFrom(in); err == nil {
+			t.Errorf("GitOwnerFrom(%q) = %q, want an error", in, got)
+		}
+	}
+}
