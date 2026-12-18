@@ -307,10 +307,11 @@ func requirementProposal(root, ws string, d bootstrap.Discovery) (core.Requireme
 		return core.RequirementProposal{}, false
 	}
 	names := make([]domain.RepositoryName, len(d.Repositories))
+	remotes := make([]string, len(d.Repositories))
 	for i, r := range d.Repositories {
-		names[i] = r.Name
+		names[i], remotes[i] = r.Name, r.Remote
 	}
-	return detectRequirementPattern(root, names)
+	return detectRequirementPattern(root, names, remotes)
 }
 
 func addRequirementPattern(ws string, p core.RequirementProposal, ok bool, stdout io.Writer) {

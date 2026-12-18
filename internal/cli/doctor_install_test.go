@@ -308,6 +308,28 @@ func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferabl
 	}
 }
 
+func TestDoctorFindsACoreRepositoryClonedIntoARenamedFolderByItsOrigin(t *testing.T) {
+	home, _ := healthy(t, "")
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	initDoctorRepo(t, root, "billing-renamed", "https://github.com/acme/billing.git")
+	ws := filepath.Join(orders, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/billing.git")
+	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := runDoctorOn(t, home, ws)
+	if err != nil || !strings.Contains(out, "pass  Repository clones") {
+		t.Fatalf("doctor on a clone in a renamed folder: err %v, want a passing Repository clones line:\n%s", err, out)
+	}
+}
+
 func TestDoctorVerifiesClonesUnderTheRecordedScanRootOfALocalOnlyMap(t *testing.T) {
 	home, _ := healthy(t, "")
 	root := t.TempDir()
@@ -628,5 +650,14 @@ func TestDoctorPointsAV016MachineAtAtlasSetup(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestMapFolderFindsTheInRepositoryMapHostClonedIntoARenamedFolder(t *testing.T) {
+	root := t.TempDir()
+	host := initDoctorRepo(t, root, "orders-renamed", "git@github.com:acme/orders.git")
+	e := registryEntry{Name: "acme", Home: "https://github.com/acme/orders.git", Path: ".atlas", Root: root}
+	if got, want := e.mapFolder(t.TempDir()), filepath.Join(host, ".atlas"); got != want {
+		t.Fatalf("mapFolder of %+v = %s, want %s", e, got, want)
 	}
 }

@@ -114,6 +114,10 @@ func (e registryEntry) mapFolder(home string) string {
 		return filepath.Join(e.Home, filepath.FromSlash(e.Path))
 	}
 	if e.Root != "" && e.Path != "." {
+		if host, ok := clonesByOrigin(e.Root)[domain.RemoteIdentity(e.Home)]; ok {
+			return filepath.Join(host, filepath.FromSlash(e.Path))
+		}
+		// No clone of the host yet: the folder `atlas clone` would create.
 		if n, err := domain.RepositoryNameOfRemote(e.Home); err == nil {
 			return filepath.Join(e.Root, n.Folder(), filepath.FromSlash(e.Path))
 		}
