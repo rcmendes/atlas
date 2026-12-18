@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/config"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 func load(t *testing.T, yaml string) (config.Workspace, error) {
@@ -18,31 +19,27 @@ func load(t *testing.T, yaml string) (config.Workspace, error) {
 	return config.Load(dir)
 }
 
-func TestKnowledgeMustBeAListedRepository(t *testing.T) {
-	w, err := load(t, "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+func TestACoreRepositoryFlaggedKnowledgeIsAKnowledgeRepository(t *testing.T) {
+	w, err := load(t, testutil.ProfileYAML("git@github.com:acme/orders.git", "git@github.com:acme/hub.git")+"        knowledge: true\n")
 	if err != nil || len(w.Knowledge) != 1 || w.Knowledge[0] != "acme/hub" {
 		t.Fatal(w.Knowledge, err)
-	}
-	_, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
-	if err == nil || !strings.Contains(err.Error(), "knowledge[0]") || !strings.Contains(err.Error(), "not listed under repositories") {
-		t.Fatal(err)
 	}
 }
 
 func TestRepositoriesSharingAFolderNameAreRejected(t *testing.T) {
-	_, err := load(t, "repositories:\n  - git@github.com:a/x.git\n  - git@github.com:b/x.git\n")
+	_, err := load(t, testutil.ProfileYAML("git@github.com:a/x.git", "git@github.com:b/x.git"))
 	if err == nil || !strings.Contains(err.Error(), "a/x") || !strings.Contains(err.Error(), "b/x") || !strings.Contains(err.Error(), "same folder") {
 		t.Fatal(err)
 	}
 }
 
 func TestExcludePathsAreValidated(t *testing.T) {
-	w, err := load(t, "repositories:\n  - git@github.com:acme/orders.git\nexclude:\n  - spikes\n  - docs/legacy/\n  - labs/*\n")
+	w, err := load(t, orders+"exclude:\n  - spikes\n  - docs/legacy/\n  - labs/*\n")
 	if err != nil || len(w.Exclude) != 3 || w.Exclude[0] != "spikes" || w.Exclude[1] != "docs/legacy" || w.Exclude[2] != "labs/*" {
 		t.Fatal(w.Exclude, err)
 	}
 	for _, bad := range []string{"/abs", "a/../b", "", "  "} {
-		_, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\nexclude:\n  - \""+bad+"\"\n")
+		_, err = load(t, orders+"exclude:\n  - \""+bad+"\"\n")
 		if bad != "" && bad != "  " {
 			// "" and whitespace normalize to empty and are rejected too
 		}
@@ -94,7 +91,7 @@ func TestEnrichmentBlockIsOptionalAndOverridesOnlyWhatItSets(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"+body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(orders+body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,12 +114,12 @@ func TestEnrichmentBlockIsOptionalAndOverridesOnlyWhatItSets(t *testing.T) {
 }
 
 func TestRequirementsURLTemplateIsValidated(t *testing.T) {
-	base := "repositories:\n  - git@github.com:acme/orders.git\nrequirements:\n  url: "
+	base := orders + "requirements:\n  url: "
 	w, err := load(t, base+"https://tracker.example/browse/{id}\n")
 	if err != nil || w.RequirementURL != "https://tracker.example/browse/{id}" {
 		t.Fatal(w.RequirementURL, err)
 	}
-	if w, err = load(t, "repositories:\n  - git@github.com:acme/orders.git\n"); err != nil || w.RequirementURL != "" {
+	if w, err = load(t, orders); err != nil || w.RequirementURL != "" {
 		t.Fatal(w.RequirementURL, err)
 	}
 	for _, bad := range []string{"ftp://tracker.example/{id}", "javascript:alert({id})", "//tracker.example/{id}", "https://tracker.example/browse", "https://tracker.example/{id}/{id}"} {
@@ -133,7 +130,10 @@ func TestRequirementsURLTemplateIsValidated(t *testing.T) {
 	}
 }
 
-const convBase = "repositories:\n  - git@github.com:acme/orders.git\nconventions:\n"
+// orders is a profiles block listing one Core Repository, for tests about the other workspace.yaml settings.
+var orders = testutil.ProfileYAML("git@github.com:acme/orders.git")
+
+var convBase = orders + "conventions:\n"
 
 func TestConventionRuleKindDefaultsToPinnedContract(t *testing.T) {
 	w, err := load(t, convBase+"  - name: pin\n    file: x.json\n    fields: {provider: p, tag: t, asset: a}\n")
@@ -203,10 +203,6 @@ func TestRemoteURLStartingWithADashIsRefused(t *testing.T) {
 	_, err := load(t, profileWith("--upload-pack=touch /tmp/pwned/x"))
 	if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "starts with -") {
 		t.Fatalf("Load(dash URL) error = %v, want a refusal naming profiles[0].core[0]", err)
-	}
-	_, err = load(t, "repositories:\n  - \"-oProxyCommand=x/y\"\n")
-	if err == nil || !strings.Contains(err.Error(), "repositories[0]") {
-		t.Fatalf("Load(dash URL under repositories) error = %v, want a refusal naming repositories[0]", err)
 	}
 }
 

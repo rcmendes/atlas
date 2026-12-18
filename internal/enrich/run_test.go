@@ -22,6 +22,7 @@ import (
 	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/runjournal"
+	"github.com/rcmendes/atlas/internal/testutil"
 )
 
 const profileReply = `{"purpose":"Does work","capabilities":["Work"],"owningTeam":"team-a","stack":["Go"],"components":{}}`
@@ -39,7 +40,7 @@ func ownHome(t *testing.T) {
 func workspaceWith(t *testing.T, keys ...string) string {
 	t.Helper()
 	ws := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(testutil.ProfileYAML("git@github.com:acme/orders.git")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var units []core.MapUnit

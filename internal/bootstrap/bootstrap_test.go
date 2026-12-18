@@ -60,29 +60,25 @@ func TestRenderLeavesOptionalBlocksAsComments(t *testing.T) {
 	}
 }
 
-func TestMergeOfTheOldFormProposesKnowledgeOnlyWhenAbsent(t *testing.T) {
+func TestMergeAfterAFileWithNoTrailingNewlineProposesKnowledgeOnNewClones(t *testing.T) {
 	d := Discovery{
-		Repositories: []Repository{{Remote: "git@github.com:acme/docs.git", Name: "acme/docs"}},
-		Knowledge:    []KnowledgeCandidate{{Remote: "git@github.com:acme/docs.git"}},
+		Repositories: []Repository{
+			{Remote: "git@github.com:acme/api.git", Name: "acme/api"},
+			{Remote: "git@github.com:acme/docs.git", Name: "acme/docs"},
+		},
+		Knowledge: []KnowledgeCandidate{{Remote: "git@github.com:acme/docs.git", Indicators: []string{"adr"}}},
 	}
-	bare := "repositories:\n- git@github.com:acme/docs.git" // no trailing newline, unindented items
+	bare := "profiles:\n- name: default\n  core:\n  - url: git@github.com:acme/api.git" // no trailing newline, unindented items
 	got, missing, err := merge([]byte(bare), d)
-	if err != nil || len(missing) != 0 {
-		t.Fatal(err, missing)
-	}
-	if !strings.HasPrefix(string(got), bare+"\n\n") || strings.Contains(string(got), "internal:") || !strings.Contains(string(got), "knowledge:\n  - git@github.com:acme/docs.git\n") {
-		t.Errorf("absent keys not proposed:\n%s", got)
-	}
-
-	kept := "repositories:\n  - git@github.com:acme/docs.git\ninternal:\n  prefixes: [acme-]\nknowledge: []\n"
-	if got, _, err := merge([]byte(kept), d); err != nil || string(got) != kept {
-		t.Errorf("present keys must be left alone, got %v:\n%s", err, got)
+	want := bare + "\n  - url: git@github.com:acme/docs.git\n    knowledge: true # proposed: adr\n"
+	if err != nil || len(missing) != 0 || string(got) != want {
+		t.Errorf("merge(no trailing newline) = %v %v:\n%s\nwant\n%s", err, missing, got, want)
 	}
 }
 
 func TestMergeRefusesToRewriteAFlowList(t *testing.T) {
 	d := Discovery{Repositories: []Repository{{Remote: "git@github.com:acme/new.git", Name: "acme/new"}}}
-	if _, _, err := merge([]byte("repositories: [git@github.com:acme/old.git]\n"), d); err == nil || !strings.HasSuffix(err.Error(), "add git@github.com:acme/new.git by hand") {
+	if _, _, err := merge([]byte("profiles:\n  - name: default\n    core: [{url: git@github.com:acme/old.git}]\n"), d); err == nil || !strings.HasSuffix(err.Error(), "add git@github.com:acme/new.git by hand") {
 		t.Errorf("want an error naming the remote to add, got %v", err)
 	}
 }
