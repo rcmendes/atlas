@@ -68,9 +68,10 @@ jobs:
             # leaves the host alone (a clone of a listed Repository) and fails on a folder holding anything else.
             root="$(dirname "$PWD")"
           fi
-          # atlas clone clones each Core Repository listed in workspace.yaml that is missing from $root (default
-          # branch only), the same command a laptop runs. The read-only clone token reaches git only through this
-          # call's environment (a subshell), never global git config, so the Map push below keeps the workflow's token.
+          # atlas clone clones each Core Repository listed in workspace.yaml that is missing from $root (a full
+          # clone with every branch, checked out on its default branch), the same command a laptop runs. The
+          # read-only clone token reaches git only through this call's environment (a subshell), never global git
+          # config, so the Map push below keeps the workflow's token.
           (
             if [ -n "$CLONE_TOKEN" ]; then
               auth="https://x-access-token:${CLONE_TOKEN}@github.com/"
