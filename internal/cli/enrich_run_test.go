@@ -56,7 +56,7 @@ func scannedWSWithRoot(t *testing.T) (ws, root string) {
 	os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \"orders-api\"\nversion = \"0.1.0\"\n"), 0o644)
 	runGit(t, repo, "add", ".")
 	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: some-model\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/orders.git")+"enrichment:\n  provider: anthropic\n  model: some-model\n"), 0o644)
 	if code := Run([]string{"-C", ws, "scan", "--root", root}, &bytes.Buffer{}); code != 0 {
 		t.Fatal("scan failed")
 	}
@@ -147,7 +147,7 @@ func TestEnrichRunNeedsProviderConfigAndKeyFromEnv(t *testing.T) {
 	if _, err := newProvider(config.Enrichment{}); err != nil {
 		t.Fatalf("ANTHROPIC_API_KEY alone should be enough: %v", err)
 	}
-	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: nope\n  model: m\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/orders.git")+"enrichment:\n  provider: nope\n  model: m\n"), 0o644)
 	if code, _, errs := runEnrich(t, ws); code != 1 || !strings.Contains(errs, "enrichment.provider") {
 		t.Fatal(code, errs)
 	}

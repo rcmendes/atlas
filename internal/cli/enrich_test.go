@@ -200,7 +200,7 @@ func TestWorkspaceYamlFlagsKnowledgeRepository(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	// A Descriptor flag and the workspace.yaml entry agree harmlessly.
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\nknowledge:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), cli.WorkspaceProfile{Core: []string{"git@github.com:acme/orders.git"}, Knowledge: []string{"git@github.com:acme/orders.git"}}.YAML())
 	write(t, filepath.Join(repo, ".atlas.yaml"), "knowledge: true\n")
 	commit(t, repo)
 	for _, both := range []bool{true, false} {

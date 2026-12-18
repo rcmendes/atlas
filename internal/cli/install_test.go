@@ -190,14 +190,15 @@ func gitRepoWith(t *testing.T, files map[string]string) (dir, url string) {
 	return dir, "file://localhost" + dir
 }
 
-const wsYAML = "repositories:\n  - git@github.com:acme/api.git\n  - https://github.com/acme/web.git\n"
+var wsYAML = profileYAML("git@github.com:acme/api.git", "https://github.com/acme/web.git")
 
 // gitRepoHostingMap makes a Repository whose .atlas/workspace.yaml lists the Repository itself, as an
 // In-Repository Map's host must be a Core Repository.
 func gitRepoHostingMap(t *testing.T) string {
 	t.Helper()
 	dir, url := gitRepoWith(t, map[string]string{".atlas/workspace.yaml": wsYAML})
-	if err := os.WriteFile(filepath.Join(dir, ".atlas/workspace.yaml"), []byte(wsYAML+"  - "+url+"\n"), 0o644); err != nil {
+	hosted := profileYAML("git@github.com:acme/api.git", "https://github.com/acme/web.git", url)
+	if err := os.WriteFile(filepath.Join(dir, ".atlas/workspace.yaml"), []byte(hosted), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitRun(t, dir, "commit", "-qam", "host is core")
@@ -228,7 +229,7 @@ func TestJoinRegistersADedicatedMapAtItsRepositoryRoot(t *testing.T) {
 	// The clone root is the Workspace folder itself: workspace.yaml sits at its top.
 	read(t, filepath.Join(home, ".atlas/maps/workspace.yaml"))
 	// A refresh pull of the same root picks up new Repositories.
-	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(wsYAML+"  - git@github.com:acme/jobs.git\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/api.git", "https://github.com/acme/web.git", "git@github.com:acme/jobs.git")), 0o644)
 	gitRun(t, dir, "commit", "-qam", "more")
 	if code, out := runJoin(t, home, url); code != 0 {
 		t.Fatal(out)

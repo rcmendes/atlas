@@ -59,7 +59,7 @@ func messagingScan(t *testing.T, settings string) (mapJSON, stderr, root, ws str
 	root, ws = t.TempDir(), t.TempDir()
 	summaryClone(t, root, "orders", map[string]string{"Cargo.toml": messagingPom, "Dockerfile": "FROM scratch\n",
 		messagingMain: "main listener", messagingTest: "test listener"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n"+settings)
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git")+settings)
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {
 		t.Fatalf("scan exit %d:\n%s", code, errb.String())
@@ -203,7 +203,7 @@ func TestScanWithConfiguredListenersButNoParserBuildWarnsAndRecordsRepositoryPar
 	withTerminalStderr(t)
 	root, ws := t.TempDir(), t.TempDir()
 	summaryClone(t, root, "orders", map[string]string{"Cargo.toml": messagingPom, "Dockerfile": "FROM scratch\n", messagingMain: "main listener"})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n"+messagingSettings)
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git")+messagingSettings)
 	var errb bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &errb); code != 0 {
 		t.Fatalf("scan exit %d:\n%s", code, errb.String())
