@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -288,4 +289,21 @@ func GraphQLPluginRuleOf(name, file, element string) (ConventionRule, error) {
 		return ConventionRule{}, fmt.Errorf("rule %q: fields.element: name the element path that holds the provider, such as plugin/configuration/provider", name)
 	}
 	return ConventionRule{Kind: GraphQLPluginKind, Name: name, File: file, Element: element}, nil
+}
+
+// RemoteIdentity canonicalises a git remote enough to compare the same repository across
+// SSH and HTTPS spellings while still distinguishing the same owner/name on different hosts.
+func RemoteIdentity(raw string) string {
+	s := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(raw), ".git"), "/")
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+		return strings.ToLower(u.Host) + "/" + strings.Trim(u.Path, "/")
+	}
+	if colon := strings.Index(s, ":"); colon > 0 && !strings.Contains(s[:colon], "/") {
+		host := s[:colon]
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			host = host[at+1:]
+		}
+		return strings.ToLower(host) + "/" + strings.Trim(s[colon+1:], "/")
+	}
+	return s
 }

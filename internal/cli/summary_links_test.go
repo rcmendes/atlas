@@ -15,6 +15,9 @@ func TestScanSummaryCountsEntryPointsAndNamesRepositoriesWithoutLinks(t *testing
 	summaryWrite(t, filepath.Join(repo, "openapi.yaml"), "openapi: 3.0.0\ninfo:\n  title: Orders API\npaths:\n  /orders:\n    get: {}\n    post: {}\n")
 	summaryGit(t, repo, "add", ".")
 	summaryGit(t, repo, "commit", "-q", "-m", "api")
+	// An unknown host gives no links.
+	summaryGit(t, repo, "remote", "set-url", "origin", "https://git.example.com/acme/orders.git")
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("https://git.example.com/acme/orders.git"))
 	var stderr bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())

@@ -107,7 +107,7 @@ func TestScanDescriptorEntryPointsAndUses(t *testing.T) {
 	write(t, filepath.Join(repo, "vendor/pay/pay.proto"), "package pay;\nservice P { rpc Charge(X) returns (X); }\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "x")
-	git(t, repo, "remote", "add", "origin", "https://github.com/org/orders.git")
+	git(t, repo, "remote", "set-url", "origin", "https://github.com/acme/orders.git")
 	if code, out, errOut := scanCLI(root, ws); code != 0 {
 		t.Fatal(code, out, errOut)
 	}
@@ -131,7 +131,7 @@ func TestScanDescriptorEntryPointsAndUses(t *testing.T) {
 		switch e.Kind {
 		case "command":
 			cmds++
-			if e.Interface != nil || !strings.HasPrefix(e.URL, "https://github.com/org/orders/blob/") || strings.HasPrefix(e.Source.Location, "vendor") {
+			if e.Interface != nil || !strings.HasPrefix(e.URL, "https://github.com/acme/orders/blob/") || strings.HasPrefix(e.Source.Location, "vendor") {
 				t.Errorf("%+v", e)
 			}
 		case "operation":

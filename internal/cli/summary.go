@@ -29,6 +29,8 @@ func isCharDevice(w io.Writer) bool {
 
 // renderScanSummary writes the per-Repository outcome and the next Enrichment step for a terminal user.
 func renderScanSummary(w io.Writer, s scan.Summary) {
+	// Strays are named even when no Repository was scanned, since a typo in a profile is their usual cause.
+	defer renderStrays(w, s.Strays)
 	if len(s.Repositories) == 0 {
 		return
 	}
@@ -100,4 +102,23 @@ func renderScanSummary(w io.Writer, s scan.Summary) {
 		step = "run `atlas enrich` (API mode, " + e.APIKeyEnv + " is set)"
 	}
 	fmt.Fprintf(w, "Next step: %s; %s.\n", step, need)
+}
+
+// renderStrays names each clone in the scan root that the scan skipped, and why.
+func renderStrays(w io.Writer, strays []scan.Stray) {
+	if len(strays) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "Skipped clones: %d not mapped.\n", len(strays))
+	for _, s := range strays {
+		origin := s.Origin
+		if origin == "" {
+			origin = "no origin remote"
+		}
+		why := "unlisted in every Workspace profile"
+		if s.Excluded != nil {
+			why = "excluded by " + s.Excluded.String()
+		}
+		fmt.Fprintf(w, "  %s (%s): %s\n", s.Folder, origin, why)
+	}
 }

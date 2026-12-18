@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -37,13 +36,13 @@ func checkMapHost(ws string, cfg config.Workspace) error {
 	if err != nil || remote == "" || isCoreRemote(cfg, remote) {
 		return nil
 	}
-	return fmt.Errorf("invalid workspace.yaml: the In-Repository Map's host Repository %s is not a Core Repository of any Workspace profile; add its remote under a profile's core", remoteIdentity(remote))
+	return fmt.Errorf("invalid workspace.yaml: the In-Repository Map's host Repository %s is not a Core Repository of any Workspace profile; add its remote under a profile's core", domain.RemoteIdentity(remote))
 }
 
 // isCoreRemote reports whether remote, in its SSH or HTTPS spelling, is the remote of a Core Repository.
 func isCoreRemote(cfg config.Workspace, remote string) bool {
-	id := remoteIdentity(remote)
-	return slices.ContainsFunc(cfg.RemoteURLs, func(u string) bool { return remoteIdentity(u) == id })
+	id := domain.RemoteIdentity(remote)
+	return slices.ContainsFunc(cfg.RemoteURLs, func(u string) bool { return domain.RemoteIdentity(u) == id })
 }
 
 // inferScanRoot finds the parent folder of the Repository that hosts an in-Repository Map.
@@ -73,23 +72,6 @@ func inferScanRoot(ws string) (string, error) {
 		return "", fmt.Errorf("cannot infer --root: %s is %s by its origin remote, but workspace.yaml does not list that Repository; add its remote to repositories or pass --root <dir>", top, name)
 	}
 	return "", fmt.Errorf("cannot infer --root: workspace.yaml lists %s, but its remote does not match origin %s; correct the repositories entry or pass --root <dir>", name, remote)
-}
-
-// remoteIdentity canonicalises a git remote enough to compare the same repository across
-// SSH and HTTPS spellings while still distinguishing the same owner/name on different hosts.
-func remoteIdentity(raw string) string {
-	s := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(raw), ".git"), "/")
-	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
-		return strings.ToLower(u.Host) + "/" + strings.Trim(u.Path, "/")
-	}
-	if colon := strings.Index(s, ":"); colon > 0 && !strings.Contains(s[:colon], "/") {
-		host := s[:colon]
-		if at := strings.LastIndex(host, "@"); at >= 0 {
-			host = host[at+1:]
-		}
-		return strings.ToLower(host) + "/" + strings.Trim(s[colon+1:], "/")
-	}
-	return s
 }
 
 func scanGit(dir string, args ...string) (string, error) {

@@ -15,6 +15,7 @@ func scanRepos(t *testing.T, repos map[string]map[string]string, workspaceYAML s
 	for name, files := range repos {
 		repo := filepath.Join(root, name)
 		git(t, root, "init", "-q", "-b", "main", repo)
+		addOrigin(t, repo)
 		for f, c := range files {
 			write(t, filepath.Join(repo, f), c)
 		}
@@ -92,6 +93,7 @@ func scanMapFiles(t *testing.T, files map[string]string, workspaceYAML string) (
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	for f, c := range files {
 		write(t, filepath.Join(repo, f), c)
 	}
