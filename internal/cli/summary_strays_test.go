@@ -31,7 +31,7 @@ func TestScanSummaryNamesEachStrayCloneAsUnlistedOrExcluded(t *testing.T) {
 	for _, want := range []string{
 		"Skipped clones: 2",
 		"  scratch (github.com/acme/scratch): unlisted in every Workspace profile",
-		`  lib (gitlab.com/acme/vendored/lib): excluded by excluded Git owner gitlab.com/acme/vendored of Workspace profile "default"`,
+		`  lib (gitlab.com/acme/vendored/lib): falls under excluded Git owner gitlab.com/acme/vendored of Workspace profile "default"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary lacks %q:\n%s", want, out)

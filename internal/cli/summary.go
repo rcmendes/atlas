@@ -120,7 +120,7 @@ func renderStrays(w io.Writer, strays []scan.Stray) {
 		case s.DuplicateOf != "":
 			why = "duplicate clone of Core Repository " + string(s.DuplicateOf) + ", mapped from another folder"
 		case s.Excluded != nil:
-			why = "excluded by " + s.Excluded.String()
+			why = "falls under " + s.Excluded.String()
 		}
 		fmt.Fprintf(w, "  %s (%s): %s\n", s.Folder, origin, why)
 	}
