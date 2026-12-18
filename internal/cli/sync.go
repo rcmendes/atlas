@@ -66,8 +66,13 @@ func fastForwardAll(root string, clones []scan.Clone, urls []string, log *slog.L
 // or why it skipped the clone without touching its files: a detached HEAD, no upstream, uncommitted changes or
 // untracked files, or a branch that has diverged from its upstream. It never switches branches.
 func fastForward(dir string) (result, skipped string, err error) {
-	if _, err := syncGit(dir, "symbolic-ref", "-q", "HEAD"); err != nil {
+	_, err = syncGit(dir, "symbolic-ref", "-q", "HEAD")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return "", "detached HEAD", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("git symbolic-ref HEAD failed (%v)", err)
 	}
 	if _, err := syncGit(dir, "rev-parse", "--abbrev-ref", "@{upstream}"); err != nil {
 		return "", "the current branch has no upstream", nil

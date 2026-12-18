@@ -68,8 +68,9 @@ func TestSyncFastForwardsACloneBehindItsUpstream(t *testing.T) {
 func workTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := tree(t, dir)
+	gitDir := filepath.Join(dir, ".git")
 	for p := range out {
-		if rel, _ := filepath.Rel(dir, p); rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+		if p == gitDir || strings.HasPrefix(p, gitDir+string(filepath.Separator)) {
 			delete(out, p)
 		}
 	}
@@ -109,7 +110,7 @@ func TestSyncSkipsAndNamesACloneItMustNotTouch(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("atlas sync with %s = %d, %s; want zero, a skip is not a failure", c.name, code, errOut)
 			}
-			if !strings.Contains(errOut, "result=skipped") || !strings.Contains(errOut, c.reason) {
+			if !strings.Contains(errOut, "folder=orders result=skipped") || !strings.Contains(errOut, c.reason) {
 				t.Errorf("atlas sync with %s logged %q, want orders skipped naming %q", c.name, errOut, c.reason)
 			}
 			if after := workTree(t, clone); !maps.Equal(before, after) {
@@ -149,5 +150,26 @@ func TestSyncWithNoUpstreamChangesChangesNothingAndExitsZero(t *testing.T) {
 	}
 	if got, want := dirEntries(t, root), []string{"billing", "orders"}; !slices.Equal(got, want) {
 		t.Errorf("atlas sync left %q in the clone folder, want %q", got, want)
+	}
+}
+
+func TestSyncWithAProfileFastForwardsOnlyItsCoreRepositories(t *testing.T) {
+	orders, web := remoteRepo(t, "orders"), remoteRepo(t, "web")
+	ws, _ := cloneWorkspace(t,
+		cli.WorkspaceProfile{Name: "payments", Core: []string{orders}},
+		cli.WorkspaceProfile{Name: "front", Core: []string{web}})
+	root := syncedClones(t, ws)
+	advance(t, orders, "NEW.md")
+	advance(t, web, "NEW.md")
+
+	code, _, errOut := runCLI([]string{"-C", ws, "sync", "--profile", "payments"}, "")
+	if code != 0 {
+		t.Fatalf("atlas sync --profile payments = %d, %s", code, errOut)
+	}
+	if got := git(t, filepath.Join(root, "orders"), "log", "-1", "--format=%s"); got != "add NEW.md" {
+		t.Errorf("clone orders after atlas sync --profile payments: last commit %q, want %q", got, "add NEW.md")
+	}
+	if got := git(t, filepath.Join(root, "web"), "log", "-1", "--format=%s"); got != "init" {
+		t.Errorf("clone web after atlas sync --profile payments: last commit %q, want init (not in the profile)", got)
 	}
 }
