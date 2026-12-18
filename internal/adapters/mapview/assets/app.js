@@ -201,8 +201,9 @@
     const p = u.profile || {};
     return [u.key, u.displayName, ...domainsOf(u), p.purpose, ...(p.capabilities || []), ...(p.concepts || [])].join('\n').toLowerCase().includes(q);
   };
-  // inWsProfile says whether a Workspace profile lists the Unit's Repository.
-  const inWsProfile = (u, name) => (state.snap.profilesOf.get(u.repository) || []).includes(name);
+  // inWsProfile says whether a Workspace profile lists any Repository the Unit spans: its code's or a Deployment's.
+  const inWsProfile = (u, name) => [u.repository, ...(u.deployments || []).map((d) => (d.source || {}).repository)]
+    .some((r) => (state.snap.profilesOf.get(r) || []).includes(name));
   // passesFilters is the kind, repository, domain, Workspace profile and Unit profile selects; the search box is handled by the caller.
   function passesFilters(u) {
     if ($('f-kind').value && u.kind !== $('f-kind').value) return false;

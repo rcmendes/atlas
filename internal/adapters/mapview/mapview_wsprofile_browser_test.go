@@ -133,3 +133,19 @@ func TestChoosingAWorkspaceProfileShowsOnlyItsUnitsInBrowser(t *testing.T) {
 		t.Errorf("graph Units with the Workspace profile cleared = %s, want 4", got)
 	}
 }
+
+// TestAUnitSpanningTwoRepositoriesShowsWhenEitherIsInTheWorkspaceProfileInBrowser chooses the profile that lists only
+// the Repository a Unit is deployed from, not the one that holds its code.
+func TestAUnitSpanningTwoRepositoriesShowsWhenEitherIsInTheWorkspaceProfileInBrowser(t *testing.T) {
+	v := wsProfileView{impactPage(t, wsProfileMap(t)), t}
+	v.choose("payments")
+	if got, want := v.indexNames(), []string{"Pay Svc", "Route Svc"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("index with Workspace profile payments = %v, want %v", got, want)
+	}
+
+	v.openGraphWithAllPlaced()
+	v.choose("payments")
+	if got := v.graphUnits(); got != "2" {
+		t.Errorf("graph Units with Workspace profile payments = %s, want 2 (Pay Svc, Route Svc)", got)
+	}
+}
