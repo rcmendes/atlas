@@ -54,6 +54,17 @@ func (w Workspace) WorkspaceProfile(name string) (WorkspaceProfile, bool) {
 	return WorkspaceProfile{}, false
 }
 
+// ProfilesOf names the Workspace profiles that list n as a Core Repository, in workspace.yaml order.
+func (w Workspace) ProfilesOf(n domain.RepositoryName) []string {
+	var names []string
+	for _, p := range w.Profiles {
+		if slices.Contains(p.Repositories, n) {
+			names = append(names, p.Name)
+		}
+	}
+	return names
+}
+
 // Classifier decides Internal from every Workspace profile's own Git owners and name prefixes, plus those of the
 // old internal key.
 func (w Workspace) Classifier() Classifier {
