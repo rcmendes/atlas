@@ -277,3 +277,19 @@ func TestLoadDoesNotCheckTheInRepositoryMapHost(t *testing.T) {
 		t.Fatalf("Load(%s) error = %v, want none", ws, err)
 	}
 }
+
+func TestRemoteURLWithAQueryOrFragmentIsRefusedWithoutEchoingIt(t *testing.T) {
+	for _, u := range []string{
+		"https://gitlab.com/acme/orders.git?private_token=hunter2pass",
+		"https://gitlab.com/acme/orders.git#hunter2pass",
+		"git@gitlab.com:acme/orders.git?access_token=hunter2pass",
+	} {
+		_, err := load(t, profileWith(u))
+		if err == nil || !strings.Contains(err.Error(), "profiles[0].core[0]") || !strings.Contains(err.Error(), "query string or fragment") {
+			t.Fatalf("Load(%q) error = %v, want a query refusal naming profiles[0].core[0]", u, err)
+		}
+		if strings.Contains(err.Error(), "hunter2pass") {
+			t.Fatalf("Load(%q) error %q echoes the secret", u, err)
+		}
+	}
+}
