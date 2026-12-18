@@ -94,6 +94,13 @@ func setup(args []string, stdin io.Reader, stdout io.Writer, log *slog.Logger) e
 		}
 	}
 
+	// bootstrap.Update refuses an old-form workspace.yaml too, but only after the legacy folder moved.
+	for _, dir := range []string{ws, legacy} {
+		if err := refuseOldFormIn(dir); err != nil {
+			return err
+		}
+	}
+
 	d, err := bootstrap.Discover(rootAbs)
 	if err != nil {
 		return err
@@ -264,6 +271,18 @@ func listAndInstall(home string, e registryEntry, ws, harnesses string, stdout i
 	}
 	fmt.Fprintln(stdout, "listed", e.Name, "in", registryFile(home))
 	return installOrNote([]string{"--harness", harnesses}, stdout, log)
+}
+
+// refuseOldFormIn returns config.RefuseOldForm's error for dir's workspace.yaml; a folder without one passes.
+func refuseOldFormIn(dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "workspace.yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return config.RefuseOldForm(raw)
 }
 
 // moveLegacyMapFolder moves a v0.16 Map folder from ~/.atlas/<name>/<name> up to
