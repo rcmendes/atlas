@@ -58,8 +58,8 @@ func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 	ws := filepath.Join(home, ".atlas", "acme")
 	file := filepath.Join(ws, "workspace.yaml")
 	// Hand edits: a comment inside the list and an exclude.
-	edited := strings.Replace(read(t, file), "  - git@github.com:acme/orders.git\n",
-		"  - git@github.com:acme/orders.git\n  # kept by hand\n", 1) + "exclude:\n  - vendor\n"
+	edited := strings.Replace(read(t, file), "      - url: git@github.com:acme/orders.git\n",
+		"      - url: git@github.com:acme/orders.git\n      # kept by hand\n", 1) + "exclude:\n  - vendor\n"
 	write(t, file, edited)
 	repo := initRepo(t, root, "shipping", "git@github.com:acme/shipping.git")
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"shipping-api\"\n")
@@ -71,7 +71,7 @@ func TestSetupRerunKeepsHandEditsAndOnlyAddsNewClones(t *testing.T) {
 	}
 	got := read(t, file)
 	// The new clone is the only change: removing its line gives back the hand-edited file byte for byte.
-	added := "  - git@github.com:acme/shipping.git\n"
+	added := "      - url: git@github.com:acme/shipping.git\n"
 	if !strings.Contains(got, added) || strings.Replace(got, added, "", 1) != edited {
 		t.Errorf("re-run should only add the new clone; got:\n%s", got)
 	}
@@ -87,7 +87,7 @@ func TestSetupRerunKeepsAndFlagsARepositoryWithNoClone(t *testing.T) {
 		t.Fatalf("first run, exit %d: %s %s", code, out, errOut)
 	}
 	file := filepath.Join(home, ".atlas", "acme", "workspace.yaml")
-	edited := strings.Replace(read(t, file), "repositories:\n", "repositories:\n  - git@github.com:acme/legacy.git\n", 1)
+	edited := strings.Replace(read(t, file), "    core:\n", "    core:\n      - url: git@github.com:acme/legacy.git\n", 1)
 	write(t, file, edited)
 
 	// The scan still refuses a Map with a missing clone; workspace.yaml must survive that unchanged.
