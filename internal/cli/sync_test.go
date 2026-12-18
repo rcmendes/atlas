@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,5 +61,63 @@ func TestSyncFastForwardsACloneBehindItsUpstream(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "result=fast-forwarded") {
 		t.Errorf("atlas sync logged %q, want orders fast-forwarded", errOut)
+	}
+}
+
+// workTree is tree without .git, whose bookkeeping (FETCH_HEAD, remote refs) a fetch may write.
+func workTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := tree(t, dir)
+	for p := range out {
+		if rel, _ := filepath.Rel(dir, p); rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+			delete(out, p)
+		}
+	}
+	return out
+}
+
+func TestSyncSkipsAndNamesACloneItMustNotTouch(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		reason string
+		prep   func(t *testing.T, clone string)
+	}{
+		{"uncommitted changes", "uncommitted changes", func(t *testing.T, clone string) {
+			write(t, filepath.Join(clone, "README.md"), "edited\n")
+		}},
+		{"diverged branch", "diverged", func(t *testing.T, clone string) {
+			write(t, filepath.Join(clone, "LOCAL.md"), "local\n")
+			git(t, clone, "add", ".")
+			git(t, clone, "commit", "-q", "-m", "local")
+		}},
+		{"detached HEAD", "detached HEAD", func(t *testing.T, clone string) {
+			git(t, clone, "checkout", "-q", "--detach")
+		}},
+		{"no upstream", "no upstream", func(t *testing.T, clone string) {
+			git(t, clone, "checkout", "-q", "-b", "mine")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			orders := remoteRepo(t, "orders")
+			ws, _ := cloneWorkspace(t, cli.WorkspaceProfile{Core: []string{orders}})
+			clone := filepath.Join(syncedClones(t, ws), "orders")
+			c.prep(t, clone)
+			advance(t, orders, "NEW.md")
+			before, head := workTree(t, clone), git(t, clone, "rev-parse", "HEAD")
+
+			code, _, errOut := runCLI([]string{"-C", ws, "sync"}, "")
+			if code != 0 {
+				t.Fatalf("atlas sync with %s = %d, %s; want zero, a skip is not a failure", c.name, code, errOut)
+			}
+			if !strings.Contains(errOut, "result=skipped") || !strings.Contains(errOut, c.reason) {
+				t.Errorf("atlas sync with %s logged %q, want orders skipped naming %q", c.name, errOut, c.reason)
+			}
+			if after := workTree(t, clone); !maps.Equal(before, after) {
+				t.Errorf("atlas sync with %s changed the clone's files:\nbefore %v\nafter  %v", c.name, before, after)
+			}
+			if got := git(t, clone, "rev-parse", "HEAD"); got != head {
+				t.Errorf("atlas sync with %s moved HEAD to %s, want %s", c.name, got, head)
+			}
+		})
 	}
 }

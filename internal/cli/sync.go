@@ -45,13 +45,16 @@ func fastForwardAll(root string, clones []scan.Clone, urls []string, log *slog.L
 		if c.Origin == "" || !ok {
 			continue
 		}
-		result, err := fastForward(filepath.Join(root, c.Folder))
-		if err != nil {
+		result, skipped, err := fastForward(filepath.Join(root, c.Folder))
+		switch {
+		case err != nil:
 			log.Error("sync", "repository", n, "folder", c.Folder, "result", "failed", "reason", err.Error())
 			failed = append(failed, string(n)+" ("+err.Error()+")")
-			continue
+		case skipped != "":
+			log.Warn("sync", "repository", n, "folder", c.Folder, "result", "skipped", "reason", skipped)
+		default:
+			log.Info("sync", "repository", n, "folder", c.Folder, "result", result)
 		}
-		log.Info("sync", "repository", n, "folder", c.Folder, "result", result)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("atlas sync: %d clones failed to fast-forward: %s", len(failed), strings.Join(failed, "; "))
@@ -59,23 +62,45 @@ func fastForwardAll(root string, clones []scan.Clone, urls []string, log *slog.L
 	return nil
 }
 
-// fastForward fetches the clone in dir and fast-forwards its current branch to its upstream, returning what it did.
-func fastForward(dir string) (string, error) {
+// fastForward fetches the clone in dir and fast-forwards its current branch to its upstream, returning what it did,
+// or why it skipped the clone without touching its files: a detached HEAD, no upstream, uncommitted changes or
+// untracked files, or a branch that has diverged from its upstream. It never switches branches.
+func fastForward(dir string) (result, skipped string, err error) {
+	if _, err := syncGit(dir, "symbolic-ref", "-q", "HEAD"); err != nil {
+		return "", "detached HEAD", nil
+	}
+	if _, err := syncGit(dir, "rev-parse", "--abbrev-ref", "@{upstream}"); err != nil {
+		return "", "the current branch has no upstream", nil
+	}
+	status, err := syncGit(dir, "status", "--porcelain")
+	if err != nil {
+		return "", "", fmt.Errorf("git status failed (%v)", err)
+	}
+	if status != "" {
+		return "", "uncommitted changes or untracked files", nil
+	}
 	if _, err := syncGit(dir, "fetch", "-q"); err != nil {
 		// git's own message can carry the remote URL with its credentials, so only the exit status is kept.
-		return "", fmt.Errorf("git fetch failed (%v); run git fetch in %s to see why", err, dir)
+		return "", "", fmt.Errorf("git fetch failed (%v); run git fetch in %s to see why", err, dir)
 	}
 	current, err := isAncestor(dir, "@{upstream}", "HEAD")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if current {
-		return "up to date", nil
+		return "up to date", "", nil
+	}
+	behind, err := isAncestor(dir, "HEAD", "@{upstream}")
+	if err != nil {
+		return "", "", err
+	}
+	if !behind {
+		return "", "the current branch has diverged from its upstream", nil
 	}
 	if _, err := syncGit(dir, "merge", "-q", "--ff-only", "@{upstream}"); err != nil {
-		return "", fmt.Errorf("git merge --ff-only failed (%v)", err)
+		return "", "", fmt.Errorf("git merge --ff-only failed (%v)", err)
 	}
-	return "fast-forwarded", nil
+	return "fast-forwarded", "", nil
 }
 
 // isAncestor reports whether commit a is an ancestor of (or the same as) commit b in dir.
