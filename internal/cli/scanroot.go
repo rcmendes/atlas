@@ -69,9 +69,9 @@ func inferScanRoot(ws string) (string, error) {
 		return filepath.Dir(top), nil
 	}
 	if !slices.Contains(cfg.Repositories, name) {
-		return "", fmt.Errorf("cannot infer --root: %s is %s by its origin remote, but workspace.yaml does not list that Repository; add its remote to repositories or pass --root <dir>", top, name)
+		return "", fmt.Errorf("cannot infer --root: %s is %s by its origin remote, but workspace.yaml does not list that Repository; add its remote under a Workspace profile's core or pass --root <dir>", top, name)
 	}
-	return "", fmt.Errorf("cannot infer --root: workspace.yaml lists %s, but its remote does not match origin %s; correct the repositories entry or pass --root <dir>", name, remote)
+	return "", fmt.Errorf("cannot infer --root: workspace.yaml lists %s, but its remote does not match origin %s; correct its core entry or pass --root <dir>", name, remote)
 }
 
 func scanGit(dir string, args ...string) (string, error) {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,10 @@ import (
 
 	"github.com/rcmendes/atlas/internal/domain"
 )
+
+// ErrOldForm marks a workspace.yaml still in the form Workspace profiles replaced; its message carries the
+// equivalent profile, so `atlas setup` is no fix for it.
+var ErrOldForm = errors.New("the old form is no longer read")
 
 // placeholderHost stands in for the git host of an old org that no old remote shows.
 const placeholderHost = "<host>"
@@ -82,8 +87,8 @@ func RefuseOldForm(raw []byte) error {
 	if placeholder {
 		fix = fmt.Sprintf("; replace %s with the git host of each org no old remote shows", placeholderHost)
 	}
-	return fmt.Errorf("invalid workspace.yaml: the old form (%s) is no longer read; replace those keys with this equivalent Workspace profile and keep the other keys%s:\n\n%s",
-		strings.Join(found, ", "), fix, b.String())
+	return fmt.Errorf("invalid workspace.yaml: %w (%s); replace those keys with this equivalent Workspace profile and keep the other keys%s:\n\n%s",
+		ErrOldForm, strings.Join(found, ", "), fix, b.String())
 }
 
 // ownersOfOrgs turns each old host-less org into one Git owner per host on which an old remote's namespace starts
