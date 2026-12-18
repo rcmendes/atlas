@@ -6,7 +6,10 @@ import (
 	"github.com/rcmendes/atlas/internal/domain"
 )
 
+// Workspace is what workspace.yaml configures. Repositories, RemoteURLs and Knowledge are the union of every
+// Workspace profile's Core Repositories, in order of first appearance, plus those of the old repositories key.
 type Workspace struct {
+	Profiles     []WorkspaceProfile
 	Repositories []domain.RepositoryName
 	// RemoteURLs holds the remote URLs of Repositories, in the same order; it is what clones need.
 	RemoteURLs []string
@@ -27,6 +30,27 @@ type Workspace struct {
 	// Enrichment holds what workspace.yaml's enrichment block sets; zero when it has none. The
 	// API key is never stored here.
 	Enrichment Enrichment
+}
+
+// WorkspaceProfile is one named view over the Workspace: its Core Repositories, and the Git owners and name
+// prefixes it counts as its own.
+type WorkspaceProfile struct {
+	Name string
+	// Repositories are the profile's Core Repositories; RemoteURLs holds their URLs as written, in the same order.
+	Repositories []domain.RepositoryName
+	RemoteURLs   []string
+	Owners       []domain.GitOwner
+	Prefixes     []string
+}
+
+// Profile returns the Workspace profile with that name, and whether it exists.
+func (w Workspace) Profile(name string) (WorkspaceProfile, bool) {
+	for _, p := range w.Profiles {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return WorkspaceProfile{}, false
 }
 
 // Enrichment names the provider and model, and the environment variable that holds the API key.
