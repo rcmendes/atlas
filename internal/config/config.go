@@ -78,7 +78,7 @@ func Load(dir string) (Workspace, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
 	}
-	if err := refuseOldForm(raw); err != nil {
+	if err := RefuseOldForm(raw); err != nil {
 		return Workspace{}, err
 	}
 	var w Workspace

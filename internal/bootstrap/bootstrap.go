@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 )
@@ -249,19 +250,8 @@ func coreEntry(prefix, remote string, d Discovery) string {
 	return entry
 }
 
-func knowledgeBlock(d Discovery) string {
-	var b strings.Builder
-	b.WriteString("# Knowledge repositories hold the PRD, glossary and ADRs. Atlas detected\n")
-	b.WriteString("# the candidate(s) below; review them before relying on Enrichment.\n")
-	b.WriteString("knowledge:\n")
-	for _, k := range d.Knowledge {
-		b.WriteString("  - " + yamlScalar(k.Remote) + "\n")
-	}
-	return b.String()
-}
-
 // merge adds the discovered Repositories that existing does not list yet, each as a new line
-// after its last entry, and proposes internal and knowledge only when those keys are absent.
+// after its last entry; an old-form file with no profiles is refused with its equivalent.
 // Every other byte, comments included, is kept. missing lists entries with no discovered clone.
 func merge(existing []byte, d Discovery) (merged []byte, missing []domain.RepositoryName, err error) {
 	var doc yaml.Node
@@ -275,58 +265,13 @@ func merge(existing []byte, d Discovery) (merged []byte, missing []domain.Reposi
 	for top, i := doc.Content[0], 0; i+1 < len(top.Content); i += 2 {
 		keys[top.Content[i].Value] = top.Content[i+1]
 	}
+	if err := config.RefuseOldForm(existing); err != nil {
+		return nil, nil, err
+	}
 	if profiles := keys["profiles"]; profiles != nil {
 		return mergeProfiles(existing, profiles, d)
 	}
-	repos := keys["repositories"]
-	if repos == nil || repos.Kind != yaml.SequenceNode || len(repos.Content) == 0 {
-		return nil, nil, errors.New("repositories: must list at least one remote URL")
-	}
-	listed := map[domain.RepositoryName]bool{}
-	for _, n := range repos.Content {
-		if name, err := domain.RepositoryNameOfRemote(n.Value); err == nil {
-			listed[name] = true
-		}
-	}
-	found := map[domain.RepositoryName]bool{}
-	var add []string
-	for _, r := range d.Repositories {
-		found[r.Name] = true
-		if !listed[r.Name] {
-			add = append(add, yamlScalar(r.Remote))
-		}
-	}
-	for _, n := range repos.Content {
-		if name, err := domain.RepositoryNameOfRemote(n.Value); err == nil && !found[name] {
-			missing = append(missing, name)
-		}
-	}
-	lines := strings.SplitAfter(string(existing), "\n")
-	if len(add) != 0 {
-		// shortcut: a flow list ([a, b]) is not edited in place; setup never writes one.
-		if repos.Style&yaml.FlowStyle != 0 {
-			return nil, missing, fmt.Errorf("repositories: is a [flow] list; make it one remote per line, or add %s by hand", strings.Join(add, ", "))
-		}
-		last := repos.Content[len(repos.Content)-1]
-		at := last.Line - 1
-		if !strings.HasSuffix(lines[at], "\n") {
-			lines[at] += "\n"
-		}
-		// New entries copy the last entry's indentation, for example "  - ".
-		indent := lines[at][:last.Column-1]
-		for i := range add {
-			add[i] = indent + add[i] + "\n"
-		}
-		lines = append(lines[:at+1], append(add, lines[at+1:]...)...)
-	}
-	out := strings.Join(lines, "")
-	if keys["knowledge"] == nil && len(d.Knowledge) != 0 {
-		if !strings.HasSuffix(out, "\n") {
-			out += "\n"
-		}
-		out += "\n" + knowledgeBlock(d)
-	}
-	return []byte(out), missing, nil
+	return nil, nil, errors.New("profiles: must list at least one Workspace profile")
 }
 
 // mergeProfiles is merge for the profiles form: a Repository is listed when any Workspace profile

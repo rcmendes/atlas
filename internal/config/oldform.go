@@ -13,10 +13,10 @@ import (
 // placeholderHost stands in for the git host of an old org that no old remote shows.
 const placeholderHost = "<host>"
 
-// refuseOldForm returns an error when workspace.yaml has a top-level repositories, internal or knowledge key,
+// RefuseOldForm returns an error when workspace.yaml's raw bytes have a top-level repositories, internal or knowledge key,
 // which Workspace profiles replaced (ADR-0019). The error carries an equivalent profiles block with one profile,
 // default, so the user can paste it in place of those keys.
-func refuseOldForm(raw []byte) error {
+func RefuseOldForm(raw []byte) error {
 	var top map[string]any
 	if err := yaml.Unmarshal(raw, &top); err != nil {
 		return fmt.Errorf("invalid workspace.yaml: %w", err)
