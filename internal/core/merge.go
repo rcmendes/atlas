@@ -205,9 +205,10 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 		}
 	}
 	if d.GitURL != "" {
-		if n, err := domain.RepositoryNameOfRemote(d.GitURL); err == nil {
+		if owner, err := domain.GitOwnerOfRemote(d.GitURL); err == nil {
 			for _, o := range c.Orgs {
-				if strings.HasPrefix(string(n), o+"/") {
+				// shortcut: internal.git_orgs names carry no host, so each is read on the dependency's own host; profiles bring full Git owners.
+				if domain.GitOwner(owner.Host() + "/" + o).Covers(owner) {
 					return true
 				}
 			}

@@ -58,6 +58,50 @@ func RepositoryNameOfRemote(url string) (RepositoryName, error) {
 	return n, nil
 }
 
+// GitOwner is a git host plus a namespace path, such as github.com/acme or gitlab.com/acme/platform. It covers
+// every Repository under that path, subgroups included; the same namespace on two hosts is two owners.
+type GitOwner string
+
+var (
+	urlRe     = regexp.MustCompile(`(?i)^[a-z+]+://([^/]+)/(.*)$`)
+	scpHostRe = regexp.MustCompile(`^[^@/]+@([^:/]+):(.*)$`)
+)
+
+// GitOwnerOfRemote derives the owner of a remote URL: git@github.com:acme/x.git, https://github.com/acme/x and
+// the bare github.com/acme/x all give github.com/acme. A bare form needs a dotted host as its first segment.
+func GitOwnerOfRemote(url string) (GitOwner, error) {
+	s := strings.TrimSuffix(strings.TrimSpace(url), ".git")
+	var host, p string
+	if m := urlRe.FindStringSubmatch(s); m != nil {
+		host, p = m[1][strings.LastIndex(m[1], "@")+1:], m[2]
+		if i := strings.LastIndex(host, ":"); i >= 0 {
+			host = host[:i]
+		}
+	} else if m := scpHostRe.FindStringSubmatch(s); m != nil {
+		host, p = m[1], m[2]
+	} else if h, rest, ok := strings.Cut(s, "/"); ok && strings.Contains(h, ".") {
+		host, p = h, rest
+	}
+	h, err := HostFrom(host)
+	segs := strings.Split(p, "/")
+	if err != nil || len(segs) < 2 || slices.Contains(segs, "") || strings.ContainsAny(p, " \t\n") {
+		return "", fmt.Errorf("invalid remote URL %q: expected a host and owner/name", url)
+	}
+	return GitOwner(string(h) + "/" + strings.Join(segs[:len(segs)-1], "/")), nil
+}
+
+// Covers reports whether other is o itself or one of its subgroups, matching whole path segments only:
+// github.com/acme covers github.com/acme/platform but not github.com/acme-labs.
+func (o GitOwner) Covers(other GitOwner) bool {
+	return other == o || strings.HasPrefix(string(other), string(o)+"/")
+}
+
+// Host is the owner's git host, such as github.com.
+func (o GitOwner) Host() string {
+	h, _, _ := strings.Cut(string(o), "/")
+	return h
+}
+
 // Folder is where a clone is expected under --root: the last segment of the name.
 func (n RepositoryName) Folder() string {
 	s := string(n)
