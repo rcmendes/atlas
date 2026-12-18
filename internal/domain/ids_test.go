@@ -23,6 +23,24 @@ func TestRepositoryNameOfRemote(t *testing.T) {
 	}
 }
 
+func TestRemoteIdentityDropsCredentialsEvenWhenTheURLDoesNotParse(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:acme/orders.git":         "github.com/acme/orders",
+		"ssh://git@github.com/acme/orders.git":   "github.com/acme/orders",
+		"https://github.com/acme/orders/":        "github.com/acme/orders",
+		"https://user:s3cret@GitHub.com/a/b.git": "github.com/a/b",
+		"https://user:p%zz@github.com/a/b":       "github.com/a/b",
+		"https://user:p ss@github.com/a/b":       "github.com/a/b",
+		"user:pw@host:a/b":                       "host/a/b",
+		"https://user:p@ss/w%zz@github.com/a/b":  "github.com/a/b",
+		"file:///tmp/orders":                     "file/tmp/orders",
+	} {
+		if got := domain.RemoteIdentity(in); got != want {
+			t.Errorf("RemoteIdentity(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestUnitKey(t *testing.T) {
 	if k, _ := domain.UnitKeyOf("acme/orders", "libs/x"); k != "acme/orders/libs/x" {
 		t.Error(k)

@@ -57,15 +57,28 @@ func TestStrayCloneCredentialsNeverReachTheSummaryOrLog(t *testing.T) {
 	withTerminalStderr(t)
 	root, ws := summaryFixture(t)
 	strayClone(t, root, "secretive", "https://user:s3cret@github.com/acme/secretive.git")
+	// These do not parse as URLs, so the credentials must go before parsing.
+	strayClone(t, root, "badescape", "https://user:p%zz@github.com/acme/badescape")
+	strayClone(t, root, "spaced", "https://user:p ss@github.com/acme/spaced")
+	strayClone(t, root, "scplike", "user:pw@host:acme/scplike")
 	var stderr bytes.Buffer
 	if code := RunIO([]string{"-C", ws, "scan", "--root", root}, strings.NewReader(""), io.Discard, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())
 	}
 	out := stderr.String()
-	if strings.Contains(out, "s3cret") || strings.Contains(out, "user:") {
-		t.Errorf("a stray clone's credential reached stderr:\n%s", out)
+	for _, secret := range []string{"s3cret", "user:", "p%zz", "p ss", "pw@"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("a stray clone's credential %q reached stderr:\n%s", secret, out)
+		}
 	}
-	if !strings.Contains(out, "secretive (github.com/acme/secretive): unlisted") {
-		t.Errorf("the stray clone is not named by its remote without credentials:\n%s", out)
+	for _, want := range []string{
+		"secretive (github.com/acme/secretive): unlisted",
+		"badescape (github.com/acme/badescape): unlisted",
+		"spaced (github.com/acme/spaced): unlisted",
+		"scplike (host/acme/scplike): unlisted",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary lacks %q, the stray named by its remote without credentials:\n%s", want, out)
+		}
 	}
 }
