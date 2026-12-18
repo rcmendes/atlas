@@ -10,9 +10,21 @@ Atlas maps a set of git repositories into a Map that AI agents read to understan
 The named set of Repositories that one Map covers. Atlas never scans or traverses anything outside it, including third-party libraries its Units use. The name, not a folder, is how a person or command refers to it.
 _Avoid_: Organization, fleet, scope
 
+**Workspace profile**:
+A named part of a Workspace's configuration that lists its core Repositories, the git owners that count as its own, and the owners and Repositories Atlas must never expand into. A Workspace can hold several. Always written in full, never as "Profile".
+_Avoid_: Profile, org config, ownership config
+
 **Repository**:
 A git repository scanned by Atlas. It is where code lives, not what the code is. Its role follows from what it holds: Units, Deployments, knowledge, or a mix.
 _Avoid_: Repo (in prose), project, codebase, repository type
+
+**Git owner**:
+A git host plus a namespace path, such as `github.com/acme` or `gitlab.com/acme/platform`. It covers every Repository under that path, subgroups included. The same name on two hosts is two owners.
+_Avoid_: Org, account, organisation (as an identifier)
+
+**Core Repository**:
+A Repository that a Workspace profile lists by name as part of the Workspace. Only core Repositories are cloned and mapped; a Repository can be core to several profiles.
+_Avoid_: Main repo, owned repo, our repo
 
 **Knowledge repository**:
 A Repository that holds no Units but whose glossary, product areas, specifications and decision records Atlas reads to ground Unit profiles and Domains.
@@ -95,7 +107,7 @@ The exact version of a Library unit's package or of an Interface's published con
 _Avoid_: Lock, constraint
 
 **Internal**:
-Provided by a Unit inside the Workspace, recognised by an internal name prefix or by coming from an internal git organisation.
+Provided by a Unit inside the Workspace, recognised by a name prefix or a git owner that one of the Workspace profiles counts as its own.
 
 **External library**:
 A third-party library a Unit uses. The Map records its name, Pin and the module that declares it (one entry per declaring module); it is never scanned or traversed.
@@ -151,7 +163,7 @@ The list, kept on each machine, of the Workspaces whose Maps that machine can re
 _Avoid_: Registry, workspaces file
 
 **In-Repository Map**:
-A Map home inside one of the Workspace's own Repositories, usually `.atlas/` at that Repository's root. The host Repository's remote must be listed in `workspace.yaml` because Unit keys are derived from remote names.
+A Map home inside one of the Workspace's own Repositories, usually `.atlas/` at that Repository's root. The host Repository must be a core Repository of one of the Workspace profiles because Unit keys are derived from remote names.
 
 **Map index**:
 The compact listing of every Unit in the Map, one line each, that an agent reads first to pick candidates.
