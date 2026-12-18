@@ -20,6 +20,7 @@ func TestEveryCommandRefusesTheOldFormWithItsEquivalentProfile(t *testing.T) {
 	for _, args := range [][]string{
 		{"scan", "--root", root},
 		{"clone", "--root", root},
+		{"sync", "--root", root},
 		{"repos"},
 		{"view", "--no-open"},
 		{"enrich"},
