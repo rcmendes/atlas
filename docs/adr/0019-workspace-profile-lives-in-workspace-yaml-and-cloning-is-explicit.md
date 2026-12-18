@@ -10,9 +10,9 @@ The profiles' core lists replace the top-level `repositories` key: a Workspace's
 
 A Git owner is a host plus a namespace path, and it covers subgroups. An excluded owner's packages and services are never Internal, even when a name prefix matches, and they are never reported as Unresolved uses. Uses of them are still recorded by name as External library or External system. Naming a profile never changes what a scan maps: a scan always maps every profile, and a named profile narrows only cloning, the Map view and queries.
 
-The clone command clones exactly the listed core Repositories that are missing from the clone folder. It never fetches or pulls a Repository that is already cloned. It never follows Unresolved uses to find more, even when they point at an owner that a profile counts as its own.
+`atlas clone` clones exactly the listed core Repositories that are missing from the clone folder. It never fetches or pulls a Repository that is already cloned. `atlas sync` is the one command that refreshes existing clones. It does everything `atlas clone` does, then fast-forwards the current branch of each core Repository already cloned, only when that branch tracks an upstream. It never switches branches. A clone with uncommitted changes, a diverged branch, a detached HEAD or a branch with no upstream is skipped and named, and its files are never touched. This follows the fast-forward-only pull Atlas already uses to refresh a Map home. The CI template keeps `atlas clone`, because a CI runner starts empty. Neither command ever follows Unresolved uses to find more, even when they point at an owner that a profile counts as its own.
 
-The folder that holds the clones stays per machine, in the Workspace list (ADR-0010). Atlas clones missing core Repositories only when a person or pipeline runs an explicit command. A scan never touches the network. On a new machine or in CI, the first run of the clone command takes the folder and records it in the Workspace list. Remote URLs are used as written; SSH versus HTTPS is left to git's own `insteadOf` and credential configuration.
+The folder that holds the clones stays per machine, in the Workspace list (ADR-0010). Atlas clones missing core Repositories only when a person or pipeline runs an explicit command. A scan never touches the network. On a new machine or in CI, the first run of `atlas clone` or `atlas sync` takes the folder and records it in the Workspace list. Remote URLs are used as written; SSH versus HTTPS is left to git's own `insteadOf` and credential configuration.
 
 ## Considered Options
 
@@ -28,6 +28,8 @@ The folder that holds the clones stays per machine, in the Workspace list (ADR-0
 - **The clone folder in the shared configuration**: one path for everyone, but it breaks on machines with different layouts and reverses ADR-0010. Rejected.
 - **URL rewrites in the profile for CI**: works without git configuration, but Atlas would take on credential concerns. Rejected.
 - **Scanning only a named profile**: faster partial scans, but they would have to merge into the Map without dropping other profiles' Units. Rejected.
+- **Refreshing existing clones from `atlas clone`, or a `--sync` flag on it**: one command, but it blurs the guarantee that `atlas clone` never touches a work tree. Rejected in favour of a separate `atlas sync`.
+- **`atlas sync` always fast-forwarding the default branch**: scans would see the default branch everywhere, but it would switch branches under the user's feet. Rejected.
 - **Cloning during scan**: no setup step, but the scan would gain network side effects and new ways to fail. Rejected.
 
 ## Consequences
