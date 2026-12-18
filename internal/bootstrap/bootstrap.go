@@ -275,6 +275,9 @@ func merge(existing []byte, d Discovery) (merged []byte, missing []domain.Reposi
 	for top, i := doc.Content[0], 0; i+1 < len(top.Content); i += 2 {
 		keys[top.Content[i].Value] = top.Content[i+1]
 	}
+	if profiles := keys["profiles"]; profiles != nil {
+		return mergeProfiles(existing, profiles, d)
+	}
 	repos := keys["repositories"]
 	if repos == nil || repos.Kind != yaml.SequenceNode || len(repos.Content) == 0 {
 		return nil, nil, errors.New("repositories: must list at least one remote URL")
@@ -324,6 +327,98 @@ func merge(existing []byte, d Discovery) (merged []byte, missing []domain.Reposi
 		out += "\n" + knowledgeBlock(d)
 	}
 	return []byte(out), missing, nil
+}
+
+// mergeProfiles is merge for the profiles form: a Repository is listed when any Workspace profile
+// lists it, and new clones join the core list of the only profile, after its last entry.
+func mergeProfiles(existing []byte, profiles *yaml.Node, d Discovery) (merged []byte, missing []domain.RepositoryName, err error) {
+	if profiles.Kind != yaml.SequenceNode || len(profiles.Content) == 0 {
+		return nil, nil, errors.New("profiles: must list at least one Workspace profile")
+	}
+	listed := map[domain.RepositoryName]bool{}
+	var order []domain.RepositoryName
+	for _, p := range profiles.Content {
+		core := mappingValue(p, "core")
+		if core == nil {
+			continue
+		}
+		for _, item := range core.Content {
+			url := mappingValue(item, "url")
+			if url == nil {
+				continue
+			}
+			if name, err := domain.RepositoryNameOfRemote(url.Value); err == nil && !listed[name] {
+				listed[name] = true
+				order = append(order, name)
+			}
+		}
+	}
+	found := map[domain.RepositoryName]bool{}
+	var add []string
+	for _, r := range d.Repositories {
+		found[r.Name] = true
+		if !listed[r.Name] {
+			add = append(add, r.Remote)
+		}
+	}
+	for _, name := range order {
+		if !found[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(add) == 0 {
+		return existing, missing, nil
+	}
+	byHand := make([]string, len(add))
+	for i, remote := range add {
+		byHand[i] = yamlScalar(remote)
+	}
+	if len(profiles.Content) != 1 {
+		return nil, missing, fmt.Errorf("profiles: setup cannot tell which Workspace profile should list a new clone; add %s by hand", strings.Join(byHand, ", "))
+	}
+	core := mappingValue(profiles.Content[0], "core")
+	lines := strings.SplitAfter(string(existing), "\n")
+	// shortcut: only a block core list whose items start on their "- " line is edited in place; setup writes only that.
+	var prefix string
+	if core != nil && core.Kind == yaml.SequenceNode && core.Style&yaml.FlowStyle == 0 && len(core.Content) != 0 {
+		last := core.Content[len(core.Content)-1]
+		prefix = lines[last.Line-1][:last.Column-1]
+	}
+	if !strings.HasSuffix(prefix, "- ") {
+		return nil, missing, fmt.Errorf("profiles[0].core: is not a one-entry-per-line list; add %s by hand", strings.Join(byHand, ", "))
+	}
+	at := lastLine(core) - 1
+	if !strings.HasSuffix(lines[at], "\n") {
+		lines[at] += "\n"
+	}
+	entries := make([]string, len(add))
+	for i, remote := range add {
+		entries[i] = coreEntry(prefix, remote, d)
+	}
+	lines = append(lines[:at+1], append(entries, lines[at+1:]...)...)
+	return []byte(strings.Join(lines, "")), missing, nil
+}
+
+// mappingValue returns the value under key when n is a YAML mapping that has it, and nil otherwise.
+func mappingValue(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// lastLine is the last line any part of n sits on, so an entry spanning several lines is passed whole.
+func lastLine(n *yaml.Node) int {
+	line := n.Line
+	for _, c := range n.Content {
+		line = max(line, lastLine(c))
+	}
+	return line
 }
 
 func yamlScalar(s string) string {
