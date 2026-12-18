@@ -7,19 +7,22 @@ import (
 	"testing"
 )
 
-// WorkspaceProfile is one Workspace profile a fixture's workspace.yaml lists, named `default` unless Name says.
+// WorkspaceProfile is a Workspace profile a fixture's workspace.yaml lists; Name defaults to `default`.
 type WorkspaceProfile struct {
 	Name      string
 	Core      []string // core Repository URLs, in order
 	Knowledge []string // core URLs flagged `knowledge: true`
 	Owners    []string
 	Prefixes  []string
+	// ExcludedOwners and ExcludedRepositories render the profile's `excluded` block.
+	ExcludedOwners       []string
+	ExcludedRepositories []string
 }
 
 // YAML renders the profile block; append settings such as enrichment or conventions after it.
 func (p WorkspaceProfile) YAML() string { return profilesYAML(p) }
 
-// profilesYAML renders workspace.yaml's profiles block with each profile, in order.
+// profilesYAML renders a profiles block listing each profile in order.
 func profilesYAML(ps ...WorkspaceProfile) string {
 	var b strings.Builder
 	b.WriteString("profiles:\n")
@@ -30,7 +33,10 @@ func profilesYAML(ps ...WorkspaceProfile) string {
 }
 
 func (p WorkspaceProfile) entry(b *strings.Builder) {
-	b.WriteString("  - name: " + firstNonEmpty(p.Name, "default") + "\n")
+	if p.Name == "" {
+		p.Name = "default"
+	}
+	b.WriteString("  - name: " + p.Name + "\n")
 	if len(p.Core) == 0 {
 		b.WriteString("    core: []\n")
 	} else {
@@ -42,19 +48,25 @@ func (p WorkspaceProfile) entry(b *strings.Builder) {
 			b.WriteString("        knowledge: true\n")
 		}
 	}
-	for _, list := range []struct {
-		key   string
-		items []string
-	}{{"owners", p.Owners}, {"prefixes", p.Prefixes}} {
-		if len(list.items) == 0 {
-			continue
-		}
-		quoted := make([]string, len(list.items))
-		for i, s := range list.items {
-			quoted[i] = fmt.Sprintf("%q", s)
-		}
-		b.WriteString("    " + list.key + ": [" + strings.Join(quoted, ", ") + "]\n")
+	writeList(b, "    owners", p.Owners)
+	writeList(b, "    prefixes", p.Prefixes)
+	if len(p.ExcludedOwners)+len(p.ExcludedRepositories) > 0 {
+		b.WriteString("    excluded:\n")
+		writeList(b, "      owners", p.ExcludedOwners)
+		writeList(b, "      repositories", p.ExcludedRepositories)
 	}
+}
+
+// writeList writes `key: ["a", "b"]`, or nothing when items is empty.
+func writeList(b *strings.Builder, key string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	quoted := make([]string, len(items))
+	for i, s := range items {
+		quoted[i] = fmt.Sprintf("%q", s)
+	}
+	b.WriteString(key + ": [" + strings.Join(quoted, ", ") + "]\n")
 }
 
 // profileYAML renders a `default` profile listing these core URLs.
@@ -85,6 +97,12 @@ func TestProfileYAMLRendersTheDefaultWorkspaceProfile(t *testing.T) {
 				"    owners: [\"github.com/acme\"]\n    prefixes: [\"@acme/\", \"acme-\"]\n"},
 		{"two named profiles", profilesYAML(WorkspaceProfile{Name: "payments", Core: []string{"git@github.com:acme/api.git"}}, WorkspaceProfile{Name: "web"}),
 			"profiles:\n  - name: payments\n    core:\n      - url: git@github.com:acme/api.git\n  - name: web\n    core: []\n"},
+		{"two named profiles with exclusions", profilesYAML(
+			WorkspaceProfile{Name: "main", Core: []string{"git@github.com:acme/api.git"}, ExcludedOwners: []string{"github.com/vendor"}},
+			WorkspaceProfile{Name: "labs", Core: []string{"git@github.com:acme/lab.git"}, ExcludedRepositories: []string{"github.com/acme/*-fork"}},
+		),
+			"profiles:\n  - name: main\n    core:\n      - url: git@github.com:acme/api.git\n    excluded:\n      owners: [\"github.com/vendor\"]\n" +
+				"  - name: labs\n    core:\n      - url: git@github.com:acme/lab.git\n    excluded:\n      repositories: [\"github.com/acme/*-fork\"]\n"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s:\ngot  %q\nwant %q", tc.name, tc.got, tc.want)

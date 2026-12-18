@@ -1,6 +1,8 @@
 package core
 
 import (
+	"fmt"
+	"path"
 	"regexp"
 	"slices"
 
@@ -42,6 +44,52 @@ type WorkspaceProfile struct {
 	RemoteURLs   []string
 	Owners       []domain.GitOwner
 	Prefixes     []string
+	// ExcludedOwners are Git owners Atlas never clones, maps or treats as Internal; ExcludedRepositories are
+	// path.Match globs on a Repository's remote path (host, namespace and name) it never clones or maps.
+	ExcludedOwners       []domain.GitOwner
+	ExcludedRepositories []string
+}
+
+// Exclusion is the excluded Git owner or name glob a remote falls under, and the Workspace profile holding it.
+type Exclusion struct {
+	Profile string
+	Owner   domain.GitOwner // set for an excluded Git owner
+	Glob    string          // set for an excluded name glob
+}
+
+// String names the exclusion and the Workspace profile holding it, for an error or a summary line.
+func (e Exclusion) String() string {
+	if e.Owner != "" {
+		return fmt.Sprintf("excluded Git owner %s of Workspace profile %q", e.Owner, e.Profile)
+	}
+	return fmt.Sprintf("excluded name glob %q of Workspace profile %q", e.Glob, e.Profile)
+}
+
+// Exclusion returns the first exclusion of any Workspace profile that the remote URL falls under, and whether
+// there is one. A remote with no git host, such as file://, falls under none.
+func (w Workspace) Exclusion(remoteURL string) (Exclusion, bool) {
+	owner, err := domain.GitOwnerOfRemote(remoteURL)
+	if err != nil {
+		return Exclusion{}, false
+	}
+	name, err := domain.RepositoryNameOfRemote(remoteURL)
+	if err != nil {
+		return Exclusion{}, false
+	}
+	remotePath := string(owner) + "/" + name.Folder()
+	for _, p := range w.Profiles {
+		for _, o := range p.ExcludedOwners {
+			if o.Covers(owner) {
+				return Exclusion{Profile: p.Name, Owner: o}, true
+			}
+		}
+		for _, g := range p.ExcludedRepositories {
+			if ok, err := path.Match(g, remotePath); err == nil && ok {
+				return Exclusion{Profile: p.Name, Glob: g}, true
+			}
+		}
+	}
+	return Exclusion{}, false
 }
 
 // WorkspaceProfile returns the Workspace profile with that name, and whether it exists.
@@ -66,12 +114,13 @@ func (w Workspace) ProfilesOf(n domain.RepositoryName) []string {
 }
 
 // Classifier decides Internal from every Workspace profile's own Git owners and name prefixes, plus those of the
-// old internal key.
+// old internal key; every profile's excluded Git owners override both.
 func (w Workspace) Classifier() Classifier {
 	c := Classifier{Prefixes: slices.Clone(w.InternalPrefixes), Orgs: w.InternalOrgs}
 	for _, p := range w.Profiles {
 		c.Prefixes = append(c.Prefixes, p.Prefixes...)
 		c.Owners = append(c.Owners, p.Owners...)
+		c.Excluded = append(c.Excluded, p.ExcludedOwners...)
 	}
 	return c
 }

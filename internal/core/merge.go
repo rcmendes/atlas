@@ -193,16 +193,27 @@ const GraphQLSchemaKind = "graphql-schema"
 const MessageTypeKind = "message-type"
 
 // Classifier decides Internal vs External from the Workspace's own name prefixes and Git owners, and the old
-// internal key's host-less git organisations.
+// internal key's host-less git organisations. A git URL under an Excluded Git owner is never Internal.
 type Classifier struct {
 	Prefixes, Orgs []string
 	Owners         []domain.GitOwner
+	Excluded       []domain.GitOwner
 }
 
-// Internal reports whether d is a path dependency, starts with an own prefix, or has a git URL under an own Git owner.
+// Internal reports whether d is a path dependency, starts with an own prefix, or has a git URL under an own Git owner,
+// and its git URL is under no excluded Git owner: a prefix never makes a third-party package Internal.
 func (c Classifier) Internal(d domain.Dependency) bool {
 	if d.Kind == domain.PathDependency {
 		return true
+	}
+	if d.GitURL != "" {
+		if owner, err := domain.GitOwnerOfRemote(d.GitURL); err == nil {
+			for _, o := range c.Excluded {
+				if o.Covers(owner) {
+					return false
+				}
+			}
+		}
 	}
 	for _, p := range c.Prefixes {
 		if strings.HasPrefix(d.Name, p) {

@@ -44,6 +44,10 @@ func Load(dir string) (Workspace, error) {
 			} `yaml:"core"`
 			Owners   []string `yaml:"owners"`
 			Prefixes []string `yaml:"prefixes"`
+			Excluded struct {
+				Owners       []string `yaml:"owners"`
+				Repositories []string `yaml:"repositories"`
+			} `yaml:"excluded"`
 		} `yaml:"profiles"`
 		Repositories []string `yaml:"repositories"`
 		Knowledge    []string `yaml:"knowledge"`
@@ -158,7 +162,29 @@ func Load(dir string) (Workspace, error) {
 			}
 			p.Owners = append(p.Owners, owner)
 		}
+		for j, o := range dp.Excluded.Owners {
+			owner, err := domain.GitOwnerFrom(o)
+			if err != nil {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].excluded.owners[%d]: %w", i, j, err)
+			}
+			p.ExcludedOwners = append(p.ExcludedOwners, owner)
+		}
+		for j, g := range dp.Excluded.Repositories {
+			g = strings.TrimSpace(g)
+			if _, err := path.Match(g, ""); err != nil || g == "" {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].excluded.repositories[%d]: %q is not a valid name glob, such as github.com/acme/*-sandbox", i, j, dp.Excluded.Repositories[j])
+			}
+			p.ExcludedRepositories = append(p.ExcludedRepositories, g)
+		}
 		w.Profiles = append(w.Profiles, p)
+	}
+	// A Core Repository under any profile's exclusion is a contradiction; refuse it rather than pick a side.
+	for i, p := range w.Profiles {
+		for j, u := range p.RemoteURLs {
+			if e, ok := w.Exclusion(u); ok {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].core: Core Repository %s of Workspace profile %q is under the %s; remove one of them", i, p.Repositories[j], p.Name, e)
+			}
+		}
 	}
 	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
 		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Workspace profile with its Core Repositories under core")
