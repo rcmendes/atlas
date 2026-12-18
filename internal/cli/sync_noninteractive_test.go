@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/rcmendes/atlas/internal/maprepo"
 )
 
 func TestSyncFetchRunsGitWithoutPrompts(t *testing.T) {
@@ -25,6 +27,10 @@ func TestSyncFetchRunsGitWithoutPrompts(t *testing.T) {
 		os.Unsetenv(k)
 	}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CI", "")
+	oldTerminal := maprepo.StdinIsTerminal
+	t.Cleanup(func() { maprepo.StdinIsTerminal = oldTerminal })
+	maprepo.StdinIsTerminal = func() bool { return false }
 	dir := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},

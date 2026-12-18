@@ -218,11 +218,16 @@ func Clone(url, dir string) error {
 }
 
 // GitEnv is the environment of a git process that may reach a remote, run in the repository dir ("" for none). git
-// may use only the https, ssh and file transports, whatever git's own config allows, and it never waits on a prompt:
-// GIT_TERMINAL_PROMPT=0 stops credential prompts, and ssh runs with BatchMode=yes, so a remote that needs credentials
-// git cannot find fails at once. An ssh the user chose (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand) is kept as is.
+// may use only the https, ssh and file transports, whatever git's own config allows. When no one can answer a prompt
+// (stdin is not a terminal, or CI is set), git never waits on one: GIT_TERMINAL_PROMPT=0 stops credential prompts,
+// and ssh runs with BatchMode=yes, so a remote that needs credentials git cannot find fails at once. At a terminal
+// outside CI git keeps its prompts. An ssh the user chose (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand) is kept as is.
 func GitEnv(dir string) []string {
-	env := append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file", "GIT_TERMINAL_PROMPT=0")
+	env := append(os.Environ(), "GIT_ALLOW_PROTOCOL=https:ssh:file")
+	if StdinIsTerminal() && os.Getenv("CI") == "" {
+		return env
+	}
+	env = append(env, "GIT_TERMINAL_PROMPT=0")
 	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
 		return env
 	}
@@ -235,4 +240,11 @@ func GitEnv(dir string) []string {
 		return env
 	}
 	return append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+}
+
+// StdinIsTerminal reports whether stdin is a terminal, where someone can answer git's prompts. It is a variable so
+// tests can choose the answer.
+var StdinIsTerminal = func() bool {
+	st, err := os.Stdin.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }

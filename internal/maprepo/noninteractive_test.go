@@ -31,7 +31,17 @@ func fakeSSH(t *testing.T) string {
 	os.Unsetenv("GIT_SSH")
 	t.Setenv("GIT_TERMINAL_PROMPT", "")
 	t.Setenv("HOME", t.TempDir()) // no user core.sshCommand
+	t.Setenv("CI", "")
+	nonInteractive(t, false)
 	return record
+}
+
+// nonInteractive makes GitEnv see stdin as a terminal or not, whatever runs the tests.
+func nonInteractive(t *testing.T, terminal bool) {
+	t.Helper()
+	old := maprepo.StdinIsTerminal
+	t.Cleanup(func() { maprepo.StdinIsTerminal = old })
+	maprepo.StdinIsTerminal = func() bool { return terminal }
 }
 
 func wantNonInteractive(t *testing.T, what, record string) {
@@ -108,5 +118,38 @@ func TestAFailingCloneNeverPrintsTheCredentialsOfItsURL(t *testing.T) {
 				t.Errorf("Clone(%q) = %q, which prints %s", remote, err, secret)
 			}
 		}
+	}
+}
+
+func TestGitKeepsItsPromptsOnlyAtATerminalOutsideCI(t *testing.T) {
+	const remote = "ssh://git@example.invalid/acme/orders.git"
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		ci       string
+		prompts  bool
+	}{
+		{"at a terminal", true, "", true},
+		{"at a terminal in CI", true, "true", false},
+		{"without a terminal", false, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := fakeSSH(t)
+			nonInteractive(t, tc.terminal)
+			t.Setenv("CI", tc.ci)
+			if err := maprepo.Clone(remote, filepath.Join(t.TempDir(), "orders")); err == nil {
+				t.Fatal("Clone through a failing ssh succeeded")
+			}
+			b, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatalf("Clone never ran ssh: %v", err)
+			}
+			line := strings.TrimSpace(string(b))
+			silenced := strings.Contains(line, "prompt=0 ") && strings.Contains(line, "BatchMode=yes")
+			kept := strings.Contains(line, "prompt= ") && !strings.Contains(line, "BatchMode")
+			if tc.prompts && !kept || !tc.prompts && !silenced {
+				t.Errorf("Clone (terminal %v, CI %q) ran ssh as %q, want prompts kept: %v", tc.terminal, tc.ci, line, tc.prompts)
+			}
+		})
 	}
 }
