@@ -121,3 +121,33 @@ func TestSyncSkipsAndNamesACloneItMustNotTouch(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncWithNoUpstreamChangesChangesNothingAndExitsZero(t *testing.T) {
+	ws, _ := cloneWorkspace(t, cli.WorkspaceProfile{Core: []string{remoteRepo(t, "orders"), remoteRepo(t, "billing")}})
+	root := syncedClones(t, ws)
+	before := map[string]string{}
+	for _, folder := range []string{"orders", "billing"} {
+		maps.Copy(before, workTree(t, filepath.Join(root, folder)))
+		before[folder+" HEAD"] = git(t, filepath.Join(root, folder), "rev-parse", "HEAD")
+	}
+
+	code, _, errOut := runCLI([]string{"-C", ws, "sync"}, "")
+	if code != 0 {
+		t.Fatalf("atlas sync with no upstream changes = %d, %s", code, errOut)
+	}
+	if strings.Contains(errOut, "result=cloned") || strings.Contains(errOut, "fast-forwarded") ||
+		strings.Count(errOut, `result="up to date"`) != 2 {
+		t.Errorf("atlas sync with no upstream changes logged %q, want both clones up to date and nothing cloned", errOut)
+	}
+	after := map[string]string{}
+	for _, folder := range []string{"orders", "billing"} {
+		maps.Copy(after, workTree(t, filepath.Join(root, folder)))
+		after[folder+" HEAD"] = git(t, filepath.Join(root, folder), "rev-parse", "HEAD")
+	}
+	if !maps.Equal(before, after) {
+		t.Errorf("atlas sync with no upstream changes changed the clones:\nbefore %v\nafter  %v", before, after)
+	}
+	if got, want := dirEntries(t, root), []string{"billing", "orders"}; !slices.Equal(got, want) {
+		t.Errorf("atlas sync left %q in the clone folder, want %q", got, want)
+	}
+}
