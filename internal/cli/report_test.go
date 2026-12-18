@@ -2,10 +2,13 @@ package cli_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/rcmendes/atlas/internal/cli"
 	"github.com/rcmendes/atlas/internal/config"
@@ -89,11 +92,10 @@ func TestWorkspaceYAMLFollowsASymlinkToAClone(t *testing.T) {
 	}
 }
 
-func TestWorkspaceYAMLInfersMajorityGitOrgAndProposesKnowledgeVisibly(t *testing.T) {
+func TestWorkspaceYAMLWritesOneWorkspaceProfileWithTheDiscoveredRepositories(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	initRepo(t, root, "orders", "git@github.com:acme/orders.git")
 	initRepo(t, root, "billing", "git@github.com:acme/billing.git")
-	initRepo(t, root, "external", "git@github.com:other/external.git")
 	knowledge := initRepo(t, root, "product-docs", "git@github.com:acme/product-docs.git")
 	write(t, filepath.Join(knowledge, "GLOSSARY.md"), "**Order**: a purchase\n")
 	write(t, filepath.Join(knowledge, "docs", "adr", "0001.md"), "# decision\n")
@@ -102,48 +104,60 @@ func TestWorkspaceYAMLInfersMajorityGitOrgAndProposesKnowledgeVisibly(t *testing
 	if code != 0 {
 		t.Fatal(code, out, errOut)
 	}
-	raw, _ := os.ReadFile(filepath.Join(ws, "workspace.yaml"))
-	text := string(raw)
-	if !strings.Contains(text, "internal:\n  git_orgs: [acme]\n") {
-		t.Fatalf("workspace.yaml lacks inferred git org:\n%s", text)
+	raw, err := os.ReadFile(filepath.Join(ws, "workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(text, "knowledge:\n  - git@github.com:acme/product-docs.git") {
-		t.Fatalf("knowledge candidate is not listed under knowledge:\n%s", text)
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{"repositories", "internal", "knowledge"} {
+		if _, ok := top[old]; ok || strings.Contains(string(raw), "\n# "+old+":") {
+			t.Errorf("workspace.yaml has the old key %q:\n%s", old, raw)
+		}
 	}
 	cfg, err := config.Load(ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.InternalOrgs) != 1 || cfg.InternalOrgs[0] != "acme" {
-		t.Fatalf("InternalOrgs=%v", cfg.InternalOrgs)
+	if len(cfg.Profiles) != 1 {
+		t.Fatalf("config.Load(setup output).Profiles = %v, want one Workspace profile", cfg.Profiles)
 	}
-	if len(cfg.Knowledge) != 1 || cfg.Knowledge[0] != "acme/product-docs" {
-		t.Fatalf("Knowledge=%v", cfg.Knowledge)
+	got := fmt.Sprint(cfg.Profiles[0].Repositories)
+	if want := "[acme/billing acme/orders acme/product-docs]"; got != want {
+		t.Errorf("profile Core Repositories = %s, want %s", got, want)
 	}
-	for _, want := range []string{"inferred internal.git_orgs: acme", "proposed knowledge", "product-docs", "review workspace.yaml"} {
+	if fmt.Sprint(cfg.Knowledge) != "[acme/product-docs]" {
+		t.Errorf("Knowledge = %v, want [acme/product-docs]", cfg.Knowledge)
+	}
+	for _, want := range []string{"proposed knowledge", "product-docs", "review workspace.yaml"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
 	}
 }
 
-func TestWorkspaceYAMLDoesNotInferOrgWithoutAStrictMajority(t *testing.T) {
+func TestWorkspaceYAMLOwnsEachRemotesHostAndFullNamespacePath(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
-	initRepo(t, root, "one", "git@github.com:acme/one.git")
-	initRepo(t, root, "two", "git@github.com:acme/two.git")
-	initRepo(t, root, "three", "git@github.com:other/three.git")
-	initRepo(t, root, "four", "git@github.com:other/four.git")
+	initRepo(t, root, "x", "git@gitlab.com:acme/platform/x.git")
+	initRepo(t, root, "orders", "https://github.com/acme/orders.git")
+	initRepo(t, root, "external", "git@github.com:other/external.git")
 
 	code, out, errOut := writeYAML(root, ws, "")
 	if code != 0 {
 		t.Fatal(code, out, errOut)
 	}
-	raw, _ := os.ReadFile(filepath.Join(ws, "workspace.yaml"))
-	if strings.Contains(string(raw), "git_orgs: [acme]") {
-		t.Fatalf("a 2/4 tie is not most remotes:\n%s", raw)
+	cfg, err := config.Load(ws)
+	if err != nil || len(cfg.Profiles) != 1 {
+		t.Fatalf("config.Load(setup output) = %v profiles, %v; want one Workspace profile", len(cfg.Profiles), err)
 	}
-	if strings.Contains(out, "inferred internal.git_orgs") {
-		t.Fatalf("stdout claims an inference:\n%s", out)
+	got := fmt.Sprint(cfg.Profiles[0].Owners)
+	if want := "[github.com/acme github.com/other gitlab.com/acme/platform]"; got != want {
+		t.Errorf("profile Git owners = %s, want %s", got, want)
+	}
+	if !strings.Contains(out, "gitlab.com/acme/platform") {
+		t.Errorf("stdout does not name the inferred Git owners:\n%s", out)
 	}
 }
 
