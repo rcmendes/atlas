@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/rcmendes/atlas/internal/adapters/mapview"
 )
@@ -23,6 +24,12 @@ func view(args []string, stdout io.Writer) error {
 	})
 	if err != nil || fs.NArg() > 0 || port < 0 || port > 65535 {
 		return orUsage(err)
+	}
+	// A Map folder without workspace.yaml can still be viewed; one present is refused when invalid, as elsewhere.
+	if _, err := os.Stat(filepath.Join(ws, "workspace.yaml")); err == nil {
+		if _, err := loadWorkspace(ws); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Stat(ws + "/map.json"); err != nil {
 		return errNoMap

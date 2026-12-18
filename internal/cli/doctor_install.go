@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -216,6 +217,9 @@ func legacyFolderChecks(home string) []checkResult {
 func workspaceChecks(dir string) []checkResult {
 	name := "Workspace " + dir
 	ws, err := loadWorkspace(dir)
+	if errors.Is(err, config.ErrOldForm) {
+		return []checkResult{{name: name, fix: err.Error()}}
+	}
 	if err != nil {
 		return []checkResult{{name: name, fix: err.Error() + "; run `atlas setup <folder of clones>`"}}
 	}

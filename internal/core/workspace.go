@@ -10,7 +10,7 @@ import (
 )
 
 // Workspace is what workspace.yaml configures. Repositories, RemoteURLs and Knowledge are the union of every
-// Workspace profile's Core Repositories, in order of first appearance, plus those of the old repositories key.
+// Workspace profile's Core Repositories, in order of first appearance.
 type Workspace struct {
 	Profiles     []WorkspaceProfile
 	Repositories []domain.RepositoryName
@@ -18,8 +18,6 @@ type Workspace struct {
 	RemoteURLs []string
 	// Knowledge lists Repositories flagged as Knowledge repositories here, so no Descriptor is needed in them.
 	Knowledge []domain.RepositoryName
-	// Internal says what makes a dependency Internal: a name prefix or a git organisation.
-	InternalPrefixes, InternalOrgs []string
 	// RequirementPattern matches Requirement IDs in commit messages; nil when not configured.
 	RequirementPattern *regexp.Regexp
 	// RequirementURL is an http(s) template with one {id}; empty leaves Requirements as plain IDs.
@@ -113,10 +111,10 @@ func (w Workspace) ProfilesOf(n domain.RepositoryName) []string {
 	return names
 }
 
-// Classifier decides Internal from every Workspace profile's own Git owners and name prefixes, plus those of the
-// old internal key; every profile's excluded Git owners override both.
+// Classifier decides Internal from every Workspace profile's own Git owners and name prefixes; every profile's
+// excluded Git owners override both.
 func (w Workspace) Classifier() Classifier {
-	c := Classifier{Prefixes: slices.Clone(w.InternalPrefixes), Orgs: w.InternalOrgs}
+	var c Classifier
 	for _, p := range w.Profiles {
 		c.Prefixes = append(c.Prefixes, p.Prefixes...)
 		c.Owners = append(c.Owners, p.Owners...)
