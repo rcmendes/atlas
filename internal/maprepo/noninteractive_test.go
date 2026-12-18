@@ -91,3 +91,22 @@ func TestCloneAndSyncRunGitWithoutPrompts(t *testing.T) {
 		}
 	})
 }
+
+func TestAFailingCloneNeverPrintsTheCredentialsOfItsURL(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, remote := range []string{
+		"https://alice:s3cretpw@127.0.0.1:1/acme/orders.git",
+		"https://127.0.0.1:1/acme/orders.git?private_token=glpat-t0ken",
+		"/nonexistent/orders.git?private_token=glpat-t0ken",
+	} {
+		err := maprepo.Clone(remote, filepath.Join(t.TempDir(), "orders"))
+		if err == nil {
+			t.Fatalf("Clone(%q) succeeded", remote)
+		}
+		for _, secret := range []string{"s3cretpw", "glpat-t0ken"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("Clone(%q) = %q, which prints %s", remote, err, secret)
+			}
+		}
+	}
+}

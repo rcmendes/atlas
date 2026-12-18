@@ -209,9 +209,10 @@ func Sync(url, dir string) error {
 func Clone(url, dir string) error {
 	cmd := exec.Command("git", "clone", "-q", "--", url, dir)
 	cmd.Env = GitEnv("")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
+	// git's own message can carry the URL with its credentials or a token in its query, so only the exit status is
+	// kept, as sync does for fetch.
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git clone failed (%v); run git clone yourself to see why", err)
 	}
 	return nil
 }
