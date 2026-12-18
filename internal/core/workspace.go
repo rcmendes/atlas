@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 
 	"github.com/rcmendes/atlas/internal/domain"
 )
@@ -51,6 +52,17 @@ func (w Workspace) WorkspaceProfile(name string) (WorkspaceProfile, bool) {
 		}
 	}
 	return WorkspaceProfile{}, false
+}
+
+// Classifier decides Internal from every Workspace profile's own Git owners and name prefixes, plus those of the
+// old internal key.
+func (w Workspace) Classifier() Classifier {
+	c := Classifier{Prefixes: slices.Clone(w.InternalPrefixes), Orgs: w.InternalOrgs}
+	for _, p := range w.Profiles {
+		c.Prefixes = append(c.Prefixes, p.Prefixes...)
+		c.Owners = append(c.Owners, p.Owners...)
+	}
+	return c
 }
 
 // Enrichment names the provider and model, and the environment variable that holds the API key.

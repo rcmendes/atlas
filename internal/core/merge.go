@@ -192,9 +192,14 @@ const GraphQLSchemaKind = "graphql-schema"
 // MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
 const MessageTypeKind = "message-type"
 
-// Classifier decides Internal vs External from the Workspace's internal name prefixes and git organisations.
-type Classifier struct{ Prefixes, Orgs []string }
+// Classifier decides Internal vs External from the Workspace's own name prefixes and Git owners, and the old
+// internal key's host-less git organisations.
+type Classifier struct {
+	Prefixes, Orgs []string
+	Owners         []domain.GitOwner
+}
 
+// Internal reports whether d is a path dependency, starts with an own prefix, or has a git URL under an own Git owner.
 func (c Classifier) Internal(d domain.Dependency) bool {
 	if d.Kind == domain.PathDependency {
 		return true
@@ -206,6 +211,11 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 	}
 	if d.GitURL != "" {
 		if owner, err := domain.GitOwnerOfRemote(d.GitURL); err == nil {
+			for _, o := range c.Owners {
+				if o.Covers(owner) {
+					return true
+				}
+			}
 			for _, o := range c.Orgs {
 				// shortcut: internal.git_orgs names carry no host, so each is read on the dependency's own host; profiles bring full Git owners.
 				if domain.GitOwner(owner.Host() + "/" + o).Covers(owner) {
