@@ -119,6 +119,48 @@ func TestParallelScanMergesInWorkspaceOrderWhateverOrderRepositoriesFinishIn(t *
 	}
 }
 
+func TestParallelScanWritesTheSameProfileMembershipWhateverOrderRepositoriesFinishIn(t *testing.T) {
+	// workspace.yaml order is first appearance across profiles: x lists c then a, y lists b and c.
+	names := []string{"acme/c", "acme/a", "acme/b"}
+	withProfiles := func(r *parallelRig) *parallelRig {
+		r.cfg.Profiles = []core.WorkspaceProfile{
+			{Name: "x", Repositories: []domain.RepositoryName{repoName(t, "acme/c"), repoName(t, "acme/a")}},
+			{Name: "y", Repositories: []domain.RepositoryName{repoName(t, "acme/b"), repoName(t, "acme/c")}},
+		}
+		return r
+	}
+	serial := withProfiles(newParallelRig(t, names...))
+	if err := serial.run(scan.Options{Jobs: 1}); err != nil {
+		t.Fatalf("scan --jobs 1: %v", err)
+	}
+
+	par := withProfiles(newParallelRig(t, names...))
+	// c waits for a, a waits for b: the Repositories finish in reverse workspace.yaml order.
+	finished := map[string]chan struct{}{"acme/a": make(chan struct{}), "acme/b": make(chan struct{}), "acme/c": make(chan struct{})}
+	waitFor := map[string]string{"acme/c": "acme/a", "acme/a": "acme/b"}
+	par.gate.before = func(name string) {
+		if dep, ok := waitFor[name]; ok {
+			select {
+			case <-finished[dep]:
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s never saw %s finish: the Repositories did not run together", name, dep)
+			}
+		}
+		close(finished[name])
+	}
+	if err := par.run(scan.Options{Jobs: 3}); err != nil {
+		t.Fatalf("scan --jobs 3: %v", err)
+	}
+	if string(par.written) != string(serial.written) {
+		t.Errorf("Map of --jobs 3 differs from --jobs 1:\n%s\nvs\n%s", par.written, serial.written)
+	}
+	for _, want := range []string{`"sha":"sha-acme/a","profiles":["x"]`, `"sha":"sha-acme/b","profiles":["y"]`, `"sha":"sha-acme/c","profiles":["x","y"]`} {
+		if !strings.Contains(string(par.written), want) {
+			t.Errorf("Map of --jobs 3 = %s, want it to contain %s", par.written, want)
+		}
+	}
+}
+
 func TestJobsBoundsTheRepositoriesOpenAtOnce(t *testing.T) {
 	r := newParallelRig(t, "acme/a", "acme/b", "acme/c", "acme/d", "acme/e")
 	r.gate.before = func(string) { time.Sleep(20 * time.Millisecond) }

@@ -221,7 +221,10 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 			continue
 		}
 		views[name] = res.View
-		repos = append(repos, *res.Repository)
+		repo := *res.Repository
+		// Set here, not in the journal, so a reused result still gets this scan's membership.
+		repo.Profiles = cfg.ProfilesOf(name)
+		repos = append(repos, repo)
 		areas = append(areas, res.Areas...)
 		facts = append(facts, res.Facts...)
 		grants = append(grants, res.Grants...)
