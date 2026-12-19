@@ -46,20 +46,26 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		}
 		f.EntryPoints = append(f.EntryPoints, domain.EntryPoint{Kind: kind, Name: name, Source: src})
 	}
-	has := func(p string) bool { _, ok := v.Read(p); return ok }
-	for _, file := range v.Files() {
+	// Only manifests are read, and existence is answered from the file list, so a large tree costs no reads.
+	files := v.Files()
+	listed := make(map[string]bool, len(files))
+	for _, f := range files {
+		listed[f] = true
+	}
+	has := func(p string) bool { return listed[p] }
+	for _, file := range files {
 		dir, base := path.Dir(file), path.Base(file)
 		if dir == "." {
 			dir = ""
 		}
-		raw, _ := v.Read(file)
+		read := func() []byte { raw, _ := v.Read(file); return raw }
 		switch {
 		case base == "Cargo.toml":
 			var m struct {
 				Package struct{ Name string }
 				Bin     []struct{ Name string }
 			}
-			if toml.Unmarshal(raw, &m) != nil {
+			if toml.Unmarshal(read(), &m) != nil {
 				continue
 			}
 			if has(path.Join(dir, "src/main.rs")) {
@@ -83,7 +89,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 				Bin     json.RawMessage
 				Scripts map[string]string
 			}
-			if json.Unmarshal(raw, &m) != nil {
+			if json.Unmarshal(read(), &m) != nil {
 				continue
 			}
 			var one string
@@ -102,7 +108,7 @@ func (Extractor) Extract(v ports.RepositoryView, prior []domain.UnitFact) ([]dom
 		case ports.IsDockerfile(file):
 			// ENTRYPOINT wins over CMD (then CMD is only its arguments). Only the executable is kept, never its arguments.
 			var entry, cmd string
-			for _, m := range dockerRe.FindAllStringSubmatch(string(raw), -1) {
+			for _, m := range dockerRe.FindAllStringSubmatch(string(read()), -1) {
 				if t := dockerTokn.FindStringSubmatch(m[2]); t != nil {
 					if strings.EqualFold(m[1], "ENTRYPOINT") {
 						entry = t[1]
