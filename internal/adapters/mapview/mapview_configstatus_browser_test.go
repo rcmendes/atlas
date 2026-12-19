@@ -71,14 +71,8 @@ func TestHoveringATopicEdgeShowsItsConfigurationStatusInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for target, want := range map[string]string{"orders.confirmed": "confirmed", "orders.mismatched": "mismatch", "orders.plain": ""} {
-		aim := `(() => {
-		  const cy = document.getElementById('cy')._cyreg.cy;
-		  const es = cy.edges().filter(e => e.target().data('label') === ` + "`" + target + "`" + `);
-		  if (es.length !== 1) return null;
-		  const m = es[0].midpoint(), r = document.getElementById('cy').getBoundingClientRect();
-		  if (!m || !isFinite(m.x) || !isFinite(m.y)) return null;
-		  return {x: r.left + cy.pan().x + m.x * cy.zoom(), y: r.top + cy.pan().y + m.y * cy.zoom()};
-		})()`
+		leaveEdges(ctx, t) // so the tooltip of the edge hovered last cannot be read for this one
+		aim := edgeAim("e => e.target().data('label') === `" + target + "`")
 		read := `(() => { const tip = document.getElementById('edge-tip'); const li = tip.querySelector('li');
 		  return tip.hidden || !li ? null : li.dataset.configuration || ''; })()`
 		deadline := time.Now().Add(10 * time.Second)
@@ -109,9 +103,6 @@ func TestHoveringATopicEdgeShowsItsConfigurationStatusInBrowser(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("hovering the edge to %s shows no tooltip", target)
 			}
-		}
-		if err := chromedp.Do(ctx, chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, 1, 1)); err != nil {
-			t.Fatal(err)
 		}
 	}
 }
