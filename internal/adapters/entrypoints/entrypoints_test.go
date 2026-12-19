@@ -69,3 +69,36 @@ func TestManifestsAndDockerfileYieldEntryPoints(t *testing.T) {
 		t.Fatalf("got\n%q\nwant\n%q", got, want)
 	}
 }
+
+// readLog is a view that records every path read through it.
+type readLog struct {
+	testutil.FileTree
+	reads []string
+}
+
+func (r *readLog) Read(p string) ([]byte, bool) {
+	r.reads = append(r.reads, p)
+	return r.FileTree.Read(p)
+}
+
+func TestReadsOnlyTheManifestsItParses(t *testing.T) {
+	v := &readLog{FileTree: testutil.FileTree{Repo: "acme/r", Rev: "abc", Tree: map[string]string{
+		"Cargo.toml":        "[package]\nname = \"api\"\n",
+		"src/main.rs":       "fn main(){}",
+		"src/lib.rs":        "",
+		"web/package.json":  `{"name":"web","scripts":{"start":"node ."}}`,
+		"Dockerfile":        "FROM x\nCMD [\"serve\"]\n",
+		"app/pubspec.yaml":  "name: app",
+		"app/lib/main.dart": "void main(){}",
+		"cmd/tool/main.go":  "package main",
+		"internal/a.go":     "package a",
+		"docs/guide.md":     "# guide",
+	}}}
+	got, err := entrypoints.Extractor{}.Extract(v, []domain.UnitFact{unit("", "api"), unit("web", "web"), unit("app", "app")})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("Extract = %d facts, %v, want 3, nil", len(got), err)
+	}
+	if want := []string{"Cargo.toml", "Dockerfile", "web/package.json"}; !reflect.DeepEqual(v.reads, want) {
+		t.Errorf("Extract read %q, want %q", v.reads, want)
+	}
+}

@@ -1,6 +1,7 @@
 package scan_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -286,5 +287,22 @@ func TestInterruptDuringTheLastRepositoryReturnsInterruptedWritesNoMapAndKeepsTh
 				t.Errorf("Run journal after an interrupt: %v, want it kept", statErr)
 			}
 		})
+	}
+}
+
+func TestResumeWarnsWhenClosingAReopenedViewFails(t *testing.T) {
+	r := newResumeRig(t)
+	r.interrupted()
+	deps := r.deps()
+	deps.OpenRepository = func(_ string, n domain.RepositoryName, _ []string) (ports.RepositoryView, error) {
+		return failingCloseView{view{n}}, nil
+	}
+	var logs bytes.Buffer
+	_, err := scan.RunWithOptions(context.Background(), r.root, r.ws, slog.New(slog.NewTextHandler(&logs, nil)), deps, scan.Options{Resume: true, Jobs: 1})
+	if err != nil {
+		t.Fatalf("resumed scan: %v", err)
+	}
+	if !strings.Contains(logs.String(), "saved result") || !strings.Contains(logs.String(), "no such process") {
+		t.Errorf("resumed scan logged %q, want a warning that closing a reopened view failed", logs.String())
 	}
 }

@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
@@ -26,7 +28,26 @@ type Repository struct {
 	defaultBranch string
 	files         []string
 	set           map[string]bool
+
+	// mu guards the cat-file process and the cache, so Reads from several goroutines take turns.
+	mu     sync.Mutex
+	batch  *catFile
+	cache  map[string][]byte
+	cached int
+	// stopErr holds a failure to stop a process that Read dropped, for Close to report.
+	stopErr error
 }
+
+// catFile is a running `git cat-file --batch`, started on the first Read and stopped by Close.
+type catFile struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
+}
+
+// cacheBudget caps the bytes of file content one Repository keeps between Reads; files read past it are
+// still served, just not remembered.
+const cacheBudget = 64 << 20
 
 func git(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
@@ -112,12 +133,109 @@ func (r *Repository) Remote() string {
 	return u
 }
 func (r *Repository) Files() []string { return r.files }
+
+// Read returns a file's content at the scanned SHA, or false for a path the view does not list (.env files
+// included). Every Read goes through one `git cat-file --batch` process, and content is remembered until Close.
 func (r *Repository) Read(p string) ([]byte, bool) {
 	if !r.set[p] {
 		return nil, false
 	}
-	out, err := exec.Command("git", "-C", r.dir, "show", r.sha+":"+p).Output()
-	return out, err == nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b, ok := r.cache[p]; ok {
+		return bytes.Clone(b), true
+	}
+	b, ok, err := r.fetch(p)
+	if err != nil {
+		// The stream may be out of step with its requests, so drop the process; the next Read starts a new one.
+		// Read cannot return the stop error, so Close does.
+		r.stopErr = errors.Join(r.stopErr, r.stop())
+		return nil, false
+	}
+	if ok && r.cached+len(b) <= cacheBudget {
+		if r.cache == nil {
+			r.cache = map[string][]byte{}
+		}
+		r.cache[p] = b
+		r.cached += len(b)
+	}
+	return bytes.Clone(b), ok
+}
+
+// fetch asks the cat-file process for one path, starting the process if none runs. A path that is missing
+// or is not a file (a submodule) is ok == false; err is set only when the process or its output failed.
+func (r *Repository) fetch(p string) (content []byte, ok bool, err error) {
+	if r.batch == nil {
+		cmd := exec.Command("git", "-C", r.dir, "cat-file", "--batch")
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, false, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, false, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, false, err
+		}
+		r.batch = &catFile{cmd: cmd, in: in, out: bufio.NewReader(out)}
+	}
+	if _, err := io.WriteString(r.batch.in, r.sha+":"+p+"\n"); err != nil {
+		return nil, false, err
+	}
+	header, err := r.batch.out.ReadString('\n')
+	if err != nil {
+		return nil, false, err
+	}
+	header = strings.TrimSuffix(header, "\n")
+	// Checked first: the echoed request holds the path, which may contain spaces.
+	if strings.HasSuffix(header, " missing") {
+		return nil, false, nil
+	}
+	f := strings.Fields(header)
+	if len(f) != 3 {
+		return nil, false, fmt.Errorf("cat-file: unexpected header %q", header)
+	}
+	size, err := strconv.Atoi(f[2])
+	if err != nil || size < 0 {
+		return nil, false, fmt.Errorf("cat-file: unexpected header %q", header)
+	}
+	body := make([]byte, size+1)
+	if _, err := io.ReadFull(r.batch.out, body); err != nil {
+		return nil, false, err
+	}
+	if body[size] != '\n' {
+		return nil, false, fmt.Errorf("cat-file: %s: content does not end where its header said", p)
+	}
+	if f[1] != "blob" {
+		return nil, false, nil
+	}
+	if size == 0 {
+		return nil, true, nil // as `git show` gave for an empty file
+	}
+	return body[:size], true, nil
+}
+
+// Close stops the cat-file process, if one runs, and forgets the cached content. The view stays usable:
+// Files, TreeHash and Commits do not need the process. A Read after Close starts a new process, which the
+// caller must Close again. Close is safe to call more than once.
+func (r *Repository) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cache, r.cached = nil, 0
+	err := errors.Join(r.stopErr, r.stop())
+	r.stopErr = nil
+	return err
+}
+
+// stop ends the cat-file process and reaps it; the caller holds mu.
+func (r *Repository) stop() error {
+	if r.batch == nil {
+		return nil
+	}
+	b := r.batch
+	r.batch = nil
+	return stopGit(b.cmd)
 }
 
 // Commits lists the default branch's commits with the paths each changed (a merge commit lists what it brought in over its first parent).
