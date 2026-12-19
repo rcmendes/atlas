@@ -34,13 +34,18 @@ var run = func(args ...string) ([]byte, error) {
 
 // shortcut: files(first:100) caps the changed paths of a single pull request, as `gh pr list --json files` did.
 const prPageQuery = `query($owner:String!,$repo:String!,$base:String!,$cursor:String){` +
-	`repository(owner:$owner,name:$repo){pullRequests(states:MERGED,baseRefName:$base,first:100,after:$cursor,` +
+	`repository(owner:$owner,name:$repo){pullRequests(states:MERGED,baseRefName:$base,first:50,after:$cursor,` +
 	`orderBy:{field:UPDATED_AT,direction:DESC}){` +
 	`nodes{number updatedAt title body mergeCommit{oid} files(first:100){nodes{path} pageInfo{hasNextPage}}}` +
 	`pageInfo{hasNextPage endCursor}}}}`
 
+// watermarkOverlap is how far before the watermark a fetch reaches back: GitHub stamps updatedAt before the write
+// is visible, so a pull request stamped just before the watermark may have appeared only after it was read.
+// Pull requests fetched twice are merged by number.
+const watermarkOverlap = 5 * time.Minute
+
 // MergedPullRequests lists the pull requests merged into base that GitHub last updated at or after since, an
-// RFC 3339 time ("" lists them all), newest-updated first. Its watermark is the since to pass next time: the
+// RFC 3339 time ("" lists them all), less watermarkOverlap, newest-updated first. Its watermark is the since to pass next time: the
 // update time of the newest-updated one, read from the first page so an edit made while paging is fetched next
 // time; since itself when nothing was updated.
 func (Reader) MergedPullRequests(repo domain.RepositoryName, base, since string) (prs []ports.PullRequest, watermark string, err error) {
@@ -51,8 +56,9 @@ func (Reader) MergedPullRequests(repo domain.RepositoryName, base, since string)
 	var floor time.Time
 	if since != "" {
 		if floor, err = time.Parse(time.RFC3339, since); err != nil {
-			return nil, "", fmt.Errorf("watermark %q: %w", since, err)
+			return nil, "", fmt.Errorf("watermark %q: %v", since, err)
 		}
+		floor = floor.Add(-watermarkOverlap)
 	}
 	watermark = since
 	cursor := ""

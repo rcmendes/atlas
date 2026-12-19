@@ -61,18 +61,18 @@ func TestMergedPullRequestsPaginates(t *testing.T) {
 	}
 }
 
-// A fetch since a watermark asks for the newest-updated first, stops at the first pull request updated before
-// it without asking for another page, and returns the newest update time as the next watermark.
+// A fetch since a watermark asks for the newest-updated first, stops at the first pull request updated more than
+// the overlap before it without asking for another page, and returns the newest update time as the next watermark.
 func TestMergedPullRequestsSinceStopsAtTheWatermark(t *testing.T) {
 	old := run
 	defer func() { run = old }()
 	pages := []string{
 		`{"data":{"repository":{"pullRequests":{"nodes":[` +
 			`{"number":9,"updatedAt":"2026-12-18T10:00:00Z","title":"new","files":{"nodes":[]}},` +
-			`{"number":3,"updatedAt":"2026-12-17T09:00:00Z","title":"edited at the watermark","files":{"nodes":[]}}` +
+			`{"number":3,"updatedAt":"2026-12-17T08:55:00Z","title":"within the overlap","files":{"nodes":[]}}` +
 			`],"pageInfo":{"hasNextPage":true,"endCursor":"cur1"}}}}}`,
 		`{"data":{"repository":{"pullRequests":{"nodes":[` +
-			`{"number":7,"updatedAt":"2026-12-17T08:59:59Z","title":"older","files":{"nodes":[]}},` +
+			`{"number":7,"updatedAt":"2026-12-17T08:54:59Z","title":"older","files":{"nodes":[]}},` +
 			`{"number":2,"updatedAt":"2026-12-01T00:00:00Z","title":"older still","files":{"nodes":[]}}` +
 			`],"pageInfo":{"hasNextPage":true,"endCursor":"cur2"}}}}}`,
 	}
