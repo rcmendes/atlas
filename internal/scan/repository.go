@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -72,12 +73,21 @@ func openView(in RepositoryInput, name domain.RepositoryName) (view ports.Reposi
 	return view, err == nil
 }
 
+// closeView releases what a view holds open while it is read, such as gitrepo's cat-file process; a view
+// with no Close holds nothing.
+func closeView(v ports.RepositoryView) error {
+	if c, ok := v.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
+
 // ScanRepository extracts the facts of one Repository. It never reads another Repository's facts:
 // each Extractor receives only the facts of this Repository. A Retryable failure is returned as an
 // error for the caller to try again; a missing clone or a Repository that cannot be opened is a
 // permanent failure, reported in Problem. A rate-limited pull request history call is retried here,
 // and falls back to commit messages when it still fails.
-func ScanRepository(ctx context.Context, in RepositoryInput, name domain.RepositoryName) (RepositoryScan, error) {
+func ScanRepository(ctx context.Context, in RepositoryInput, name domain.RepositoryName) (_ RepositoryScan, err error) {
 	cfg, deps, log := in.Config, in.Deps, in.Log
 	res := RepositoryScan{Summary: RepositorySummary{Name: name}}
 	dir, ex, mapFolder := locate(in, name)
@@ -96,6 +106,12 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 		res.Summary.Warnings = append(res.Summary.Warnings, err.Error())
 		return res, nil
 	}
+	// Extraction is the only reading; the view stays open for TreeHash and Files after Close.
+	defer func() {
+		if cerr := closeView(view); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", name, cerr))
+		}
+	}()
 	desc, err := deps.ReadDescriptor(view)
 	if err != nil {
 		return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
