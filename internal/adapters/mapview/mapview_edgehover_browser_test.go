@@ -87,7 +87,7 @@ func edgeHoverMap(t *testing.T) []byte {
 func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 	ctx := impactPage(t, edgeHoverMap(t))
 
-	// Draw Orders Svc with its neighbours and its Topics.
+	// Draw Orders Svc with its neighbours and its Topics, which are drawn by default.
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1400, 900), // room for the graph beside the legend
 		chromedp.Click(`#tab-graph`),
@@ -98,7 +98,6 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 		chromedp.Click(`#expand`),
 		chromedp.Click(`//*[@id="drawer"]//button[normalize-space(.)="Close"]`), // the drawer covers the legend
 		chromedp.WaitNotVisible(`#drawer`),
-		chromedp.Click(`//div[@id="legend"]//label[contains(.,"Topics")]/input`),
 	); err != nil {
 		t.Fatal(err)
 	}

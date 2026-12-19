@@ -14,10 +14,12 @@
     { id: 'topic', label: 'Topics', color: '--topic' },
     { id: 'external', label: 'External systems', color: '--external' },
   ];
-  // External systems and data stores are many and noisy, so they start hidden.
+  // External systems and data stores are many and noisy, so they start hidden; Topics start shown, since they are how
+  // event-driven Units relate.
+  const EDGES_ON = ['calls', 'depends', 'bundles', 'wraps', 'topic'];
   const state = {
     snap: null, etag: null, token: null, selected: null, impactOf: null, view: 'graph',
-    edgeOn: { calls: true, depends: true, bundles: true, wraps: true, data: false, topic: false, external: false },
+    edgeOn: Object.fromEntries(EDGES.map((e) => [e.id, EDGES_ON.includes(e.id)])),
     placed: new Set(), revealDepth: 1, followDir: 'both', expanded: new Set(), sort: { col: 'name', dir: 1 }, layoutKey: '',
   };
   let cy = null;
@@ -86,7 +88,7 @@
     if (state.theme) p.set('theme', state.theme);
     for (const [name, id] of [['kind', 'f-kind'], ['repo', 'f-repo'], ['domain', 'f-domain'], ['profile', 'f-profile']]) if ($(id).value) p.set(name, $(id).value);
     const on = Object.keys(state.edgeOn).filter((id) => state.edgeOn[id]);
-    if (on.join() !== Object.keys(state.edgeOn).filter((id) => ['calls', 'depends', 'bundles', 'wraps'].includes(id)).join()) p.set('edges', on.join(','));
+    if (on.join() !== Object.keys(state.edgeOn).filter((id) => EDGES_ON.includes(id)).join()) p.set('edges', on.join(','));
     const frag = p.toString();
     history.replaceState(null, '', location.pathname + (frag ? '#' + frag : ''));
   }
@@ -155,13 +157,15 @@
     };
     const callers = new Map(units.map((u) => [u.key, []]));
     for (const u of units) for (const c of u.calls || []) if (callers.has(c.to)) callers.get(c.to).push(u.key);
-    // providers[k] are the Units k uses and users[k] the Units that use k, through any Relationship.
+    // providers[k] are the Units k uses and users[k] the Units that use k, through any Relationship. A Unit that
+    // consumes a Topic (or Message type) uses each Unit that publishes it, as impact reads Publishes / Consumes.
     const providers = new Map(units.map((u) => [u.key, new Set()])), users = new Map(units.map((u) => [u.key, new Set()]));
+    const link = (user, provider) => { if (user === provider) return; providers.get(user).add(provider); users.get(provider).add(user); };
     for (const u of units) {
       for (const r of [...(u.calls || []), ...(u.dependsOn || []), ...(u.bundles || []), ...(u.wraps || [])]) {
-        if (r.to === u.key || !byKey.has(r.to)) continue;
-        providers.get(u.key).add(r.to); users.get(r.to).add(u.key);
+        if (byKey.has(r.to)) link(u.key, r.to);
       }
+      for (const t of topicsPublished.get(u.key) || []) for (const c of topicConsumers.get(t) || []) link(c, u.key);
     }
     // follow returns the Units at most depth hops from key in one direction, key excluded.
     const follow = (key, depth, index) => {
@@ -222,8 +226,11 @@
     const s = state.snap, q = query();
     return s && q ? s.units.filter((u) => passesFilters(u) && matchesQuery(u, q)) : [];
   };
+  // place puts a Unit on the graph with the Units one hop from it, both those it uses and those that use it, so its
+  // first-level Relationships show at once; Units already placed stay as they are.
   function place(key) {
     state.placed.add(key); state.selected = key;
+    for (const k of state.snap.within(key, 1, 'both')) state.placed.add(k);
     $('q').value = ''; state.layoutKey = ''; render();
   }
   // expand places the Units within depth hops of a placed Unit, following dir (users, providers or both); Units already placed stay as they are.

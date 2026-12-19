@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,25 +85,19 @@ func TestGraphExpansionFollowsUsersProvidersOrBothInBrowser(t *testing.T) {
 			t.Errorf("%s: drawn Units = %s, want %d", label, n, len(want))
 		}
 	}
-	// open loads the page afresh and places Unit 003, the middle of the line.
+	// open loads the page afresh with Unit 003, the middle of the line, placed and selected on its own through the
+	// URL, since a search places a Unit with its neighbours.
 	open := func() {
 		t.Helper()
+		u003 := url.QueryEscape("acme-co/chain::u003")
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate("about:blank"),
-			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok&placed="+u003+"&selected="+u003),
 			chromedp.WaitVisible(`#placed-count`),
 		); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('placed-count').textContent.includes('of 8')`)); err != nil {
-			t.Fatal(err)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.SendKeys(`#q`, "Unit 003"),
-			chromedp.WaitVisible(`#results`),
-			chromedp.Click(`//ul[@id="results"]//button[normalize-space(.)="Unit 003"]`),
-			chromedp.WaitNotVisible(`#results`),
-		); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -217,24 +212,19 @@ func TestExpansionFromAForkKeepsBothToTheUnionOfTheTwoWalksInBrowser(t *testing.
 		}
 		return s
 	}
+	// open loads the page afresh with X placed and selected on its own through the URL, since a search places a Unit
+	// with its neighbours.
 	open := func() {
 		t.Helper()
+		x := url.QueryEscape("acme-co/fork::x")
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate("about:blank"),
-			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok&placed="+x+"&selected="+x),
 			chromedp.WaitVisible(`#placed-count`),
 		); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('placed-count').textContent.includes('of 3')`)); err != nil {
-			t.Fatal(err)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.SendKeys(`#q`, "X"),
-			chromedp.WaitVisible(`#results`),
-			chromedp.Click(`//ul[@id="results"]//button[normalize-space(.)="X"]`),
-			chromedp.WaitNotVisible(`#results`),
-		); err != nil {
 			t.Fatal(err)
 		}
 	}

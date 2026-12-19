@@ -417,6 +417,13 @@ func (w *walker) invocation(n *gts.Node) {
 			break
 		}
 	}
+	// prefer the last argument whose type the source shows over a headers map, a flag or a topic constant after it
+	for i := len(args) - 1; i >= 0; i-- {
+		if !literalTypes[w.typ(args[i])] && w.exprType(args[i]) != "" {
+			payload = i
+			break
+		}
+	}
 	site.Payload = w.exprType(args[payload])
 	for i, a := range args {
 		if i == payload || w.typ(a) != "string_literal" {
@@ -458,6 +465,38 @@ func (w *walker) exprType(n *gts.Node) string {
 	case "identifier":
 		t, _ := w.lookup(w.text(n), false)
 		return t
+	case "method_invocation":
+		return w.builtType(n)
+	}
+	return ""
+}
+
+// literalTypes are the node types of Java literals, none of which is a message payload.
+var literalTypes = map[string]bool{
+	"string_literal": true, "text_block": true, "character_literal": true, "true": true, "false": true, "null_literal": true,
+	"decimal_integer_literal": true, "hex_integer_literal": true, "octal_integer_literal": true, "binary_integer_literal": true,
+	"decimal_floating_point_literal": true, "hex_floating_point_literal": true,
+}
+
+// builtType returns X for a builder chain X.newBuilder()....build(), the form Avro and protobuf messages are made in.
+// shortcut: by the method names alone; any other call has no type here.
+func (w *walker) builtType(n *gts.Node) string {
+	if w.text(w.field(n, "name")) != "build" {
+		return ""
+	}
+	for cur := w.field(n, "object"); cur != nil && w.typ(cur) == "method_invocation"; cur = w.field(cur, "object") {
+		if w.text(w.field(cur, "name")) != "newBuilder" {
+			continue
+		}
+		obj := w.field(cur, "object")
+		if obj == nil {
+			return ""
+		}
+		switch w.typ(obj) {
+		case "identifier", "field_access", "scoped_identifier":
+			return w.text(obj)
+		}
+		return ""
 	}
 	return ""
 }

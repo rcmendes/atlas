@@ -218,6 +218,28 @@ class A {
 	}
 }
 
+func TestParserPrefersATypedArgumentOverHeadersFlagsAndTopicConstants(t *testing.T) {
+	const src = `package p;
+class A {
+    Publisher publisher;
+    void m(Ev ev) {
+        Cmd command = Cmd.newBuilder().setId(1).build();
+        publisher.publish(Topics.CMD, command, Map.of("key", "1"));
+        publisher.publish(Topics.EV, ev, false);
+        publisher.publish(Topics.BUILT, Built.newBuilder().setId(1).build());
+        publisher.publish(Topics.RAW, compute(), 3);
+    }
+}`
+	got := parse(t, src, nil, []string{"Publisher"})
+	var payloads []string
+	for _, s := range got.Publishes {
+		payloads = append(payloads, s.Payload)
+	}
+	if want := []string{"Cmd", "Ev", "Built", ""}; !reflect.DeepEqual(payloads, want) {
+		t.Errorf("payloads = %q, want %q (a headers map, a flag and a topic constant are no payload; a builder chain is its type)", payloads, want)
+	}
+}
+
 func TestParserMatchesAQualifiedConfiguredAnnotationByItsSimpleNameInSource(t *testing.T) {
 	const src = `package p;
 import org.example.Listen;
