@@ -8,7 +8,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/maprepo"
 )
@@ -76,7 +75,7 @@ func sameHome(a, b string) bool {
 	if filepath.IsAbs(a) && filepath.IsAbs(b) {
 		return sameFolder(a, b)
 	}
-	return a == b || remoteIdentity(a) == remoteIdentity(b)
+	return a == b || domain.RemoteIdentity(a) == domain.RemoteIdentity(b)
 }
 
 // claim checks that name is free for a Map at one of homes (the same Map can be listed by its
@@ -115,6 +114,11 @@ func (e registryEntry) mapFolder(home string) string {
 		return filepath.Join(e.Home, filepath.FromSlash(e.Path))
 	}
 	if e.Root != "" && e.Path != "." {
+		// shortcut: reads every clone's origin under Root on each call; cache per root if large roots get slow.
+		if host, ok := clonesByOrigin(e.Root)[domain.RemoteIdentity(e.Home)]; ok {
+			return filepath.Join(host, filepath.FromSlash(e.Path))
+		}
+		// No clone of the host yet: the folder `atlas clone` would create.
 		if n, err := domain.RepositoryNameOfRemote(e.Home); err == nil {
 			return filepath.Join(e.Root, n.Folder(), filepath.FromSlash(e.Path))
 		}
@@ -125,7 +129,7 @@ func (e registryEntry) mapFolder(home string) string {
 // recordWorkspace lists the Workspace whose Map folder is ws, reading its Repositories from
 // workspace.yaml. homes are the spellings of the same Map home that may already be listed.
 func recordWorkspace(home string, e registryEntry, ws string, homes ...string) error {
-	cfg, err := config.Load(ws)
+	cfg, err := loadWorkspace(ws)
 	if err != nil {
 		return err
 	}

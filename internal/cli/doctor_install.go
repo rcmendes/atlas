@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -215,7 +216,10 @@ func legacyFolderChecks(home string) []checkResult {
 // and the Map repository with its remote.
 func workspaceChecks(dir string) []checkResult {
 	name := "Workspace " + dir
-	ws, err := config.Load(dir)
+	ws, err := loadWorkspace(dir)
+	if errors.Is(err, config.ErrOldForm) {
+		return []checkResult{{name: name, fix: err.Error()}}
+	}
 	if err != nil {
 		return []checkResult{{name: name, fix: err.Error() + "; run `atlas setup <folder of clones>`"}}
 	}
@@ -294,20 +298,14 @@ func repositoryClonesCheck(wsDir string, ws config.Workspace) checkResult {
 		return res
 	}
 	var missing []string
+	clones := clonesByOrigin(root)
 	for i, repo := range ws.Repositories {
-		dir := filepath.Join(root, repo.Folder())
-		cloned := maprepo.IsRepo(dir) && sameFolder(maprepo.TopLevel(dir), dir)
-		if cloned && i < len(ws.RemoteURLs) {
-			if origin := maprepo.RemoteURL(dir); origin == "" || remoteIdentity(origin) != remoteIdentity(ws.RemoteURLs[i]) {
-				cloned = false
-			}
+		if i >= len(ws.RemoteURLs) {
+			missing = append(missing, fmt.Sprintf("%s (expected a clone under %s; no remote URL recorded for this repository entry)", repo, root))
+			continue
 		}
-		if !cloned {
-			expected := "a clone (no remote URL recorded for this repository entry)"
-			if i < len(ws.RemoteURLs) {
-				expected = "a clone of " + ws.RemoteURLs[i]
-			}
-			missing = append(missing, fmt.Sprintf("%s (expected %s at %s)", repo, expected, dir))
+		if _, cloned := clones[domain.RemoteIdentity(ws.RemoteURLs[i])]; !cloned {
+			missing = append(missing, fmt.Sprintf("%s (expected a clone of %s under %s)", repo, ws.RemoteURLs[i], root))
 		}
 	}
 	if len(missing) != 0 {
@@ -329,7 +327,7 @@ func requirementPatternCheck(wsDir string, ws config.Workspace) []checkResult {
 	if err != nil {
 		return nil // repositoryClonesCheck already explains the unknown root
 	}
-	p, ok := detectRequirementPattern(root, ws.Repositories)
+	p, ok := detectRequirementPattern(root, ws.Repositories, ws.RemoteURLs)
 	if !ok {
 		return nil
 	}

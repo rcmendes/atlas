@@ -70,7 +70,9 @@ var (
 		"       atlas setup [<root>] [--name <name>] [--harness claude|codex|devin] [--yes]\n" +
 		"       atlas join <url|dir> [--name <name>] [--harness claude|codex|devin]\n" +
 		"       atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]\n" +
-		"       atlas repos [<workspace>]\n" +
+		"       atlas repos [<workspace>] [--profile <name>]\n" +
+		"       atlas clone [<workspace>] [--root <dir>] [--profile <name>]\n" +
+		"       atlas sync [<workspace>] [--root <dir>] [--profile <name>]\n" +
 		"       atlas enrich [<workspace>] [--all] [--unit <key>]... [--jobs <n>] [--resume | --fresh]\n" +
 		"       atlas enrich pending [<workspace>] [--all] [--unit <key>]...\n" +
 		"       atlas enrich claim [<workspace>] [--lease <duration>] [--all] [--unit <key>]... [--retry-failed]\n" +
@@ -97,7 +99,9 @@ a Map folder, a clone of one of its Repositories, or its folder of clones.
   atlas scan           scan the Workspace's clones and write the Map
   atlas enrich         write Unit profiles with the Anthropic API (agents use /atlas-enrich)
   atlas install        install or refresh the atlas skill in Claude Code, Codex or Devin
-  atlas repos          list the Workspace's Repository remote URLs (for CI)
+  atlas clone          clone the Core Repositories missing from this machine's clone folder
+  atlas sync           clone the missing Core Repositories and fast-forward the ones already cloned
+  atlas repos          list the Workspace's Repository remote URLs, or one profile's (for CI)
   atlas view           open the read-only Map view in the browser (until Ctrl-C)
   atlas benchmark      measure Discovery quality on past Requirements
   atlas doctor         check the install and print a fix per failure
@@ -263,12 +267,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 			renderScanSummary(stderr, summary)
 		}
 		return nil
+	case len(args) > 0 && args[0] == "clone":
+		return clone(args[1:], stdout, log)
+	case len(args) > 0 && args[0] == "sync":
+		return syncClones(args[1:], stdout, log)
 	case len(args) > 0 && args[0] == "repos":
-		fs, wsAbs, err := parseFlags("repos", args[1:], nil)
+		var profile string
+		fs, wsAbs, err := parseFlags("repos", args[1:], func(fs *flag.FlagSet) {
+			fs.StringVar(&profile, "profile", "", "list only this Workspace profile's Core Repositories")
+		})
 		if err != nil || fs.NArg() > 0 {
 			return orUsage(err)
 		}
-		return listRepos(wsAbs, stdout)
+		return listRepos(wsAbs, profile, stdout)
 	case len(args) > 0 && args[0] == "benchmark":
 		return benchmark(args[1:], stdout)
 	case len(args) > 0 && args[0] == "enrich":
@@ -320,6 +331,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 		if err != nil || fs.NArg() > 0 || ((sub == "apply" || sub == "fail" || sub == "status") && (sel.All || len(sel.Units) > 0)) || !agent.fits(sub) {
 			return orUsage(err)
 		}
+		// enrich reads workspace.yaml with config.Load; this refuses an In-Repository Map with a foreign host first.
+		if _, err := loadWorkspace(wsAbs); err != nil {
+			return err
+		}
 		switch sub {
 		case "claim":
 			claimOpts := agent.options()
@@ -368,6 +383,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, log *slog.Log
 	return errUsage
 }
 
+// unknownProfile says that no Workspace profile has that name, and lists the ones that exist.
+func unknownProfile(cfg config.Workspace, name string) error {
+	names := make([]string, len(cfg.Profiles))
+	for i, p := range cfg.Profiles {
+		names[i] = p.Name
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("no Workspace profile is named %q: workspace.yaml declares no profiles", name)
+	}
+	return fmt.Errorf("no Workspace profile is named %q; known profiles: %s", name, strings.Join(names, ", "))
+}
+
 // orUsage returns err, or errUsage when the arguments were fine but incomplete.
 func orUsage(err error) error {
 	if err != nil {
@@ -376,13 +403,22 @@ func orUsage(err error) error {
 	return errUsage
 }
 
-// listRepos prints the remote URL of each Repository in the Workspace, one per line, for scripts that clone them.
-func listRepos(ws string, stdout io.Writer) error {
-	cfg, err := config.Load(ws)
+// listRepos prints the remote URL of each Repository in the Workspace, or only of one Workspace profile's Core
+// Repositories when profile is set, one per line, for scripts that clone them.
+func listRepos(ws, profile string, stdout io.Writer) error {
+	cfg, err := loadWorkspace(ws)
 	if err != nil {
 		return err
 	}
-	for _, u := range cfg.RemoteURLs {
+	urls := cfg.RemoteURLs
+	if profile != "" {
+		p, ok := cfg.WorkspaceProfile(profile)
+		if !ok {
+			return unknownProfile(cfg, profile)
+		}
+		urls = p.RemoteURLs
+	}
+	for _, u := range urls {
 		fmt.Fprintln(stdout, u)
 	}
 	return nil

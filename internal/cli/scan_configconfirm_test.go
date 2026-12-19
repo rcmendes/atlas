@@ -40,7 +40,7 @@ func configScan(t *testing.T) (mapJSON, stderr, ws string) {
 		"acls/orders.yaml":  "writes: [audit.raw, ghost.topic]\n",
 		"acls/billing.yaml": "reads: [audit.raw, billing-in]\n",
 	})
-	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/platform-deploy.git\n"+
+	summaryWrite(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/billing.git", "git@github.com:acme/platform-deploy.git")+
 		"extractors:\n  jvmmessaging:\n    listenerAnnotations: [OnMessage]\n    publisherTypes: [Outbox]\n"+
 		"conventions:\n  - name: acls\n    kind: topic-acl\n    file: \"acls/{unit}.yaml\"\n    fields: {read: reads, write: writes}\n")
 	var errb bytes.Buffer

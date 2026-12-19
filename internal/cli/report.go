@@ -28,8 +28,8 @@ func printInitReport(stdout io.Writer, result bootstrap.Result) {
 	}
 	d := result.Discovery
 	fmt.Fprintf(stdout, "repositories: %d\n", len(d.Repositories))
-	if len(d.InternalOrgs) != 0 {
-		fmt.Fprintf(stdout, "inferred internal.git_orgs: %s (%d of %d remotes)\n", strings.Join(d.InternalOrgs, ", "), d.OrgCount, d.RemoteCount)
+	if len(d.Owners) != 0 {
+		fmt.Fprintf(stdout, "inferred Git owners: %s\n", joinOwners(d))
 	}
 	for _, k := range d.Knowledge {
 		fmt.Fprintf(stdout, "proposed knowledge: %s (%s); review workspace.yaml before relying on it\n", k.Remote, strings.Join(k.Indicators, ", "))
@@ -43,4 +43,13 @@ func printInitReport(stdout io.Writer, result bootstrap.Result) {
 			fmt.Fprintf(stdout, "  - %s: %s\n", s.Folder, s.Reason)
 		}
 	}
+}
+
+// joinOwners lists the inferred Git owners for a report line.
+func joinOwners(d bootstrap.Discovery) string {
+	owners := make([]string, len(d.Owners))
+	for i, o := range d.Owners {
+		owners[i] = string(o)
+	}
+	return strings.Join(owners, ", ")
 }

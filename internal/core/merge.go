@@ -192,12 +192,28 @@ const GraphQLSchemaKind = "graphql-schema"
 // MessageTypeKind is the UnresolvedUse kind of a listener payload type that could not be resolved.
 const MessageTypeKind = "message-type"
 
-// Classifier decides Internal vs External from the Workspace's internal name prefixes and git organisations.
-type Classifier struct{ Prefixes, Orgs []string }
+// Classifier decides Internal vs External from the Workspace's own name prefixes and Git owners. A git URL under
+// an Excluded Git owner is never Internal.
+type Classifier struct {
+	Prefixes []string
+	Owners   []domain.GitOwner
+	Excluded []domain.GitOwner
+}
 
+// Internal reports whether d is a path dependency, starts with an own prefix, or has a git URL under an own Git owner,
+// and its git URL is under no excluded Git owner: a prefix never makes a third-party package Internal.
 func (c Classifier) Internal(d domain.Dependency) bool {
 	if d.Kind == domain.PathDependency {
 		return true
+	}
+	if d.GitURL != "" {
+		if owner, err := domain.GitOwnerOfRemote(d.GitURL); err == nil {
+			for _, o := range c.Excluded {
+				if o.Covers(owner) {
+					return false
+				}
+			}
+		}
 	}
 	for _, p := range c.Prefixes {
 		if strings.HasPrefix(d.Name, p) {
@@ -205,9 +221,9 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 		}
 	}
 	if d.GitURL != "" {
-		if n, err := domain.RepositoryNameOfRemote(d.GitURL); err == nil {
-			for _, o := range c.Orgs {
-				if strings.HasPrefix(string(n), o+"/") {
+		if owner, err := domain.GitOwnerOfRemote(d.GitURL); err == nil {
+			for _, o := range c.Owners {
+				if o.Covers(owner) {
 					return true
 				}
 			}
@@ -217,8 +233,9 @@ func (c Classifier) Internal(d domain.Dependency) bool {
 }
 
 // InternalName reports whether a free-form name (an env var or host label) plausibly references an Internal
-// service: normalised to lower-case hyphenated form, it carries an internal prefix or git-organisation token,
-// so ACME_BILLING_URL reads as acme-billing-url while STRIPE_API_URL stays External.
+// service: normalised to lower-case hyphenated form, it carries an internal prefix or the first namespace segment
+// of an own Git owner (github.com/acme and gitlab.com/acme/platform both give acme), so ACME_BILLING_URL reads as
+// acme-billing-url while STRIPE_API_URL stays External.
 func (c Classifier) InternalName(name string) bool {
 	n := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
 	for _, p := range c.Prefixes {
@@ -226,8 +243,10 @@ func (c Classifier) InternalName(name string) bool {
 			return true
 		}
 	}
-	for _, o := range c.Orgs {
-		if o = strings.ToLower(o); n == o || strings.HasPrefix(n, o+"-") {
+	for _, o := range c.Owners {
+		_, ns, _ := strings.Cut(string(o), "/")
+		tok, _, _ := strings.Cut(strings.ToLower(ns), "/")
+		if n == tok || strings.HasPrefix(n, tok+"-") {
 			return true
 		}
 	}

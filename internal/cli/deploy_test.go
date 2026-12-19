@@ -12,6 +12,7 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "suite")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	for p, c := range map[string]string{
 		"api/Cargo.toml":                    "[package]\nname = \"api\"\n",
 		"api/Dockerfile":                    "FROM scratch\n",
@@ -23,7 +24,7 @@ func TestScanDockerServiceAndTauriBundles(t *testing.T) {
 	}
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -59,11 +60,12 @@ func TestDeploymentsRenderedOnUnitAndRepositoryPages(t *testing.T) {
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "suite")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	write(t, filepath.Join(repo, "api/Cargo.toml"), "[package]\nname = \"api\"\n")
 	write(t, filepath.Join(repo, "api/Dockerfile"), "FROM scratch\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}
@@ -85,6 +87,7 @@ func TestScanDescriptorDeploymentsShareDataStoreAndUndirectedTopicsCreateNoRelat
 	root, ws := t.TempDir(), t.TempDir()
 	dir := filepath.Join(root, "suite")
 	git(t, root, "init", "-q", "-b", "main", dir)
+	addOrigin(t, dir)
 	for _, unit := range []string{"api", "worker"} {
 		write(t, filepath.Join(dir, unit, "Cargo.toml"), "[package]\nname = \""+unit+"\"\n")
 	}
@@ -104,7 +107,7 @@ units:
 `)
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "init")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/suite.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/suite.git"))
 	if code, err := atlas(root, ws); code != 0 {
 		t.Fatal(code, err)
 	}

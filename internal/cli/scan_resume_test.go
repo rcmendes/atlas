@@ -26,7 +26,7 @@ func (x scannedExtractor) Extract(v ports.RepositoryView, _ []domain.UnitFact) (
 	return nil, nil
 }
 
-const twoRepositories = "repositories:\n  - git@github.com:acme/orders.git\n  - https://github.com/acme/ghost.git\n"
+var twoRepositories = profileYAML("git@github.com:acme/orders.git", "https://github.com/acme/ghost.git")
 
 // failedScan leaves a Run journal behind: acme/orders is done, acme/ghost has no clone yet.
 func failedScan(t *testing.T) (root, ws string) {
@@ -48,6 +48,7 @@ func cloneGhost(t *testing.T, root string) {
 	t.Helper()
 	repo := filepath.Join(root, "ghost")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	write(t, filepath.Join(repo, "Cargo.toml"), "[package]\nname = \"ghost-api\"\nversion = \"0.1.0\"\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "init")

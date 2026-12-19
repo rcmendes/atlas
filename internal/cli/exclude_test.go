@@ -12,6 +12,7 @@ func scanRepo(t *testing.T, files map[string]string, workspaceYAML string) []map
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	for p, c := range files {
 		write(t, filepath.Join(repo, p), c)
 	}
@@ -39,7 +40,7 @@ func TestScanSkipsSpikeExampleAndFixtureFolders(t *testing.T) {
 		"libs/x/fixtures/package.json": `{"name":"fx"}`,
 		"scratch/package.json":         `{"name":"scratch"}`,
 		"scratch/tools/package.json":   `{"name":"tool"}`,
-	}, "repositories:\n  - git@github.com:acme/hub.git\nexclude:\n  - scratch\n")
+	}, profileYAML("git@github.com:acme/hub.git")+"exclude:\n  - scratch\n")
 	if len(units) != 1 || units[0]["key"] != "acme/hub" {
 		t.Fatalf("%v", units)
 	}
@@ -50,7 +51,7 @@ func TestScanTauriWrapperPackageIsOneApp(t *testing.T) {
 		"web/package.json":                  `{"name":"web"}`,
 		"desktop/package.json":              `{"name":"@acme/desktop"}`,
 		"desktop/src-tauri/tauri.conf.json": `{"build":{"frontendDist":"../../web/dist"}}`,
-	}, "repositories:\n  - git@github.com:acme/hub.git\n")
+	}, profileYAML("git@github.com:acme/hub.git"))
 	if len(units) != 2 {
 		t.Fatalf("%v", units)
 	}

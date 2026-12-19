@@ -60,7 +60,13 @@ atlas publish [<workspace>] (<url> | --github <owner>/<name>) [--yes]
                                                   # push a local Map to a remote after an explicit yes
 atlas scan [<workspace>] [--root <dir>]           # scan the clones and write the Map; commits it
                                                   # in a dedicated Map repository
-atlas repos [<workspace>]                         # list the Workspace's Repository remote URLs (for CI)
+atlas clone [<workspace>] [--root <dir>] [--profile <name>]
+                                                  # clone the missing Core Repositories; --root records the clone folder
+atlas sync [<workspace>] [--root <dir>] [--profile <name>]
+                                                  # clone the missing ones, then fast-forward each clone's current
+                                                  # branch; a clone with uncommitted changes, a detached HEAD, a
+                                                  # diverged branch or no upstream is skipped and named
+atlas repos [<workspace>] [--profile <name>]      # list the Workspace's Repository remote URLs, or one profile's (for CI)
 atlas enrich [<workspace>] [--all] [--unit <key>]... # headless API-mode Enrichment
 atlas enrich pending|apply ...                    # Agent mode, driven by /atlas-enrich
 atlas install [--harness claude|codex|devin]      # install or refresh the skill and /atlas-enrich
@@ -168,7 +174,7 @@ The individual commands remain useful for scripted or unusual layouts; see the c
 
 ## CI
 
-`templates/atlas-map.yml` is a GitHub Actions template that clones the Workspace's Repositories (via `atlas repos`), scans default branches nightly and on manual dispatch, runs API-mode Enrichment when a key is configured, and commits the Map directly — pin `ATLAS_VERSION` to a released tag.
+`templates/atlas-map.yml` is a GitHub Actions template that clones the Workspace's Core Repositories (via `atlas clone`), scans default branches nightly and on manual dispatch, runs API-mode Enrichment when a key is configured, and commits the Map directly — pin `ATLAS_VERSION` to a released tag.
 
 ## Develop
 

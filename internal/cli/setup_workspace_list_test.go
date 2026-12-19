@@ -112,7 +112,7 @@ func TestSetupMovesALegacyNestedMapFolderUpWithItsHistory(t *testing.T) {
 	home := setupHome(t)
 	root := setupRoot(t)
 	legacy := filepath.Join(home, ".atlas", "acme", "acme")
-	write(t, filepath.Join(legacy, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(legacy, "workspace.yaml"), profileYAML("git@github.com:acme/billing.git", "git@github.com:acme/orders.git"))
 	write(t, filepath.Join(legacy, "profiles", "kept.json"), "{}\n")
 	git(t, filepath.Dir(legacy), "init", "-q", "-b", "main", legacy)
 	git(t, legacy, "add", ".")
@@ -182,7 +182,7 @@ func TestSetupStoppedByAMissingCloneStillListsTheMovedMapAndInstallsTheSkill(t *
 	root := setupRoot(t)
 	legacy := filepath.Join(home, ".atlas", "acme", "acme")
 	// The v0.16 Map lists a Repository with no clone on this machine, so the scan will stop.
-	write(t, filepath.Join(legacy, "workspace.yaml"), "repositories:\n  - git@github.com:acme/billing.git\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/legacy.git\n")
+	write(t, filepath.Join(legacy, "workspace.yaml"), profileYAML("git@github.com:acme/billing.git", "git@github.com:acme/orders.git", "git@github.com:acme/legacy.git"))
 	git(t, filepath.Dir(legacy), "init", "-q", "-b", "main", legacy)
 	git(t, legacy, "add", ".")
 	git(t, legacy, "commit", "-q", "-m", "legacy Map")
@@ -206,7 +206,7 @@ func TestSetupRefusesToWriteIntoAMapThisMachineJoined(t *testing.T) {
 	root := setupRoot(t)
 	// `atlas join` cloned the team's Map to ~/.atlas/acme and listed it without a scan root.
 	joined := filepath.Join(home, ".atlas", "acme")
-	write(t, filepath.Join(joined, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	write(t, filepath.Join(joined, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git"))
 	git(t, filepath.Dir(joined), "init", "-q", "-b", "main", joined)
 	git(t, joined, "remote", "add", "origin", "git@github.com:acme/map.git")
 	git(t, joined, "add", ".")
@@ -222,5 +222,29 @@ func TestSetupRefusesToWriteIntoAMapThisMachineJoined(t *testing.T) {
 	}
 	if code, out, errOut := runCLI([]string{"setup", root, "--yes", "--name", "acme-mine"}, ""); code != 0 {
 		t.Fatalf("--name should set up a Map of your own, exit %d: %s %s", code, out, errOut)
+	}
+}
+
+func TestSetupOnAnOldFormLegacyMapRefusesBeforeMovingAnything(t *testing.T) {
+	home := setupHome(t)
+	root := setupRoot(t)
+	legacy := filepath.Join(home, ".atlas", "acme", "acme")
+	write(t, filepath.Join(legacy, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n")
+	git(t, filepath.Dir(legacy), "init", "-q", "-b", "main", legacy)
+	git(t, legacy, "add", ".")
+	git(t, legacy, "commit", "-q", "-m", "legacy Map")
+	list := filepath.Join(home, ".atlas", "workspaces.yaml")
+	before := "workspaces:\n  - name: acme\n    home: " + legacy + "\n    path: .\n    repositories: [git@github.com:acme/orders.git]\n"
+	write(t, list, before)
+
+	code, out, errOut := runCLI([]string{"setup", root, "--yes"}, "")
+	if code == 0 || !strings.Contains(errOut, "old form") {
+		t.Fatalf("setup on an old-form workspace.yaml: exit %d, want a refusal naming the old form: %s %s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "workspace.yaml")); err != nil {
+		t.Errorf("the refused setup moved the legacy Map folder: %v", err)
+	}
+	if got := read(t, list); got != before {
+		t.Errorf("the refused setup changed the Workspace list:\n%s\nwant:\n%s", got, before)
 	}
 }

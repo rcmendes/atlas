@@ -55,7 +55,7 @@ func settingsFixture(t *testing.T, section string) (root, ws string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	root, ws, _ = fixture(t)
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/orders.git\n"+section)
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/orders.git")+section)
 	return root, ws
 }
 
@@ -156,7 +156,7 @@ func TestARejectedConfigurationLeavesNoJournalAndNoMapAndDoesNotBlockTheNextScan
 	}
 
 	write(t, filepath.Join(ws, "workspace.yaml"),
-		"repositories:\n  - git@github.com:acme/orders.git\nextractors:\n  listeners:\n    annotation: X\n")
+		profileYAML("git@github.com:acme/orders.git")+"extractors:\n  listeners:\n    annotation: X\n")
 	code, _, errOut = scanCLI(root, ws)
 	if code != 0 {
 		t.Fatalf("the scan after the fix exit %d, want it not blocked:\n%s", code, errOut)

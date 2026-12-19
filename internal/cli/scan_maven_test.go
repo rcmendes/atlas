@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/rcmendes/atlas/internal/cli"
 )
 
 func mavenPom(artifact, packaging, body string) string {
@@ -76,6 +78,7 @@ func TestScanPromotedMavenModuleIsNotAlsoAComponentOfItsOldUnit(t *testing.T) {
 	}
 	shop := filepath.Join(root, "shop")
 	git(t, root, "init", "-q", "-b", "main", shop)
+	addOrigin(t, shop)
 	write(t, filepath.Join(shop, "pom.xml"), mavenPom("shop-parent", "pom", "<modules><module>core</module><module>client</module><module>api</module></modules>"))
 	write(t, filepath.Join(shop, "core/pom.xml"), mavenPom("shop-core", "jar", ""))
 	write(t, filepath.Join(shop, "client/pom.xml"), mavenPom("shop-client", "jar", depOn("shop-core")))
@@ -84,16 +87,19 @@ func TestScanPromotedMavenModuleIsNotAlsoAComponentOfItsOldUnit(t *testing.T) {
 	git(t, shop, "commit", "-q", "-m", "shop")
 	orders := filepath.Join(root, "orders")
 	git(t, root, "init", "-q", "-b", "main", orders)
+	addOrigin(t, orders)
 	write(t, filepath.Join(orders, "pom.xml"), mavenPom("orders", "jar", depOn("shop-client")))
 	git(t, orders, "add", ".")
 	git(t, orders, "commit", "-q", "-m", "orders")
 	// a product area named like the promoted module makes the scan infer a Component fact for the old Unit
 	hub := filepath.Join(root, "hub")
 	git(t, root, "init", "-q", "-b", "main", hub)
+	addOrigin(t, hub)
 	write(t, filepath.Join(hub, "docs/product/areas/client/spec.md"), "# Client\n")
 	git(t, hub, "add", ".")
 	git(t, hub, "commit", "-q", "-m", "areas")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/hub.git\nknowledge:\n  - git@github.com:acme/hub.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), cli.WorkspaceProfile{Core: []string{"git@github.com:acme/shop.git", "git@github.com:acme/orders.git", "git@github.com:acme/hub.git"},
+		Knowledge: []string{"git@github.com:acme/hub.git"}}.YAML())
 
 	if code, out, errOut := scanCLI(root, ws); code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
@@ -125,6 +131,7 @@ func TestScanRecordsMavenExternalLibrariesPerArtifactOnTheDeclaringUnit(t *testi
 	root, ws := t.TempDir(), t.TempDir()
 	repo := filepath.Join(root, "shop")
 	git(t, root, "init", "-q", "-b", "main", repo)
+	addOrigin(t, repo)
 	boot := "<build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>"
 	lib := func(artifact, version string) string {
 		v := ""
@@ -138,7 +145,7 @@ func TestScanRecordsMavenExternalLibrariesPerArtifactOnTheDeclaringUnit(t *testi
 	write(t, filepath.Join(repo, "worker/pom.xml"), mavenPom("shop-worker", "jar", "<dependencies>"+lib("web", "5.1")+"</dependencies>"+boot))
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "shop")
-	write(t, filepath.Join(ws, "workspace.yaml"), "repositories:\n  - git@github.com:acme/shop.git\n")
+	write(t, filepath.Join(ws, "workspace.yaml"), profileYAML("git@github.com:acme/shop.git"))
 
 	run := func() string {
 		if code, out, errOut := scanCLI(root, ws); code != 0 {

@@ -59,39 +59,31 @@ jobs:
       - name: Scan the Workspace
         run: |
           set -euo pipefail
-          # The clone token only reads the listed Repositories. It applies to these clones alone, never to
-          # global git config, so the Map push below keeps the workflow's own write token.
-          clone() {
-            if [ -n "$CLONE_TOKEN" ]; then
-              auth="https://x-access-token:${CLONE_TOKEN}@github.com/"
-              git -c url."$auth".insteadOf=https://github.com/ -c url."$auth".insteadOf=git@github.com: clone --quiet "$1" "$2"
-            else
-              git clone --quiet "$1" "$2"
-            fi
-          }
           home="$PWD/$MAP_HOME"
           if [ "$MAP_HOME" = "." ]; then
-            # Dedicated Map repository: clone each listed Repository (default branch only) into a temporary
-            # root. atlas repos parses workspace.yaml, so any git host or URL form works.
+            # Dedicated Map repository: clone the listed Repositories into a temporary root.
             root="$(mktemp -d)"
-            atlas -C "$home" repos | while IFS= read -r url; do
-              clone "$url" "$root/$(basename "$url" .git)"
-            done
+          else
+            # In-Repository Map: the host is checked out as $PWD; its siblings are cloned next to it. atlas clone
+            # leaves the host alone (a clone of a listed Repository) and fails on a folder holding anything else.
+            root="$(dirname "$PWD")"
+          fi
+          # atlas clone clones each Core Repository listed in workspace.yaml that is missing from $root (a full
+          # clone with every branch, checked out on its default branch), the same command a laptop runs. The
+          # read-only clone token reaches git only through this call's environment (a subshell), never global git
+          # config, so the Map push below keeps the workflow's token.
+          (
+            if [ -n "$CLONE_TOKEN" ]; then
+              auth="https://x-access-token:${CLONE_TOKEN}@github.com/"
+              export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.$auth.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/" \
+                GIT_CONFIG_KEY_1="url.$auth.insteadOf" GIT_CONFIG_VALUE_1="git@github.com:"
+            fi
+            atlas -C "$home" clone --root "$root"
+          )
+          if [ "$MAP_HOME" = "." ]; then
             atlas -C "$home" scan --root "$root"
           else
-            # In-Repository Map: the host is checked out as $PWD; clone its siblings next to it.
-            # Existing folders (the host itself) are skipped, so only the other Repositories are cloned.
-            root="$(dirname "$PWD")"
-            atlas -C "$home" repos | while IFS= read -r url; do
-              dest="$root/$(basename "$url" .git)"
-              if [ -d "$dest" ]; then
-                # Same remote ignoring scheme, user and .git; otherwise a different repository sits there.
-                norm() { echo "$1" | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#\.git$##'; }
-                [ "$(norm "$(git -C "$dest" remote get-url origin)")" = "$(norm "$url")" ] || { echo "$dest is not a clone of $url" >&2; exit 1; }
-              else
-                clone "$url" "$dest"
-              fi
-            done
+            # Atlas derives the root from the host's parent folder.
             atlas -C "$home" scan
           fi
       - name: Enrich the Workspace

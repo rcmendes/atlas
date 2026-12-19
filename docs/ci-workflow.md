@@ -12,7 +12,7 @@ my-product-map/
   workspace.yaml
 ```
 
-`workspace.yaml` lists the Repositories by remote URL. The workflow asks Atlas for the list (`atlas -C <dir> repos` parses `workspace.yaml`, so any git host and URL form works), clones each one (default branch only), then runs `atlas -C <dir> scan`, which writes the Map and commits it. API-mode Enrichment commits the same way, so the job only pushes.
+`workspace.yaml` lists the Repositories by remote URL. The workflow runs `atlas -C <dir> clone --root <folder>`, the same command used on a laptop, to clone each Core Repository missing from the folder (a full clone with every branch, checked out on its default branch), then runs `atlas -C <dir> scan`, which writes the Map and commits it. API-mode Enrichment commits the same way, so the job only pushes.
 
 ## In-Repository Map
 

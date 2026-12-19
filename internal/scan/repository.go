@@ -23,6 +23,9 @@ type RepositoryInput struct {
 	Extractors         []ports.Extractor
 	Deps               Deps
 	Log                *slog.Logger
+	// Dirs holds each Core Repository's clone, matched by origin remote; a Repository missing from it has no
+	// clone. Nil means each Repository is looked for in the folder named after it.
+	Dirs map[domain.RepositoryName]string
 }
 
 // RepositoryScan is one Repository's facts, warnings and summary row, ready to be merged into the Map.
@@ -47,6 +50,10 @@ type RepositoryScan struct {
 // plus the Map folder when it lives inside the clone), and that Map folder's path in the clone.
 func locate(in RepositoryInput, name domain.RepositoryName) (dir string, exclude []string, mapFolder string) {
 	dir = filepath.Join(in.Root, name.Folder())
+	if in.Dirs != nil {
+		// "" for a Repository with no matching clone: the callers' os.Stat then fails, as for a missing folder.
+		dir = in.Dirs[name]
+	}
 	exclude = in.Config.Exclude
 	mapFolder, _ = mapFolderIn(dir, in.WorkspaceDir)
 	if mapFolder != "" {

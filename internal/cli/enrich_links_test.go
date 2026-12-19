@@ -26,7 +26,7 @@ func linkedWS(t *testing.T) (root, ws, repo string) {
 
 func writeWS(t *testing.T, ws, requirements string) {
 	t.Helper()
-	y := "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: some-model\n" + requirements
+	y := profileYAML("git@github.com:acme/orders.git") + "enrichment:\n  provider: anthropic\n  model: some-model\n" + requirements
 	os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(y), 0o644)
 }
 

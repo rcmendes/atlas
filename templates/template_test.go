@@ -84,7 +84,7 @@ func TestWorkflowTemplate(t *testing.T) {
 		t.Error("cannot commit the Map")
 	}
 	s := string(raw)
-	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, `atlas -C "$home" enrich`, "git push", `-C "$home" scan --root "$root"`, `-C "$home" repos`, "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `ATLAS_VERSION="$ATLAS_VERSION"`, "fetch-depth: 0", "github.event.repository.default_branch", "remote get-url origin"} {
+	for _, want := range []string{`if [ -n "$ANTHROPIC_API_KEY" ]`, `atlas -C "$home" enrich`, "git push", `-C "$home" scan --root "$root"`, `-C "$home" clone --root "$root"`, "ATLAS_VERSION", "install.sh", "MAP_HOME", "[skip ci]", `git add -A -- "$MAP_HOME"`, `ATLAS_VERSION="$ATLAS_VERSION"`, "fetch-depth: 0", "github.event.repository.default_branch"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("template missing %q", want)
 		}
@@ -99,10 +99,20 @@ func TestWorkflowTemplate(t *testing.T) {
 	if id, sc := strings.Index(s, `git config user.email`), strings.Index(s, `-C "$home" scan`); id < 0 || id > sc {
 		t.Error("the git identity must be set before scanning")
 	}
+	// CI and laptops share one cloning path (ADR-0019): atlas clone, called once, and no shell clone loop.
+	if n := strings.Count(s, `atlas -C "$home" clone`); n != 1 {
+		t.Errorf("template calls atlas clone %d times, want 1", n)
+	}
+	for _, loop := range []string{"git clone", "while IFS= read", `-C "$home" repos`} {
+		if strings.Contains(s, loop) {
+			t.Errorf("template still has the shell clone loop's %q", loop)
+		}
+	}
 	// The read-only clone token must never reach global git config, where its insteadOf rewrite
-	// would also apply to the Map push.
-	if strings.Contains(s, "git config --global") || strings.Count(s, "git clone") != 1 || strings.Count(s, `clone "$url"`) != 2 {
-		t.Error("the clone token must be scoped to the clones through the clone function")
+	// would also apply to the Map push: it lives only in the environment of the atlas clone call.
+	if strings.Contains(s, "git config --global") || strings.Count(s, "GIT_CONFIG_COUNT=2") != 1 ||
+		!strings.Contains(s, `GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="url.$auth.insteadOf"`) {
+		t.Error("the clone token must be scoped to the atlas clone call")
 	}
 	// The job commits only an In-Repository Map's folder; a dedicated Map only pushes.
 	publish := s[strings.Index(s, "name: Publish the Map"):]

@@ -13,8 +13,8 @@ func unit(key domain.UnitKey, name string, comps []domain.Component, deps ...dom
 	return domain.UnitFact{UnitKey: key, DisplayName: name, Kind: domain.Library, Provenance: domain.Extracted, Components: comps, Dependencies: deps}
 }
 
-func TestInternalIsDecidedByPrefixOrGitOrg(t *testing.T) {
-	c := core.Classifier{Prefixes: []string{"acme-"}, Orgs: []string{"acme"}}
+func TestInternalIsDecidedByPrefixOrGitOwner(t *testing.T) {
+	c := core.Classifier{Prefixes: []string{"acme-"}, Owners: []domain.GitOwner{"github.com/acme", "gitlab.com/acme"}}
 	for _, tc := range []struct {
 		d    domain.Dependency
 		want bool
@@ -23,6 +23,8 @@ func TestInternalIsDecidedByPrefixOrGitOrg(t *testing.T) {
 		{domain.Dependency{Name: "billing", Kind: domain.GitDependency, GitURL: "git@github.com:acme/billing.git"}, true},
 		{domain.Dependency{Name: "serde", Kind: domain.GitDependency, GitURL: "https://github.com/serde-rs/serde"}, false},
 		{domain.Dependency{Name: "acmeish", Kind: domain.GitDependency, GitURL: "https://github.com/acmeish/x"}, false},
+		{domain.Dependency{Name: "x", Kind: domain.GitDependency, GitURL: "https://github.com/acme-labs/x"}, false},
+		{domain.Dependency{Name: "x", Kind: domain.GitDependency, GitURL: "https://gitlab.com/acme/platform/x.git"}, true},
 		{domain.Dependency{Name: "serde", Kind: domain.RegistryDependency}, false},
 	} {
 		if got := c.Internal(tc.d); got != tc.want {
@@ -39,7 +41,7 @@ func TestMergeResolvesExternalAndUnresolvedAndComponentProviders(t *testing.T) {
 		unit("acme/orders", "orders", nil, git("billing-client", "v1.0.0"), git("ghost", "v2"),
 			domain.Dependency{Name: "serde", Kind: domain.RegistryDependency, Pin: "1.0"}, git("orders", "v0")),
 		unit("acme/billing", "billing", []domain.Component{{Key: "acme/billing/crates/billing-client", Path: "crates/billing-client", DisplayName: "billing-client"}}),
-	}, core.Classifier{Orgs: []string{"acme"}})
+	}, core.Classifier{Owners: []domain.GitOwner{"github.com/acme"}})
 	var o core.MapUnit
 	for _, u := range got {
 		if u.Key == "acme/orders" {
@@ -190,7 +192,7 @@ func TestPackageInterfaceResolvesDependencyByPublishedName(t *testing.T) {
 			{Name: "billing-client", Kind: domain.GitDependency, GitURL: "git@github.com:acme/billing-client.git", Pin: "v1.2.0"},
 			{Name: "serde", Kind: domain.RegistryDependency, Pin: "1.0"},
 		}}
-	got := core.MergeFacts([]domain.UnitFact{provider, consumer}, core.Classifier{Orgs: []string{"acme"}})
+	got := core.MergeFacts([]domain.UnitFact{provider, consumer}, core.Classifier{Owners: []domain.GitOwner{"github.com/acme"}})
 	o := got[1]
 	if !reflect.DeepEqual(o.DependsOn, []core.DependsOn{{To: "acme/lib", Pin: "v1.2.0"}}) ||
 		!reflect.DeepEqual(o.ExternalLibraries, []core.ExternalLibrary{{Name: "serde", Pin: "1.0"}}) {
@@ -199,7 +201,7 @@ func TestPackageInterfaceResolvesDependencyByPublishedName(t *testing.T) {
 }
 
 func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
-	c := core.Classifier{Prefixes: []string{"acme-"}, Orgs: []string{"acme"}}
+	c := core.Classifier{Prefixes: []string{"acme-"}, Owners: []domain.GitOwner{"github.com/acme"}}
 	for _, tc := range []struct {
 		name string
 		want bool
@@ -212,6 +214,29 @@ func TestInternalNameNormalisesEnvVarAndHostNames(t *testing.T) {
 	} {
 		if got := c.InternalName(tc.name); got != tc.want {
 			t.Errorf("%s: got %v", tc.name, got)
+		}
+	}
+}
+
+func TestInternalNameReadsEachProfileOwnersFirstNamespaceSegment(t *testing.T) {
+	// An owners-only Workspace: no prefixes, so only the owners' tokens make a name Internal.
+	w := core.Workspace{Profiles: []core.WorkspaceProfile{
+		{Name: "main", Owners: []domain.GitOwner{"github.com/acme"}},
+		{Name: "platform", Owners: []domain.GitOwner{"gitlab.com/globex/platform"}},
+	}}
+	c := w.Classifier()
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"ACME_BILLING_URL", true},
+		{"globex-ledger", true}, // gitlab.com/globex/platform gives the token globex
+		{"PLATFORM_URL", false}, // only the first namespace segment is a token
+		{"GITHUB_TOKEN", false}, // the host is not a token
+		{"STRIPE_API_URL", false},
+	} {
+		if got := c.InternalName(tc.name); got != tc.want {
+			t.Errorf("Workspace{owners only}.Classifier().InternalName(%q) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -341,7 +366,7 @@ func TestExternalLibrariesEqualButForPinUnresolvedListResolvedFirst(t *testing.T
 	unresolved := domain.Dependency{Name: "serde", Kind: domain.RegistryDependency, PinScope: "acme/orders"}
 	want := []core.ExternalLibrary{{Name: "serde"}, {Name: "serde", PinUnresolved: true}}
 	for i := 0; i < 50; i++ {
-		got := only(t, core.MergeFacts([]domain.UnitFact{unit("acme/orders", "orders", nil, unresolved, resolved)}, core.Classifier{Orgs: []string{"acme"}}))
+		got := only(t, core.MergeFacts([]domain.UnitFact{unit("acme/orders", "orders", nil, unresolved, resolved)}, core.Classifier{Owners: []domain.GitOwner{"github.com/acme"}}))
 		if !reflect.DeepEqual(got.ExternalLibraries, want) {
 			t.Fatalf("run %d: %+v", i, got.ExternalLibraries)
 		}

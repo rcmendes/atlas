@@ -36,12 +36,19 @@ func Load(dir string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	var doc struct {
-		Repositories []string `yaml:"repositories"`
-		Knowledge    []string `yaml:"knowledge"`
-		Internal     struct {
+		Profiles []struct {
+			Name string `yaml:"name"`
+			Core []struct {
+				URL       string `yaml:"url"`
+				Knowledge bool   `yaml:"knowledge"`
+			} `yaml:"core"`
+			Owners   []string `yaml:"owners"`
 			Prefixes []string `yaml:"prefixes"`
-			GitOrgs  []string `yaml:"git_orgs"`
-		} `yaml:"internal"`
+			Excluded struct {
+				Owners       []string `yaml:"owners"`
+				Repositories []string `yaml:"repositories"`
+			} `yaml:"excluded"`
+		} `yaml:"profiles"`
 		Requirements struct {
 			Pattern string `yaml:"pattern"`
 			URL     string `yaml:"url"`
@@ -71,10 +78,10 @@ func Load(dir string) (Workspace, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return Workspace{}, fmt.Errorf("invalid workspace.yaml: %w", err)
 	}
-	if len(doc.Repositories) == 0 {
-		return Workspace{}, errors.New("invalid workspace.yaml: repositories: list at least one remote URL")
+	if err := RefuseOldForm(raw); err != nil {
+		return Workspace{}, err
 	}
-	w := Workspace{InternalPrefixes: doc.Internal.Prefixes, InternalOrgs: doc.Internal.GitOrgs}
+	var w Workspace
 	if p := doc.Requirements.Pattern; p != "" {
 		re, err := regexp.Compile(p)
 		if err != nil {
@@ -122,28 +129,122 @@ func Load(dir string) (Workspace, error) {
 		}
 		w.Conventions = append(w.Conventions, r)
 	}
-	for i, u := range doc.Repositories {
-		n, err := domain.RepositoryNameOfRemote(u)
-		if err != nil {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+	for i, dp := range doc.Profiles {
+		if _, dup := w.WorkspaceProfile(dp.Name); dup {
+			return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d]: the Workspace profile name %q is used twice; give each profile its own name", i, dp.Name)
 		}
-		for _, o := range w.Repositories {
-			if o.Folder() == n.Folder() {
-				return Workspace{}, fmt.Errorf("invalid workspace.yaml: repositories[%d]: %s and %s map to the same folder %q under --root", i, o, n, n.Folder())
+		p := core.WorkspaceProfile{Name: dp.Name, Prefixes: dp.Prefixes}
+		for j, c := range dp.Core {
+			n, err := addRepository(&w, fmt.Sprintf("profiles[%d].core[%d]", i, j), c.URL)
+			if err != nil {
+				return Workspace{}, err
+			}
+			if !slices.Contains(p.Repositories, n) {
+				p.Repositories = append(p.Repositories, n)
+				p.RemoteURLs = append(p.RemoteURLs, strings.TrimSpace(c.URL))
+			}
+			if c.Knowledge && !slices.Contains(w.Knowledge, n) {
+				w.Knowledge = append(w.Knowledge, n)
 			}
 		}
-		w.Repositories = append(w.Repositories, n)
-		w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(u))
+		for j, o := range dp.Owners {
+			owner, err := domain.GitOwnerFrom(o)
+			if err != nil {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].owners[%d]: %w", i, j, err)
+			}
+			p.Owners = append(p.Owners, owner)
+		}
+		for j, o := range dp.Excluded.Owners {
+			owner, err := domain.GitOwnerFrom(o)
+			if err != nil {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].excluded.owners[%d]: %w", i, j, err)
+			}
+			p.ExcludedOwners = append(p.ExcludedOwners, owner)
+		}
+		for j, g := range dp.Excluded.Repositories {
+			g = strings.TrimSpace(g)
+			if _, err := path.Match(g, ""); err != nil || g == "" {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].excluded.repositories[%d]: %q is not a valid name glob, such as github.com/acme/*-sandbox", i, j, dp.Excluded.Repositories[j])
+			}
+			p.ExcludedRepositories = append(p.ExcludedRepositories, g)
+		}
+		w.Profiles = append(w.Profiles, p)
 	}
-	for i, u := range doc.Knowledge {
-		n, err := domain.RepositoryNameOfRemote(u)
-		if err != nil {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s", i, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+	// A Core Repository under any profile's exclusion is a contradiction; refuse it rather than pick a side.
+	for i, p := range w.Profiles {
+		for j, u := range p.RemoteURLs {
+			if e, ok := w.Exclusion(u); ok {
+				return Workspace{}, fmt.Errorf("invalid workspace.yaml: profiles[%d].core: Core Repository %s of Workspace profile %q is under the %s; remove one of them", i, p.Repositories[j], p.Name, e)
+			}
 		}
-		if !slices.Contains(w.Repositories, n) {
-			return Workspace{}, fmt.Errorf("invalid workspace.yaml: knowledge[%d]: %s is not listed under repositories", i, u)
-		}
-		w.Knowledge = append(w.Knowledge, n)
+	}
+	if len(w.Repositories) == 0 && len(doc.Profiles) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Workspace profile with its Core Repositories under core")
+	}
+	if len(w.Repositories) == 0 {
+		return Workspace{}, errors.New("invalid workspace.yaml: profiles: list at least one Core Repository under core")
 	}
 	return w, nil
+}
+
+// remoteOwner is the Git owner of a remote URL, or empty for a form with no host such as file://, so the SSH
+// and HTTPS forms of one remote compare equal.
+func remoteOwner(url string) domain.GitOwner {
+	o, err := domain.GitOwnerOfRemote(url)
+	if err != nil {
+		return ""
+	}
+	return o
+}
+
+// addRepository adds the remote at the key named by label to the Workspace's Repositories. A Repository already
+// listed is skipped, as a profile may list one another profile lists; two different Repositories that share a
+// folder under --root are refused.
+func addRepository(w *Workspace, label, url string) (domain.RepositoryName, error) {
+	if err := checkRemote(label, url); err != nil {
+		return "", err
+	}
+	n, err := domain.RepositoryNameOfRemote(url)
+	if err != nil {
+		return "", fmt.Errorf("invalid workspace.yaml: %s: %s", label, strings.TrimPrefix(err.Error(), "invalid remote URL "))
+	}
+	for i, o := range w.Repositories {
+		if o == n && remoteOwner(w.RemoteURLs[i]) == remoteOwner(url) {
+			return n, nil
+		}
+		if o.Folder() == n.Folder() {
+			return "", fmt.Errorf("invalid workspace.yaml: %s: %s and %s map to the same folder %q under --root", label, o, n, n.Folder())
+		}
+	}
+	w.Repositories = append(w.Repositories, n)
+	w.RemoteURLs = append(w.RemoteURLs, strings.TrimSpace(url))
+	return n, nil
+}
+
+// checkRemote refuses a remote URL that git could read as an option, that has a query string or fragment, or that
+// carries a password or token in its user part. Any user part on an http(s) URL is refused, as a token alone is a credential there; SSH keeps its
+// plain user such as git@. The error never repeats the URL, so a credential is not printed.
+func checkRemote(label, url string) error {
+	u := strings.TrimSpace(url)
+	if strings.HasPrefix(u, "-") {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL starts with -, which git would read as an option", label)
+	}
+	// A query can carry a token (?private_token=), and no git remote needs a query or a fragment.
+	if strings.ContainsAny(u, "?#") {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL has a query string or fragment, which can carry a token; remove it and leave authentication to git", label)
+	}
+	scheme, rest, ok := strings.Cut(u, "://")
+	if ok {
+		u = rest
+	}
+	web := ok && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http"))
+	authority, _, _ := strings.Cut(u, "/")
+	i := strings.LastIndex(authority, "@")
+	if i < 0 {
+		return nil
+	}
+	if user := authority[:i]; web || strings.Contains(user, ":") || domain.LooksLikeSecret(user) {
+		return fmt.Errorf("invalid workspace.yaml: %s: the remote URL carries credentials; remove them and leave authentication to git", label)
+	}
+	return nil
 }

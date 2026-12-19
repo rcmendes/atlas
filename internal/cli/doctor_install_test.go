@@ -31,7 +31,7 @@ func healthy(t *testing.T, workspaceYAML string) (home string, runs *[]string) {
 		t.Fatal(err)
 	}
 	if workspaceYAML == "" {
-		workspaceYAML = "repositories:\n  - git@github.com:acme/orders.git\n"
+		workspaceYAML = profileYAML("git@github.com:acme/orders.git")
 	}
 	for f, body := range map[string]string{"workspace.yaml": workspaceYAML, "map.json": "{}"} {
 		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
@@ -153,7 +153,7 @@ func TestDoctorChecksTheKeyOnlyWhenWorkspaceYamlConfiguresEnrichment(t *testing.
 	if out, err := runDoctor(t); err != nil || strings.Contains(out, "Enrichment API key") {
 		t.Errorf("no enrichment block is Agent mode, not a failure: %v\n%s", err, out)
 	}
-	healthy(t, "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  model: claude-opus-5-5\n")
+	healthy(t, profileYAML("git@github.com:acme/orders.git")+"enrichment:\n  model: claude-opus-5-5\n")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	if out, err := runDoctor(t); err == nil || !strings.Contains(out, "export ANTHROPIC_API_KEY") {
 		t.Errorf("a model-only block needs the default key: %v\n%s", err, out)
@@ -161,7 +161,7 @@ func TestDoctorChecksTheKeyOnlyWhenWorkspaceYamlConfiguresEnrichment(t *testing.
 }
 
 func TestDoctorFailsWhenEnrichmentIsConfiguredWithoutItsKey(t *testing.T) {
-	healthy(t, "repositories:\n  - git@github.com:acme/orders.git\nenrichment:\n  provider: anthropic\n  model: m\n  api_key_env: ATLAS_DOCTOR_TEST_KEY\n")
+	healthy(t, profileYAML("git@github.com:acme/orders.git")+"enrichment:\n  provider: anthropic\n  model: m\n  api_key_env: ATLAS_DOCTOR_TEST_KEY\n")
 	t.Setenv("ATLAS_DOCTOR_TEST_KEY", "")
 	out, err := runDoctor(t)
 	if err == nil || !strings.Contains(out, "ATLAS_DOCTOR_TEST_KEY") {
@@ -174,13 +174,13 @@ func TestDoctorFailsWhenEnrichmentIsConfiguredWithoutItsKey(t *testing.T) {
 }
 
 func TestDoctorFailsOnAnInvalidWorkspaceYAMLAndAnUnscannedMap(t *testing.T) {
-	home, _ := healthy(t, "repositories: []\n")
+	home, _ := healthy(t, profileYAML())
 	if out, err := runDoctor(t); err == nil || !strings.Contains(out, "workspace.yaml") {
 		t.Errorf("want invalid workspace.yaml failure, got %v\n%s", err, out)
 	}
 
 	ws := domain.DefaultWorkspaceDir(home, "acme")
-	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/orders.git")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(ws, "map.json")); err != nil {
@@ -236,7 +236,7 @@ func TestDoctorFailsWhenAListedRepositoryIsMissingUnderTheInferableScanRoot(t *t
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	yaml := "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"
+	yaml := profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/billing.git")
 	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
 		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -261,7 +261,7 @@ func TestRepositoryClonesCheckToleratesFewerRemoteURLsThanRepositories(t *testin
 	if err := os.MkdirAll(wsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(wsDir, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wsDir, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/orders.git")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ordersName, err := domain.RepositoryNameOfRemote("git@github.com:acme/orders.git")
@@ -292,7 +292,7 @@ func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferabl
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	yaml := "repositories:\n  - git@github.com:acme/orders.git\n  - git@github.com:acme/billing.git\n"
+	yaml := profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/billing.git")
 	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
 		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -305,6 +305,28 @@ func TestDoctorPassesRepositoryClonesWhenEveryListedRepositoryIsUnderTheInferabl
 	}
 	if !strings.Contains(out, "pass  Repository clones") || !strings.Contains(out, root) {
 		t.Fatalf("want a passing Repository clones line naming the root:\n%s", out)
+	}
+}
+
+func TestDoctorFindsACoreRepositoryClonedIntoARenamedFolderByItsOrigin(t *testing.T) {
+	home, _ := healthy(t, "")
+	root := t.TempDir()
+	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")
+	initDoctorRepo(t, root, "billing-renamed", "https://github.com/acme/billing.git")
+	ws := filepath.Join(orders, ".atlas")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := profileYAML("git@github.com:acme/orders.git", "git@github.com:acme/billing.git")
+	for f, body := range map[string]string{"workspace.yaml": yaml, "map.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := runDoctorOn(t, home, ws)
+	if err != nil || !strings.Contains(out, "pass  Repository clones") {
+		t.Fatalf("doctor on a clone in a renamed folder: err %v, want a passing Repository clones line:\n%s", err, out)
 	}
 }
 
@@ -416,8 +438,8 @@ func TestDoctorAcceptsRegisteredWorkspaceFoldersAtDedicatedRootAndInRepositoryPa
 			t.Fatalf("git init: %v\n%s", err, out)
 		}
 	}
-	commitDoctorFixture(t, dedicated, map[string]string{"workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n"})
-	commitDoctorFixture(t, inrepo, map[string]string{".atlas/workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n"})
+	commitDoctorFixture(t, dedicated, map[string]string{"workspace.yaml": profileYAML("git@github.com:acme/orders.git")})
+	commitDoctorFixture(t, inrepo, map[string]string{".atlas/workspace.yaml": profileYAML("git@github.com:acme/orders.git")})
 	orders := []string{"git@github.com:acme/orders.git"}
 	listWorkspace(t, home, healthyEntry(home),
 		registryEntry{Name: "dedicated", Home: "file://localhost" + dedicated, Path: ".", Repositories: orders},
@@ -516,7 +538,7 @@ func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
 	}
 	ws := filepath.Join(orders, ".atlas")
 	os.MkdirAll(ws, 0o755)
-	for f, body := range map[string]string{"workspace.yaml": "repositories:\n  - git@github.com:acme/orders.git\n", "map.json": "{}"} {
+	for f, body := range map[string]string{"workspace.yaml": profileYAML("git@github.com:acme/orders.git"), "map.json": "{}"} {
 		os.WriteFile(filepath.Join(ws, f), []byte(body), 0o644)
 	}
 
@@ -547,7 +569,7 @@ func TestDoctorFailsWhenAListedMapHomeIsNotTheMapFoldersOrigin(t *testing.T) {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
 				return err
 			}
-			return os.WriteFile(filepath.Join(dest, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/orders.git\n"), 0o644)
+			return os.WriteFile(filepath.Join(dest, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/orders.git")), 0o644)
 		}
 		return nil
 	}
@@ -617,7 +639,7 @@ func TestDoctorPointsAV016MachineAtAtlasSetup(t *testing.T) {
 	if err := os.MkdirAll(legacy, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "workspace.yaml"), []byte("repositories:\n  - git@github.com:acme/shop.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacy, "workspace.yaml"), []byte(profileYAML("git@github.com:acme/shop.git")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runDoctor(t)
@@ -628,5 +650,14 @@ func TestDoctorPointsAV016MachineAtAtlasSetup(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestMapFolderFindsTheInRepositoryMapHostClonedIntoARenamedFolder(t *testing.T) {
+	root := t.TempDir()
+	host := initDoctorRepo(t, root, "orders-renamed", "git@github.com:acme/orders.git")
+	e := registryEntry{Name: "acme", Home: "https://github.com/acme/orders.git", Path: ".atlas", Root: root}
+	if got, want := e.mapFolder(t.TempDir()), filepath.Join(host, ".atlas"); got != want {
+		t.Fatalf("mapFolder of %+v = %s, want %s", e, got, want)
 	}
 }
