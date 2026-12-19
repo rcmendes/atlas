@@ -15,6 +15,16 @@ import (
 // scanCache holds each Repository's result from the last scan that wrote the Map. It lives beside the Run
 // journal, on this machine and outside the Map folder, so a later scan reuses a Repository whose scanned SHA,
 // Map folder position, Workspace settings and Atlas version are unchanged. A nil cache reuses nothing.
+//
+// Inputs to a RepositoryScan that the scanned SHA, settings and version do not fix, and how reuse handles each:
+//   - Map folder position inside the clone (changes the exclude list, Skipped and the SHA): keyed per entry.
+//   - Pull requests from GitHub and commits up to the branch head (past commits touching only skipped files),
+//     with ViaPR, ViaCommit, Truncated and their warning: read again on every reuse (readHistory); not stored.
+//   - Default branch and WebBase, from the clone's refs and origin in git config: read again (reopen).
+//   - Profiles, TreeHash, zero-Unit reasons, link and ACL warnings, aliases and carried profiles: computed at merge.
+//   - Retries: reset on reuse.
+//   - Extractor time budgets (wall clock): end in Partial, which is never cached.
+//   - Environment variables: none are read by a scan.
 type scanCache struct {
 	Version      string                               `json:"version"`
 	Basis        string                               `json:"basis"`
