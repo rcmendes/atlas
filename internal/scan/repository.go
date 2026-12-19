@@ -82,6 +82,34 @@ func closeView(v ports.RepositoryView) error {
 	return nil
 }
 
+// reopen opens a Repository again for a result saved by an earlier run and keeps the result only while the
+// Repository is still at the SHA it was scanned at, so the merge has its view as after a scan. The default
+// branch and web link are read again: they come from the clone's refs and config, not from that commit.
+func reopen(in RepositoryInput, name domain.RepositoryName, res RepositoryScan) (RepositoryScan, bool) {
+	if res.Repository == nil {
+		return RepositoryScan{}, false
+	}
+	view, ok := openView(in, name)
+	if !ok {
+		return RepositoryScan{}, false
+	}
+	// No file is read here, so this only guards against a view that holds something open; a failed Close
+	// does not make the saved result wrong.
+	if err := closeView(view); err != nil {
+		in.Log.Warn("repository view not closed after checking its saved result", "repository", name, "error", err)
+	}
+	if view.SHA() != res.Repository.SHA {
+		return RepositoryScan{}, false
+	}
+	repo := *res.Repository
+	repo.DefaultBranch, repo.WebBase = view.DefaultBranch(), ""
+	if rm, ok := view.(ports.Remoter); ok {
+		repo.WebBase = core.WebBase(rm.Remote())
+	}
+	res.Repository, res.View = &repo, view
+	return res, true
+}
+
 // ScanRepository extracts the facts of one Repository. It never reads another Repository's facts:
 // each Extractor receives only the facts of this Repository. A Retryable failure is returned as an
 // error for the caller to try again; a missing clone or a Repository that cannot be opened is a
@@ -136,40 +164,9 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	res.Repository = &repo
 	res.Facts = append(res.Facts, desc.Facts...)
 	if cfg.RequirementPattern != nil {
-		// Pull request titles and bodies are read when GitHub access works; default-branch commit
-		// messages are always read too, so IDs cited only by direct pushes are not lost.
-		var prs []ports.PullRequest
-		prRetries, prErr := deps.Retry.Do(ctx, func() error {
-			var err error
-			prs, err = deps.PullRequests(name, view.DefaultBranch())
-			return retry.TransientIO(err)
-		})
-		res.Summary.Retries += prRetries
-		if cerr := ctx.Err(); cerr != nil && prErr != nil {
-			return RepositoryScan{}, cerr
+		if err := readHistory(ctx, in, name, view, dir, ex, &res); err != nil {
+			return RepositoryScan{}, err
 		}
-		if prErr == nil {
-			for _, pr := range prs {
-				if pr.FilesTruncated {
-					res.Truncated++
-				}
-				res.Commits = append(res.Commits, mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
-			}
-			res.ViaPR++
-		} else {
-			log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "retries", prRetries, "error", prErr)
-			res.Summary.Warnings = append(res.Summary.Warnings, "pull request history unavailable; using commit messages")
-			res.ViaCommit++
-		}
-		history, ok := view.(ports.CommitHistory)
-		if !ok {
-			return RepositoryScan{}, fmt.Errorf("%s: %s cannot list commits", name, dir)
-		}
-		cs, err := history.Commits()
-		if err != nil {
-			return RepositoryScan{}, fmt.Errorf("%s: %w", name, err)
-		}
-		res.Commits = append(res.Commits, mappedCommits(cs, ex)...)
 	}
 	filtered := ports.Filtered(view, ex)
 	for _, x := range in.Extractors {
@@ -215,6 +212,47 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 	}
 	res.Summary.MessageTypes, res.Summary.UnresolvedMessageUses = countMessageUses(res.Facts)
 	return res, nil
+}
+
+// readHistory adds a Repository's Requirement history to res. Pull request titles and bodies are read when
+// GitHub access works; default-branch commit messages are always read too, so IDs cited only by direct pushes
+// are not lost. Neither is fixed by the scanned SHA: pull requests come from GitHub, and commits are listed up
+// to the branch head, past commits that touched only skipped files. So a reused result reads it again.
+func readHistory(ctx context.Context, in RepositoryInput, name domain.RepositoryName, view ports.RepositoryView, dir string, ex []string, res *RepositoryScan) error {
+	deps, log := in.Deps, in.Log
+	var prs []ports.PullRequest
+	prRetries, prErr := deps.Retry.Do(ctx, func() error {
+		var err error
+		prs, err = deps.PullRequests(name, view.DefaultBranch())
+		return retry.TransientIO(err)
+	})
+	res.Summary.Retries += prRetries
+	if cerr := ctx.Err(); cerr != nil && prErr != nil {
+		return cerr
+	}
+	if prErr == nil {
+		for _, pr := range prs {
+			if pr.FilesTruncated {
+				res.Truncated++
+			}
+			res.Commits = append(res.Commits, mappedCommits([]domain.Commit{{SHA: pr.MergeSHA, Message: pr.Title + "\n" + pr.Body, Files: pr.Files, PR: pr.Number, PRTitle: pr.Title}}, ex)...)
+		}
+		res.ViaPR++
+	} else {
+		log.Warn("pull request history unavailable; using commit messages, so its Requirement history is partial", "repository", name, "retries", prRetries, "error", prErr)
+		res.Summary.Warnings = append(res.Summary.Warnings, "pull request history unavailable; using commit messages")
+		res.ViaCommit++
+	}
+	history, ok := view.(ports.CommitHistory)
+	if !ok {
+		return fmt.Errorf("%s: %s cannot list commits", name, dir)
+	}
+	cs, err := history.Commits()
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	res.Commits = append(res.Commits, mappedCommits(cs, ex)...)
+	return nil
 }
 
 // countMessageUses counts the distinct Message types and the distinct unresolved listener and publish-site payloads the facts name,
