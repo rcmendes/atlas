@@ -102,7 +102,8 @@ func (c *scanCache) reuse(ctx context.Context, in RepositoryInput, name domain.R
 
 // saveCache replaces the scan cache with this scan's results, once the Map is written. A Repository no longer in
 // the Workspace drops out, and a degraded result is left out so the next scan reads it again: a partial read, or
-// Requirement history that fell back to commit messages or had its pull request files truncated. A failed write
+// Requirement history that fell back to commit messages or had its pull request files truncated. A result reused
+// from the Run journal is left out too: the journal does not record which Atlas version produced it. A failed write
 // only costs the next scan its reuse, so it is a warning.
 func saveCache(wsDir, basis string, in RepositoryInput, outs []outcome, log *slog.Logger) {
 	path, ok := cachePath(wsDir, in.Deps)
@@ -112,7 +113,7 @@ func saveCache(wsDir, basis string, in RepositoryInput, outs []outcome, log *slo
 	c := scanCache{Version: in.Deps.Version, Basis: basis, Repositories: map[domain.RepositoryName]cachedScan{}}
 	for i, name := range in.Config.Repositories {
 		res := outs[i].res
-		if !outs[i].done || outs[i].failure != "" || res.Repository == nil || res.Repository.Partial || res.Summary.Partial || res.ViaCommit > 0 || res.Truncated > 0 {
+		if !outs[i].done || outs[i].fromJournal || outs[i].failure != "" || res.Repository == nil || res.Repository.Partial || res.Summary.Partial || res.ViaCommit > 0 || res.Truncated > 0 {
 			continue
 		}
 		// Commits are read again on every reuse (see reuse), so keeping them would only grow the file.

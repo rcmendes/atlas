@@ -213,3 +213,13 @@ func TestReusesOpenTheirRepositoriesInParallel(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeUnderANewVersionDoesNotCacheTheOldVersionsResults(t *testing.T) {
+	r := reuseRig(t)
+	r.interrupted() // acme/a and acme/b are done in the journal under v1.0.0
+	r.version = "v2.0.0"
+	r.mustRun(scan.Options{Resume: true})
+	if got := r.mustRun(scan.Options{}); !reflect.DeepEqual(got, []string{"acme/a", "acme/b"}) {
+		t.Fatalf("scan after a --resume under a new version extracted %v, want the Repositories the old version scanned", got)
+	}
+}

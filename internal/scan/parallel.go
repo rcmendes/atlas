@@ -34,7 +34,9 @@ type outcome struct {
 	// done is false for a Repository no worker took, because the run was interrupted or failed first.
 	done   bool
 	reused bool
-	res    RepositoryScan
+	// fromJournal marks a result reused from the Run journal, which may come from another Atlas version.
+	fromJournal bool
+	res         RepositoryScan
 	// err stops the whole run: a Run journal that could not be saved.
 	err error
 	// failure is set when the Repository failed, after its retries or for good; the run goes on without it.
@@ -101,6 +103,7 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, cach
 	log, deps := in.Log, in.Deps
 	prior := journal.attempts(name)
 	res, reused := journal.saved(in, name)
+	fromJournal := reused
 	if reused {
 		// Retries made by the run that saved this result are not this run's.
 		res.Summary.Retries = 0
@@ -109,7 +112,7 @@ func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, cach
 	}
 	if reused {
 		in.Deps.emit(Event{Kind: Reused, Repository: name, Prior: prior})
-		return outcome{done: true, reused: true, res: res}
+		return outcome{done: true, reused: true, fromJournal: fromJournal, res: res}
 	}
 	if err := journal.begin(name); err != nil {
 		return outcome{err: err}
