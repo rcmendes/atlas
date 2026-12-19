@@ -1,6 +1,7 @@
 package mapview
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -24,6 +25,45 @@ type tipState struct {
 	Visible bool     `json:"visible"`
 	Title   string   `json:"title"`
 	Rows    []tipRow `json:"rows"`
+}
+
+// leaveEdges moves the mouse to the bottom right corner of the graph, which is empty because the layout fits the
+// Units with a margin, and waits until the edge tooltip hides. The corner is inside the graph: a mouse that leaves the
+// graph altogether does not always end Cytoscape's hover, and the tooltip would stay up.
+func leaveEdges(ctx context.Context, t *testing.T) {
+	t.Helper()
+	corner, err := chromedp.Run(ctx, chromedp.Evaluate[struct{ X, Y float64 }](`(() => { const r = document.getElementById('cy').getBoundingClientRect(); return {x: r.right - 6, y: r.bottom - 6}; })()`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx, chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, corner.X, corner.Y)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('edge-tip').hidden`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+		t.Fatalf("the edge tooltip stays visible with the mouse off the edges: %v", err)
+	}
+}
+
+// edgeAim returns JavaScript that finds the one edge matching the filter expression and gives a page point the mouse
+// can hover it at, or null while there is none. The layout is random, so another edge or a node can lie over the
+// edge's midpoint and take the hover; the point is the first one along the edge where Cytoscape's own hit test,
+// which its hover uses, finds this edge and no page element covers the graph.
+func edgeAim(filter string) string {
+	return `(() => {
+	  const el = document.getElementById('cy'), cy = el._cyreg.cy, r = el.getBoundingClientRect();
+	  const es = cy.edges().filter(` + filter + `);
+	  if (es.length !== 1) return null;
+	  const e = es[0], s = e.sourceEndpoint(), m = e.midpoint(), d = e.targetEndpoint();
+	  if (![s, m, d].every(p => p && isFinite(p.x) && isFinite(p.y))) return null;
+	  const along = (a, b, f) => ({x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f});
+	  for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+	    const p = f <= 0.5 ? along(s, m, f * 2) : along(m, d, (f - 0.5) * 2);
+	    const hit = cy.renderer().findNearestElement(p.x, p.y, true, false);
+	    const at = {x: r.left + cy.pan().x + p.x * cy.zoom(), y: r.top + cy.pan().y + p.y * cy.zoom()};
+	    if (hit && hit.id() === e.id() && el.contains(document.elementFromPoint(at.x, at.y))) return at;
+	  }
+	  return null;
+	})()`
 }
 
 // edgeHoverMap is a Map whose Orders Svc has every kind of edge the hover must read:
@@ -105,18 +145,6 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// leave moves the mouse to the bottom right corner of the graph, which is empty: the layout fits the Units with a margin.
-	leave := func(t *testing.T) {
-		t.Helper()
-		corner, err := chromedp.Run(ctx, chromedp.Evaluate[struct{ X, Y float64 }](`(() => { const r = document.getElementById('cy').getBoundingClientRect(); return {x: r.right - 6, y: r.bottom - 6}; })()`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := chromedp.Do(ctx, chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, corner.X, corner.Y)); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	// hover moves the mouse onto the one edge of the given type that ends at the node labelled target, and reads the tooltip.
 	// The layout settles over a few frames, so it aims again until the tooltip shows.
 	hover := func(t *testing.T, typ, target string, dir ...string) tipState {
@@ -125,18 +153,8 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 		if len(dir) > 0 {
 			suffix = ":" + dir[0] // a Topic edge id ends with its direction
 		}
-		leave(t) // so a tooltip left by the last hover cannot be read for this one
-		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('edge-tip').hidden`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
-			t.Fatalf("the edge tooltip stays visible with the mouse off the edges: %v", err)
-		}
-		aim := fmt.Sprintf(`(() => {
-		  const cy = document.getElementById('cy')._cyreg.cy;
-		  const es = cy.edges().filter(e => e.data('type') === %q && e.target().data('label') === %q && e.id().endsWith(%q));
-		  if (es.length !== 1) return null;
-		  const m = es[0].midpoint(), r = document.getElementById('cy').getBoundingClientRect();
-		  if (!m || !isFinite(m.x) || !isFinite(m.y)) return null;
-		  return {x: r.left + cy.pan().x + m.x * cy.zoom(), y: r.top + cy.pan().y + m.y * cy.zoom()};
-		})()`, typ, target, suffix)
+		leaveEdges(ctx, t) // so a tooltip left by the last hover cannot be read for this one
+		aim := edgeAim(fmt.Sprintf(`e => e.data('type') === %q && e.target().data('label') === %q && e.id().endsWith(%q)`, typ, target, suffix))
 		const read = `(() => {
 		  const tip = document.getElementById('edge-tip');
 		  if (!tip) return {visible: false, title: '', rows: []};
@@ -168,7 +186,7 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 				}
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("hovering the %s edge to %q shows no tooltip (edge found on the graph: %v)", typ, target, aimed)
+				t.Fatalf("hovering the %s edge to %q shows no tooltip (a point where only this edge takes the hover found: %v)", typ, target, aimed)
 			}
 		}
 	}
@@ -234,9 +252,6 @@ func TestHoveringAnEdgeListsItsInterfacesInBrowser(t *testing.T) {
 	})
 
 	t.Run("the tooltip goes when the mouse leaves the edge", func(t *testing.T) {
-		leave(t)
-		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('edge-tip').hidden`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
-			t.Errorf("the edge tooltip stays visible after the mouse leaves: %v", err)
-		}
+		leaveEdges(ctx, t)
 	})
 }
