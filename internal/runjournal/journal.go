@@ -216,12 +216,18 @@ func Read(path string) (*Journal, error) {
 }
 
 // Save replaces the journal file atomically; the folder and file are readable by their owner only.
-func (j *Journal) Save() (err error) {
+func (j *Journal) Save() error {
 	raw, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(j.path)
+	return WriteFile(j.path, raw)
+}
+
+// WriteFile replaces the file at path with raw atomically (a temp file renamed over it), creating its folder;
+// the folder and file are readable by their owner only.
+func WriteFile(path string, raw []byte) (err error) {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -258,7 +264,7 @@ func (j *Journal) Save() (err error) {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), j.path); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
 	committed = true
