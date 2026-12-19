@@ -45,7 +45,7 @@ type outcome struct {
 // scanRepositories takes the Repositories of the Workspace as Work items for a pool of jobs workers
 // and returns their outcomes indexed as in workspace.yaml. A worker takes no new item once ctx is
 // done or another item failed for good; items already started run to their end.
-func scanRepositories(ctx context.Context, in RepositoryInput, journal *scanJournal, jobs int) []outcome {
+func scanRepositories(ctx context.Context, in RepositoryInput, journal *scanJournal, cache *scanCache, jobs int) []outcome {
 	names := in.Config.Repositories
 	outs := make([]outcome, len(names))
 	queue := make(chan int)
@@ -57,7 +57,7 @@ func scanRepositories(ctx context.Context, in RepositoryInput, journal *scanJour
 		go func() {
 			defer wg.Done()
 			for i := range queue {
-				outs[i] = scanOne(ctx, in, journal, names[i])
+				outs[i] = scanOne(ctx, in, journal, cache, names[i])
 				if outs[i].err != nil {
 					stopOnce.Do(func() { close(stop) })
 				}
@@ -94,15 +94,20 @@ dispatch:
 	}
 }
 
-// scanOne runs one Repository's Work item: it reuses a saved result when one still applies, else it
-// scans the Repository with the retry policy and records the outcome in the Run journal.
-func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, name domain.RepositoryName) outcome {
+// scanOne runs one Repository's Work item: it reuses a result saved in the Run journal or the scan cache when
+// one still applies, else it scans the Repository with the retry policy and records the outcome in the Run journal.
+// A result reused from the cache is not recorded: a --resume finds it in the cache again.
+func scanOne(ctx context.Context, in RepositoryInput, journal *scanJournal, cache *scanCache, name domain.RepositoryName) outcome {
 	log, deps := in.Log, in.Deps
 	prior := journal.attempts(name)
 	res, reused := journal.saved(in, name)
 	if reused {
 		// Retries made by the run that saved this result are not this run's.
 		res.Summary.Retries = 0
+	} else {
+		res, reused = cache.reuse(ctx, in, name)
+	}
+	if reused {
 		in.Deps.emit(Event{Kind: Reused, Repository: name, Prior: prior})
 		return outcome{done: true, reused: true, res: res}
 	}

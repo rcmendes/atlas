@@ -39,6 +39,9 @@ type Deps struct {
 	// JournalPath says where the Run journal of a scan of the Workspace in dir is kept, outside the
 	// Map folder; nil means the scan keeps no Run journal.
 	JournalPath func(dir string) (string, error)
+	// Version is the Atlas version running the scan. A release version keeps the scan cache beside the Run
+	// journal and reuses it; "" or "dev" never reads or writes it, as an unreleased build's facts may differ.
+	Version string
 	// EnrichmentActive says who keeps an Enrichment run of the Workspace in dir active (a running process or
 	// an agent's unexpired Lease), or "" when none does; a scan is refused while one is. Nil means no check.
 	EnrichmentActive func(dir string) (string, error)
@@ -233,8 +236,14 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 	if err != nil {
 		return Summary{}, err
 	}
+	basis, err := settingsBasis(cfg)
+	if err != nil {
+		return Summary{}, err
+	}
+	cache := loadCache(wsDir, basis, deps, opts, log)
 	deps.emit(Event{Kind: Queued, Total: len(cfg.Repositories)})
-	outs := scanRepositories(ctx, in, journal, jobs)
+	outs := scanRepositories(ctx, in, journal, cache, jobs)
+	reused, scanned := 0, 0
 	// Merge in workspace.yaml order, whatever order the Repositories finished in, so the Map is
 	// byte-identical to a serial scan.
 	for i, name := range cfg.Repositories {
@@ -251,6 +260,9 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		res := o.res
 		if o.reused {
 			log.Info("reusing the saved result of a finished repository", "repository", name)
+			reused++
+		} else {
+			scanned++
 		}
 		if o.failure != "" {
 			failed = append(failed, o.failure)
@@ -402,10 +414,11 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 			return summary, err
 		}
 	}
+	saveCache(wsDir, basis, in, outs, log)
 	if err := journal.remove(); err != nil {
 		return summary, err
 	}
-	log.Info("scan completed", "repositories", len(repos), "units", len(units))
+	log.Info("scan completed", "repositories", len(repos), "units", len(units), "reused", reused, "scanned", scanned)
 	return summary, nil
 }
 
