@@ -110,8 +110,9 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 	if got := eval(dataChecked); got != "on" {
 		t.Fatalf("Data stores before reload = %q, want on", got)
 	}
-	if got := text(`#placed-count`); got != "3 of 8 Units placed" {
-		t.Fatalf("before reload: %q, want Units 001 to 003 placed", got)
+	// Placing Unit 003 placed Units 002 to 004; following its users to depth two added Unit 001.
+	if got := text(`#placed-count`); got != "4 of 8 Units placed" {
+		t.Fatalf("before reload: %q, want Units 001 to 004 placed", got)
 	}
 
 	shared := eval(`location.href`)
@@ -123,17 +124,17 @@ func TestMapViewKeepsItsStateInTheURLInBrowser(t *testing.T) {
 	}
 
 	load(shared)
-	if got := text(`#placed-count`); got != "3 of 8 Units placed" {
-		t.Errorf("after reload: %q, want 3 placed", got)
+	if got := text(`#placed-count`); got != "4 of 8 Units placed" {
+		t.Errorf("after reload: %q, want 4 placed", got)
 	}
 	placed := text(`#placed`)
-	for _, name := range []string{"Unit 001", "Unit 002", "Unit 003"} {
+	for _, name := range []string{"Unit 001", "Unit 002", "Unit 003", "Unit 004"} {
 		if !strings.Contains(placed, name) {
 			t.Errorf("after reload the placed Units = %q, want %s", placed, name)
 		}
 	}
-	if got := eval(`document.getElementById('cy').getAttribute('data-units')`); got != "3" {
-		t.Errorf("drawn Units after reload = %s, want 3", got)
+	if got := eval(`document.getElementById('cy').getAttribute('data-units')`); got != "4" {
+		t.Errorf("drawn Units after reload = %s, want 4", got)
 	}
 	if got := eval(`document.getElementById('f-kind').value`); got != "Service" {
 		t.Errorf("kind filter after reload = %q, want Service", got)

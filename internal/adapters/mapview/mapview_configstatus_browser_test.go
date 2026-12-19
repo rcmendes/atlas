@@ -63,8 +63,7 @@ func TestHoveringATopicEdgeShowsItsConfigurationStatusInBrowser(t *testing.T) {
 		chromedp.Click(`//ul[@id="results"]//button[normalize-space(.)="Orders Svc"]`),
 		chromedp.WaitVisible(`#expand`),
 		chromedp.Click(`//*[@id="drawer"]//button[normalize-space(.)="Close"]`),
-		chromedp.WaitNotVisible(`#drawer`),
-		chromedp.Click(`//div[@id="legend"]//label[contains(.,"Topics")]/input`),
+		chromedp.WaitNotVisible(`#drawer`), // Topics are drawn by default
 	); err != nil {
 		t.Fatal(err)
 	}

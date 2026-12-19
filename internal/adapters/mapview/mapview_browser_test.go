@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -388,13 +389,15 @@ func TestGraphExpandsAPlacedUnitByRevealDepthInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// open loads the page afresh and places Unit 003, the middle of the chain. It goes through about:blank
-	// first: navigating to the URL already open does not reload, and the placed Units would carry over.
+	// open loads the page afresh with Unit 003, the middle of the chain, placed and selected on its own through the
+	// URL, since a search places a Unit with its neighbours. It goes through about:blank first: navigating to the URL
+	// already open does not reload, and the placed Units would carry over.
 	open := func() {
 		t.Helper()
+		u003 := url.QueryEscape("acme-co/chain::u003")
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate("about:blank"),
-			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
+			chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok&placed="+u003+"&selected="+u003),
 			chromedp.WaitVisible(`#placed-count`),
 		); err != nil {
 			t.Fatal(err)
@@ -402,10 +405,6 @@ func TestGraphExpandsAPlacedUnitByRevealDepthInBrowser(t *testing.T) {
 		if _, err := chromedp.Run(ctx, chromedp.Poll[bool](`document.getElementById('placed-count').textContent.includes('of 8')`)); err != nil {
 			t.Fatal(err)
 		}
-		if got := text(`#placed-count`); got != "0 of 8 Units placed" {
-			t.Fatalf("a fresh page: %q, want no Unit placed", got)
-		}
-		place("Unit 003")
 	}
 	// expand reveals the placed Unit's neighbours within depth hops.
 	expand := func(depth string) {
@@ -451,8 +450,8 @@ func TestGraphExpandsAPlacedUnitByRevealDepthInBrowser(t *testing.T) {
 		t.Errorf("after expanding again: %q, want 5 placed", got)
 	}
 
-	// Expansions that overlap add each Unit once: depth one from Unit 003 draws 002..004,
-	// and depth one from Unit 004 adds only Unit 005.
+	// Expansions that overlap add each Unit once: depth one from Unit 003 draws 002..004, and placing
+	// Unit 004 with its neighbours, then expanding it by depth one, adds only Unit 005.
 	open()
 	expand("1")
 	place("Unit 004")
