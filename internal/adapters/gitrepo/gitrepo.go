@@ -217,7 +217,8 @@ func (r *Repository) fetch(p string) (content []byte, ok bool, err error) {
 }
 
 // Close stops the cat-file process, if one runs, and forgets the cached content. The view stays usable:
-// Files, TreeHash and Commits do not need the process, and a later Read starts a new one.
+// Files, TreeHash and Commits do not need the process. A Read after Close starts a new process, which the
+// caller must Close again. Close is safe to call more than once.
 func (r *Repository) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
