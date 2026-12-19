@@ -139,8 +139,12 @@ func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (Rep
 		if !ok {
 			return RepositoryScan{}, false
 		}
-		// Nothing is read here, so this only guards against a view that holds something open.
-		if err := closeView(view); err != nil || view.SHA() != res.Repository.SHA {
+		// Nothing is read here, so this only guards against a view that holds something open; a failed
+		// Close does not make the saved result wrong.
+		if err := closeView(view); err != nil {
+			in.Log.Warn("repository view not closed after checking its saved result", "repository", name, "error", err)
+		}
+		if view.SHA() != res.Repository.SHA {
 			return RepositoryScan{}, false
 		}
 		res.View = view
