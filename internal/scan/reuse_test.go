@@ -223,3 +223,15 @@ func TestResumeUnderANewVersionDoesNotCacheTheOldVersionsResults(t *testing.T) {
 		t.Fatalf("scan after a --resume under a new version extracted %v, want the Repositories the old version scanned", got)
 	}
 }
+
+func TestMovingTheMapFolderIntoACloneScansThatRepositoryAgain(t *testing.T) {
+	r := reuseRig(t)
+	r.mustRun(scan.Options{})
+	r.ws = filepath.Join(r.root, repoName(t, "acme/a").Folder(), "map")
+	if err := os.MkdirAll(r.ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.mustRun(scan.Options{}); !reflect.DeepEqual(got, []string{"acme/a"}) {
+		t.Fatalf("scan with the Map folder moved into acme/a extracted %v, want [acme/a]", got)
+	}
+}
