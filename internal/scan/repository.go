@@ -106,10 +106,17 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 		res.Summary.Warnings = append(res.Summary.Warnings, err.Error())
 		return res, nil
 	}
-	// Extraction is the only reading; the view stays open for TreeHash and Files after Close.
+	// Extraction is the only reading; the view stays open for TreeHash and Files after Close. A failed Close
+	// never fails a finished scan; on a failed scan it joins the error, where the scan's own error still
+	// decides whether to retry.
 	defer func() {
-		if cerr := closeView(view); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("%s: %w", name, cerr))
+		cerr := closeView(view)
+		switch {
+		case cerr == nil:
+		case err == nil:
+			log.Warn("repository view not closed", "repository", name, "error", cerr)
+		default:
+			err = errors.Join(err, fmt.Errorf("%s: close view: %w", name, cerr))
 		}
 	}()
 	desc, err := deps.ReadDescriptor(view)

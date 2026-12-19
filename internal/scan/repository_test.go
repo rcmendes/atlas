@@ -1,15 +1,19 @@
 package scan_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rcmendes/atlas/internal/core"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/ports"
+	"github.com/rcmendes/atlas/internal/retry"
 	"github.com/rcmendes/atlas/internal/scan"
 )
 
@@ -129,5 +133,56 @@ func TestScanRepositoryClosesTheViewItOpenedOnSuccessAndOnFailure(t *testing.T) 
 				t.Errorf("ScanRepository(%s) closed the view %d times, want 1", n, closes)
 			}
 		})
+	}
+}
+
+// failingCloseView is a view whose Close fails.
+type failingCloseView struct{ view }
+
+func (failingCloseView) Close() error { return errors.New("stop git: no such process") }
+
+func TestScanRepositoryReturnsASuccessfulScanWhenClosingTheViewFails(t *testing.T) {
+	root := t.TempDir()
+	n := repoName(t, "acme/alpha")
+	if err := os.MkdirAll(filepath.Join(root, n.Folder()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	deps := scan.Deps{
+		OpenRepository: func(string, domain.RepositoryName, []string) (ports.RepositoryView, error) {
+			return failingCloseView{view{n}}, nil
+		},
+		ReadDescriptor: func(ports.RepositoryView) (ports.Descriptor, error) { return ports.Descriptor{}, nil },
+	}
+	cfg := core.Workspace{Repositories: []domain.RepositoryName{n}}
+	in := scan.RepositoryInput{Root: root, WorkspaceDir: t.TempDir(), Config: cfg, Deps: deps, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	got, err := scan.ScanRepository(context.Background(), in, n)
+	if err != nil || got.Repository == nil || got.Repository.Name != n {
+		t.Fatalf("ScanRepository(%s) = %+v, %v, want its Repository and no error", n, got.Repository, err)
+	}
+	if !strings.Contains(logs.String(), "no such process") {
+		t.Errorf("ScanRepository(%s) logged %q, want a warning naming the close failure", n, logs.String())
+	}
+}
+
+func TestScanRepositoryKeepsAFailedScanRetryableWhenClosingTheViewFails(t *testing.T) {
+	root := t.TempDir()
+	n := repoName(t, "acme/alpha")
+	if err := os.MkdirAll(filepath.Join(root, n.Folder()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deps := scan.Deps{
+		OpenRepository: func(string, domain.RepositoryName, []string) (ports.RepositoryView, error) {
+			return failingCloseView{view{n}}, nil
+		},
+		ReadDescriptor: func(ports.RepositoryView) (ports.Descriptor, error) {
+			return ports.Descriptor{}, retry.Retryable(errors.New("index.lock exists"))
+		},
+	}
+	cfg := core.Workspace{Repositories: []domain.RepositoryName{n}}
+	in := scan.RepositoryInput{Root: root, WorkspaceDir: t.TempDir(), Config: cfg, Deps: deps, Log: slog.Default()}
+	_, err := scan.ScanRepository(context.Background(), in, n)
+	if err == nil || !retry.IsRetryable(err) || !strings.Contains(err.Error(), "no such process") {
+		t.Errorf("ScanRepository(%s) error = %v, want the retryable scan error joined with the close error", n, err)
 	}
 }
