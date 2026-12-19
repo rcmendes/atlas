@@ -64,7 +64,7 @@ func impactPage(t *testing.T, raw []byte) context.Context {
 	t.Cleanup(cancelT)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
-		chromedp.WaitVisible(`#tab-index`),
+		snapshotRendered,
 		chromedp.Click(`#tab-index`),
 		chromedp.WaitVisible(`#units tbody tr`),
 	); err != nil {

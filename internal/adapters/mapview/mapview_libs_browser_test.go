@@ -77,7 +77,7 @@ func TestExternalLibrariesGroupedByMavenGroupInBrowser(t *testing.T) {
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
-		chromedp.WaitVisible(`#tab-index`),
+		snapshotRendered,
 		chromedp.Click(`#tab-index`),
 		chromedp.WaitVisible(`#units tbody tr`),
 		chromedp.Click(`//td[contains(.,"Libs App")]`),

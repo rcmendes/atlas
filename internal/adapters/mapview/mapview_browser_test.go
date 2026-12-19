@@ -36,6 +36,10 @@ func chromeAvailable() string {
 	return ""
 }
 
+// snapshotRendered waits until the page has rendered its first snapshot. Until then the header is still filling in and
+// the tabs move, so a click aimed before it can land beside its target and be lost.
+var snapshotRendered = chromedp.WaitVisible(`//div[@id="status"][starts-with(., "Updated") or starts-with(., "Up to date")]`)
+
 type probeResult struct {
 	Groups []struct {
 		Name  string `json:"name"`
@@ -99,7 +103,7 @@ func TestDrawerEntryPointsInBrowser(t *testing.T) {
 	defer cancelT()
 	err = chromedp.Do(ctx,
 		chromedp.Navigate("http://"+ln.Addr().String()+"/#token=tok"),
-		chromedp.WaitVisible(`#tab-index`),
+		snapshotRendered,
 		chromedp.Click(`#tab-index`),
 		chromedp.WaitVisible(`#units tbody tr`),
 		chromedp.Click(`//td[contains(.,"Ledger API")]`),
