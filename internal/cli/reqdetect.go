@@ -46,6 +46,10 @@ func detectRequirementPattern(root string, repos []domain.RepositoryName, remote
 				msgs = append(msgs, pr.Title)
 			}
 		}
+		// Detection reads no file, so no cat-file process runs; a failed Close is skipped like other failures here.
+		if err := view.Close(); err != nil {
+			continue
+		}
 	}
 	return core.DetectRequirementPattern(msgs)
 }
