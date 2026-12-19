@@ -41,7 +41,7 @@ func detectRequirementPattern(root string, repos []domain.RepositoryName, remote
 				msgs = append(msgs, strings.SplitN(strings.TrimSpace(c.Message), "\n", 2)[0])
 			}
 		}
-		if prs, err := pullRequests(name, view.DefaultBranch()); err == nil {
+		if prs, _, err := pullRequests(name, view.DefaultBranch(), ""); err == nil {
 			for _, pr := range prs {
 				msgs = append(msgs, pr.Title)
 			}

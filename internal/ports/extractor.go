@@ -142,9 +142,11 @@ type PullRequest struct {
 	FilesTruncated bool
 }
 
-// PullRequestSource is the port to GitHub access; it lists pull requests merged into base (the default branch); it errors when access is unavailable.
+// PullRequestSource is the port to GitHub access; it lists pull requests merged into base (the default branch) that
+// were updated at or after since ("" for all), with the watermark to pass as since next time; it errors when access
+// is unavailable.
 type PullRequestSource interface {
-	MergedPullRequests(repo domain.RepositoryName, base string) ([]PullRequest, error)
+	MergedPullRequests(repo domain.RepositoryName, base, since string) (prs []PullRequest, watermark string, err error)
 }
 
 // TreeHasher is implemented by views that can fingerprint the files under a path (empty for the whole Repository);

@@ -2,8 +2,10 @@ package cli_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,6 +114,90 @@ func TestRequirementHistoryFromCommitsOnlyIsReused(t *testing.T) {
 	got, log := scanMap(t, root, ws)
 	if !strings.Contains(log, "reused=1 scanned=0") {
 		t.Fatalf("a Repository whose history fell back to commits was not reused:\n%s", log)
+	}
+	sameAsFresh(t, root, ws, got)
+}
+
+// pullRequestHost is a fake GitHub that lists the pull requests updated at or after since, with the newest update
+// time as the watermark, and records each call.
+type pullRequestHost struct {
+	prs      map[int]ports.PullRequest
+	updated  map[int]string
+	fail     bool
+	sinces   []string
+	returned []int
+}
+
+func (h *pullRequestHost) list(_ domain.RepositoryName, _, since string) ([]ports.PullRequest, string, error) {
+	h.sinces = append(h.sinces, since)
+	if h.fail {
+		return nil, "", errors.New("no access")
+	}
+	mark, out := since, []ports.PullRequest{}
+	h.returned = nil
+	for n, pr := range h.prs {
+		mark = max(mark, h.updated[n])
+		if h.updated[n] >= since {
+			out = append(out, pr)
+			h.returned = append(h.returned, n)
+		}
+	}
+	slices.Sort(h.returned)
+	return out, mark, nil
+}
+
+func (h *pullRequestHost) put(pr ports.PullRequest, updated string) {
+	h.prs[pr.Number], h.updated[pr.Number] = pr, updated
+}
+
+func newPullRequestHost() *pullRequestHost {
+	h := &pullRequestHost{prs: map[int]ports.PullRequest{}, updated: map[int]string{}}
+	h.put(ports.PullRequest{Number: 11, Title: "REQ-3 untouched", MergeSHA: "m0", Files: []string{"Cargo.toml"}}, "2026-12-01T00:00:00Z")
+	h.put(ports.PullRequest{Number: 12, Title: "REQ-5 in the title", MergeSHA: "m1", Files: []string{"src/x.rs"}}, "2026-12-02T00:00:00Z")
+	return h
+}
+
+func TestRescanFetchesOnlyPullRequestsUpdatedSinceTheLastScan(t *testing.T) {
+	releaseBuild(t)
+	root, ws := prFixture(t)
+	host := newPullRequestHost()
+	defer cli.WithPullRequestSource(host.list)()
+	scanMap(t, root, ws)
+	// On GitHub since: #13 merged and #12's title edited; #11 is unchanged.
+	host.put(ports.PullRequest{Number: 13, Title: "REQ-7 merged upstream", MergeSHA: "m2", Files: []string{"Cargo.toml"}}, "2026-12-03T00:00:00Z")
+	host.put(ports.PullRequest{Number: 12, Title: "REQ-6 retitled", MergeSHA: "m1", Files: []string{"src/x.rs"}}, "2026-12-03T00:00:01Z")
+	got, _ := scanMap(t, root, ws)
+	if host.sinces[1] != "2026-12-02T00:00:00Z" || !slices.Equal(host.returned, []int{12, 13}) {
+		t.Fatalf("second scan fetched %v since %q, want #12 and #13 since the first scan's watermark", host.returned, host.sinces[1])
+	}
+	for _, id := range []string{"REQ-3", "REQ-6", "REQ-7"} {
+		if !strings.Contains(string(got), id) {
+			t.Fatalf("map.json lacks %s:\n%s", id, got)
+		}
+	}
+	if strings.Contains(string(got), "REQ-5") {
+		t.Fatalf("map.json keeps #12's old title:\n%s", got)
+	}
+	sameAsFresh(t, root, ws, got)
+	if host.sinces[2] != "" {
+		t.Fatalf("--fresh fetched since %q, want every pull request", host.sinces[2])
+	}
+}
+
+func TestAFailedPullRequestFetchKeepsTheStoredPullRequests(t *testing.T) {
+	releaseBuild(t)
+	root, ws := prFixture(t)
+	host := newPullRequestHost()
+	defer cli.WithPullRequestSource(host.list)()
+	scanMap(t, root, ws)
+	host.fail = true
+	if _, log := scanMap(t, root, ws); !strings.Contains(log, "pull request history unavailable") {
+		t.Fatalf("a failed fetch did not fall back to commit messages:\n%s", log)
+	}
+	host.fail = false
+	got, _ := scanMap(t, root, ws)
+	if last := host.sinces[len(host.sinces)-1]; last != "2026-12-02T00:00:00Z" {
+		t.Fatalf("scan after a failed fetch fetched since %q, want the watermark stored before it", last)
 	}
 	sameAsFresh(t, root, ws, got)
 }

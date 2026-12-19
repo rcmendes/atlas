@@ -51,8 +51,8 @@ var extractors = func() []ports.Extractor {
 var jvmParser = func() jvmmessaging.Parser { return treesitter.New() }
 
 // pullRequests is a variable so tests can replace GitHub access with a fake; it errors when access is unavailable.
-var pullRequests = func(name domain.RepositoryName, base string) ([]ports.PullRequest, error) {
-	return ghpr.Reader{}.MergedPullRequests(name, base)
+var pullRequests = func(name domain.RepositoryName, base, since string) ([]ports.PullRequest, string, error) {
+	return ghpr.Reader{}.MergedPullRequests(name, base, since)
 }
 
 // retryPolicy is a variable so tests can replace the waits between attempts; the zero value is the real policy.

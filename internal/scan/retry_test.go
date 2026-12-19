@@ -180,7 +180,7 @@ func (historyView) Commits() ([]domain.Commit, error) {
 }
 
 // prFixture is a one-Repository scan whose Workspace has a Requirement pattern, so pull request history is read.
-func prFixture(t *testing.T, pullRequests func(domain.RepositoryName, string) ([]ports.PullRequest, error)) (scan.Deps, string, string, *[]*core.History) {
+func prFixture(t *testing.T, pullRequests func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error)) (scan.Deps, string, string, *[]*core.History) {
 	t.Helper()
 	deps, root, ws, _, _ := journalFixture(t, []string{"acme/a"})
 	names := []domain.RepositoryName{repoName(t, "acme/a")}
@@ -201,12 +201,12 @@ func prFixture(t *testing.T, pullRequests func(domain.RepositoryName, string) ([
 
 func TestScanRetriesARateLimitedPullRequestHistoryCallBeforeFallingBack(t *testing.T) {
 	calls := 0
-	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string) ([]ports.PullRequest, error) {
+	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) {
 		calls++
 		if calls <= 2 {
-			return nil, retry.RetryableAfter(errors.New("gh: API rate limit exceeded"), 5*time.Second)
+			return nil, "", retry.RetryableAfter(errors.New("gh: API rate limit exceeded"), 5*time.Second)
 		}
-		return []ports.PullRequest{{Number: 7, Title: "ATL-1 add", Files: []string{"a.go"}}}, nil
+		return []ports.PullRequest{{Number: 7, Title: "ATL-1 add", Files: []string{"a.go"}}}, "", nil
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}
@@ -227,9 +227,9 @@ func TestScanRetriesARateLimitedPullRequestHistoryCallBeforeFallingBack(t *testi
 
 func TestScanFallsBackToCommitMessagesAfterPullRequestRetriesAndMarksHistoryPartial(t *testing.T) {
 	calls := 0
-	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string) ([]ports.PullRequest, error) {
+	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) {
 		calls++
-		return nil, retry.Retryable(errors.New("gh: API rate limit exceeded"))
+		return nil, "", retry.Retryable(errors.New("gh: API rate limit exceeded"))
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}
@@ -247,9 +247,9 @@ func TestScanFallsBackToCommitMessagesAfterPullRequestRetriesAndMarksHistoryPart
 
 func TestScanDoesNotRetryAPullRequestFailureThatIsNotRetryable(t *testing.T) {
 	calls := 0
-	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string) ([]ports.PullRequest, error) {
+	deps, root, ws, histories := prFixture(t, func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) {
 		calls++
-		return nil, errors.New("gh: not logged in")
+		return nil, "", errors.New("gh: not logged in")
 	})
 	waits := &fakeWaits{}
 	deps.Retry = retry.Policy{Wait: waits.wait}

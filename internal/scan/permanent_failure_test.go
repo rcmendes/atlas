@@ -51,7 +51,7 @@ func TestAPermanentFailureOfOneRepositoryFailsItsWorkItemAndScansTheRest(t *test
 			d.LoadWorkspace = func(string) (core.Workspace, error) {
 				return core.Workspace{Repositories: names, RequirementPattern: regexp.MustCompile(`ATL-\d+`)}, nil
 			}
-			d.PullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) { return nil, nil }
+			d.PullRequests = func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) { return nil, "", nil }
 			open := d.OpenRepository
 			d.OpenRepository = func(dir string, n domain.RepositoryName, ex []string) (ports.RepositoryView, error) {
 				v, err := open(dir, n, ex)
