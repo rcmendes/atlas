@@ -115,6 +115,8 @@ func saveCache(wsDir, basis string, in RepositoryInput, outs []outcome, log *slo
 		if !outs[i].done || outs[i].failure != "" || res.Repository == nil || res.Repository.Partial || res.Summary.Partial || res.ViaCommit > 0 || res.Truncated > 0 {
 			continue
 		}
+		// Commits are read again on every reuse (see reuse), so keeping them would only grow the file.
+		res.Commits = nil
 		_, _, mapFolder := locate(in, name)
 		c.Repositories[name] = cachedScan{MapFolder: mapFolder, Result: res}
 	}

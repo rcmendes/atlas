@@ -103,3 +103,13 @@ func TestReusedRepositoryReadsItsPullRequestsAgain(t *testing.T) {
 	}
 	sameAsFresh(t, root, ws, got)
 }
+
+func TestRequirementHistoryFromCommitsOnlyIsNotReused(t *testing.T) {
+	releaseBuild(t)
+	root, ws := prFixture(t)
+	defer cli.WithPullRequests(nil)() // gh unavailable: history falls back to commit messages
+	scanMap(t, root, ws)
+	if _, log := scanMap(t, root, ws); !strings.Contains(log, "reused=0 scanned=1") {
+		t.Fatalf("a Repository whose history fell back to commits was reused:\n%s", log)
+	}
+}
