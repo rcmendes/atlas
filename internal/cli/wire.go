@@ -28,6 +28,7 @@ import (
 	"github.com/rcmendes/atlas/internal/adapters/productareas"
 	"github.com/rcmendes/atlas/internal/adapters/pub"
 	"github.com/rcmendes/atlas/internal/adapters/tauri"
+	"github.com/rcmendes/atlas/internal/buildinfo"
 	"github.com/rcmendes/atlas/internal/config"
 	"github.com/rcmendes/atlas/internal/domain"
 	"github.com/rcmendes/atlas/internal/enrich"
@@ -90,6 +91,7 @@ func scanDeps() scan.Deps {
 		WriteScanTime:    maprepo.WriteLocalScanTime,
 		Retry:            retryPolicy,
 		JournalPath:      func(dir string) (string, error) { return runjournal.Path(dir, "scan") },
+		Version:          buildinfo.Version,
 		EnrichmentActive: func(dir string) (string, error) { return enrich.Active(dir, time.Now) },
 		WithJournalLock:  enrich.WithJournalLock,
 		WithMapLock:      enrich.WithMapLock,

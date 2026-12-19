@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -83,6 +84,25 @@ func BenchmarkScanLargeRepository(b *testing.B) {
 			if err := os.WriteFile(out, raw, 0o644); err != nil {
 				b.Fatal(err)
 			}
+		}
+	}
+}
+
+// BenchmarkScanLargeRepositoryUnchanged times a rescan of the same large Repository by a release build, which
+// reuses the first scan's result. Before the timer it checks the reused Map is byte for byte a --fresh scan's.
+func BenchmarkScanLargeRepositoryUnchanged(b *testing.B) {
+	releaseBuild(b)
+	root, ws := largeRepository(b)
+	scanMap(b, root, ws)
+	got, log := scanMap(b, root, ws)
+	if !strings.Contains(log, "reused=1 scanned=0") {
+		b.Fatalf("rescan did not reuse the Repository:\n%s", log)
+	}
+	sameAsFresh(b, root, ws, got)
+	b.ResetTimer()
+	for range b.N {
+		if code, errOut := atlas(root, ws); code != 0 {
+			b.Fatalf("scan exit %d:\n%s", code, errOut)
 		}
 	}
 }

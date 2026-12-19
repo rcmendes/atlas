@@ -71,12 +71,10 @@ func startJournalLocked(wsDir string, cfg core.Workspace, deps Deps, opts Option
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(cfg)
+	basis, err := settingsBasis(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("fingerprint the Workspace settings: %w", err)
+		return nil, err
 	}
-	sum := sha256.Sum256(raw)
-	basis := hex.EncodeToString(sum[:])
 	names := make([]string, len(cfg.Repositories))
 	for i, r := range cfg.Repositories {
 		names[i] = string(r)
@@ -111,6 +109,17 @@ func startJournalLocked(wsDir string, cfg core.Workspace, deps Deps, opts Option
 	return &scanJournal{j: j}, nil
 }
 
+// settingsBasis fingerprints the whole Workspace settings, so a saved result is used only under the settings
+// it was scanned with.
+func settingsBasis(cfg core.Workspace) (string, error) {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint the Workspace settings: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func itemNames(j *runjournal.Journal) []string {
 	names := make([]string, len(j.Items))
 	for i, it := range j.Items {
@@ -119,9 +128,18 @@ func itemNames(j *runjournal.Journal) []string {
 	return names
 }
 
-// saved returns the result a finished Work item kept, when it still applies: the Repository is still at the
-// SHA it was scanned at. The Repository is opened again so the merge has its view, as after a scan.
+// saved returns the result a finished Work item kept, when it still applies (see reopen). Only reading the
+// journal holds the lock, so reuses open their Repositories in parallel.
 func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (RepositoryScan, bool) {
+	res, ok := s.result(name)
+	if !ok {
+		return RepositoryScan{}, false
+	}
+	return reopen(in, name, res)
+}
+
+// result decodes the result the journal holds for a finished Work item.
+func (s *scanJournal) result(name domain.RepositoryName) (RepositoryScan, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.j == nil {
@@ -132,22 +150,9 @@ func (s *scanJournal) saved(in RepositoryInput, name domain.RepositoryName) (Rep
 			continue
 		}
 		var res RepositoryScan
-		if err := json.Unmarshal(it.Result, &res); err != nil || res.Repository == nil {
+		if err := json.Unmarshal(it.Result, &res); err != nil {
 			return RepositoryScan{}, false
 		}
-		view, ok := openView(in, name)
-		if !ok {
-			return RepositoryScan{}, false
-		}
-		// Nothing is read here, so this only guards against a view that holds something open; a failed
-		// Close does not make the saved result wrong.
-		if err := closeView(view); err != nil {
-			in.Log.Warn("repository view not closed after checking its saved result", "repository", name, "error", err)
-		}
-		if view.SHA() != res.Repository.SHA {
-			return RepositoryScan{}, false
-		}
-		res.View = view
 		return res, true
 	}
 	return RepositoryScan{}, false

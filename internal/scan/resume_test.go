@@ -42,6 +42,18 @@ func (r recorder) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain
 	return []domain.UnitFact{{UnitKey: domain.UnitKey(v.Name()), Source: ports.Source(v, "recorder", "f")}}, nil
 }
 
+// partialFor is an Extractor that reads the named Repository only partly and every other one in full.
+type partialFor struct{ name string }
+
+func (partialFor) Name() string       { return "partial" }
+func (partialFor) Stage() ports.Stage { return 0 }
+func (p partialFor) Extract(v ports.RepositoryView, _ []domain.UnitFact) ([]domain.UnitFact, error) {
+	if p.name != "" && string(v.Name()) == p.name {
+		return nil, ports.Partial{Warnings: ports.Warnings{"time budget spent"}}
+	}
+	return nil, nil
+}
+
 // resumeRig is a machine with three cloned Repositories, a controllable workspace.yaml and SHAs,
 // and a Run journal of its own.
 type resumeRig struct {
@@ -54,6 +66,10 @@ type resumeRig struct {
 	after    func(name string)
 	maps     [][]core.MapUnit
 	repoSets [][]core.Repository
+	// version is the Atlas version the scans run as; "" (like dev) never reuses a cached result.
+	version string
+	// partial names a Repository whose extraction stops early, as a time budget does.
+	partial string
 }
 
 func newResumeRig(t *testing.T) *resumeRig {
@@ -79,7 +95,7 @@ func (r *resumeRig) deps() scan.Deps {
 		},
 		ReadDescriptor: func(ports.RepositoryView) (ports.Descriptor, error) { return ports.Descriptor{}, nil },
 		Extractors: func([]domain.ConventionRule) []ports.Extractor {
-			return []ports.Extractor{recorder{scanned: &r.scanned, after: r.after}}
+			return []ports.Extractor{recorder{scanned: &r.scanned, after: r.after}, partialFor{r.partial}}
 		},
 		ReadPrevious: func(string) []core.MapUnit { return nil },
 		WriteMap: func(_ string, repos []core.Repository, units []core.MapUnit, _ *core.History) error {
@@ -88,6 +104,7 @@ func (r *resumeRig) deps() scan.Deps {
 			return nil
 		},
 		JournalPath: func(string) (string, error) { return r.journal, nil },
+		Version:     r.version,
 	}
 }
 
