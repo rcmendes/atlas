@@ -49,7 +49,7 @@ func TestMergedPullRequestsPaginates(t *testing.T) {
 		}
 		return []byte(page2), nil
 	}
-	prs, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main")
+	prs, _, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,50 @@ func TestMergedPullRequestsPaginates(t *testing.T) {
 	}
 }
 
+// A fetch since a watermark asks for the newest-updated first, stops at the first pull request updated more than
+// the overlap before it without asking for another page, and returns the newest update time as the next watermark.
+func TestMergedPullRequestsSinceStopsAtTheWatermark(t *testing.T) {
+	old := run
+	defer func() { run = old }()
+	pages := []string{
+		`{"data":{"repository":{"pullRequests":{"nodes":[` +
+			`{"number":9,"updatedAt":"2026-12-18T10:00:00Z","title":"new","files":{"nodes":[]}},` +
+			`{"number":3,"updatedAt":"2026-12-17T08:55:00Z","title":"within the overlap","files":{"nodes":[]}}` +
+			`],"pageInfo":{"hasNextPage":true,"endCursor":"cur1"}}}}}`,
+		`{"data":{"repository":{"pullRequests":{"nodes":[` +
+			`{"number":7,"updatedAt":"2026-12-17T08:54:59Z","title":"older","files":{"nodes":[]}},` +
+			`{"number":2,"updatedAt":"2026-12-01T00:00:00Z","title":"older still","files":{"nodes":[]}}` +
+			`],"pageInfo":{"hasNextPage":true,"endCursor":"cur2"}}}}}`,
+	}
+	var calls int
+	run = func(args ...string) ([]byte, error) {
+		if !strings.Contains(strings.Join(args, " "), "orderBy:{field:UPDATED_AT,direction:DESC}") {
+			t.Fatalf("query does not ask for the newest-updated first: %v", args)
+		}
+		calls++
+		if calls > len(pages) {
+			t.Fatal("asked for a page past the watermark")
+		}
+		return []byte(pages[calls-1]), nil
+	}
+	prs, mark, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "2026-12-17T09:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 2 || prs[0].Number != 9 || prs[1].Number != 3 || calls != 2 {
+		t.Fatalf("got %+v after %d calls, want #9 and #3 after 2", prs, calls)
+	}
+	if mark != "2026-12-18T10:00:00Z" {
+		t.Fatalf("watermark = %q, want the newest update time", mark)
+	}
+	// Nothing updated since: the watermark stays.
+	pages, calls = []string{`{"data":{"repository":{"pullRequests":{"nodes":[{"number":9,"updatedAt":"2026-12-18T10:00:00Z","files":{"nodes":[]}}],"pageInfo":{"hasNextPage":true,"endCursor":"c"}}}}}`}, 0
+	prs, mark, err = Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "2026-12-19T00:00:00Z")
+	if err != nil || len(prs) != 0 || mark != "2026-12-19T00:00:00Z" {
+		t.Fatalf("got %+v, %q, %v; want none and the same watermark", prs, mark, err)
+	}
+}
+
 // A failing gh must surface its stderr, otherwise scans cannot say why PR history was unavailable.
 func TestMergedPullRequestsSurfacesGhStderr(t *testing.T) {
 	dir := t.TempDir()
@@ -69,7 +113,7 @@ func TestMergedPullRequestsSurfacesGhStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main")
+	_, _, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "")
 	if err == nil || !strings.Contains(err.Error(), "Could not resolve to a Repository") {
 		t.Fatal(err)
 	}

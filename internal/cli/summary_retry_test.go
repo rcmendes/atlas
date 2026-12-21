@@ -126,9 +126,9 @@ func TestScanRetriesARateLimitedPullRequestCallBeforeFallingBackToCommitMessages
 	waits := noSleep(t)
 	calls := 0
 	old := pullRequests
-	pullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) {
+	pullRequests = func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) {
 		calls++
-		return nil, retry.RetryableAfter(errors.New("gh: API rate limit exceeded"), 3*time.Second)
+		return nil, "", retry.RetryableAfter(errors.New("gh: API rate limit exceeded"), 3*time.Second)
 	}
 	t.Cleanup(func() { pullRequests = old })
 	root, ws := summaryFixture(t)

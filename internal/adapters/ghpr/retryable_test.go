@@ -34,7 +34,7 @@ func TestMergedPullRequestsMarksRateLimitsAndServerErrorsRetryable(t *testing.T)
 			old := run
 			t.Cleanup(func() { run = old })
 			run = func(...string) ([]byte, error) { return nil, errors.New(tc.stderr) }
-			_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main")
+			_, _, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "")
 			if err == nil {
 				t.Fatal("MergedPullRequests error = nil, want the gh failure")
 			}
@@ -54,7 +54,7 @@ func TestMergedPullRequestsMarksAGraphQLRateLimitErrorRetryable(t *testing.T) {
 	run = func(...string) ([]byte, error) {
 		return []byte(`{"errors":[{"type":"RATE_LIMITED","message":"API rate limit already exceeded"}]}`), nil
 	}
-	_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main")
+	_, _, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/orders"), "main", "")
 	if err == nil || !retry.IsRetryable(err) {
 		t.Fatalf("MergedPullRequests error = %v, want a Retryable failure", err)
 	}
@@ -85,7 +85,7 @@ func TestMergedPullRequestsMarksTransientIOFailuresRetryableAndPermanentOnesNot(
 			old := run
 			t.Cleanup(func() { run = old })
 			run = func(...string) ([]byte, error) { return nil, tc.err }
-			_, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/api"), "main")
+			_, _, err := Reader{}.MergedPullRequests(domain.RepositoryName("acme/api"), "main", "")
 			if got := retry.IsRetryable(err); got != tc.retryable {
 				t.Errorf("IsRetryable(%v) = %v, want %v", err, got, tc.retryable)
 			}

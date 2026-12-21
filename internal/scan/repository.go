@@ -27,6 +27,9 @@ type RepositoryInput struct {
 	// Dirs holds each Core Repository's clone, matched by origin remote; a Repository missing from it has no
 	// clone. Nil means each Repository is looked for in the folder named after it.
 	Dirs map[domain.RepositoryName]string
+	// PullRequests holds each Repository's merged pull requests as the last scan that wrote the Map fetched them,
+	// so this scan fetches only those updated since. Read only.
+	PullRequests map[domain.RepositoryName]PullRequestHistory
 }
 
 // RepositoryScan is one Repository's facts, warnings and summary row, ready to be merged into the Map.
@@ -45,6 +48,9 @@ type RepositoryScan struct {
 	Problem string
 	// ViaPR, ViaCommit and Truncated count how Requirement history was read for this Repository.
 	ViaPR, ViaCommit, Truncated int
+	// PullRequests is every merged pull request this scan fetched, nil when it fetched none. Not saved in the Run
+	// journal: a resumed result keeps the history the scan cache already holds.
+	PullRequests *PullRequestHistory `json:"-"`
 }
 
 // locate returns where a Repository is cloned, the paths to leave out of it (the Workspace's exclusions
@@ -220,10 +226,18 @@ func ScanRepository(ctx context.Context, in RepositoryInput, name domain.Reposit
 // to the branch head, past commits that touched only skipped files. So a reused result reads it again.
 func readHistory(ctx context.Context, in RepositoryInput, name domain.RepositoryName, view ports.RepositoryView, dir string, ex []string, res *RepositoryScan) error {
 	deps, log := in.Deps, in.Log
+	base := view.DefaultBranch()
+	prior := in.PullRequests[name]
+	if prior.Base != base {
+		prior = PullRequestHistory{Base: base}
+	}
 	var prs []ports.PullRequest
 	prRetries, prErr := deps.Retry.Do(ctx, func() error {
-		var err error
-		prs, err = deps.PullRequests(name, view.DefaultBranch())
+		delta, mark, err := deps.PullRequests(name, base, prior.Watermark)
+		if err == nil {
+			prs = mergePullRequests(prior.PullRequests, delta)
+			res.PullRequests = &PullRequestHistory{Base: base, Watermark: mark, PullRequests: prs}
+		}
 		return retry.TransientIO(err)
 	})
 	res.Summary.Retries += prRetries
@@ -282,4 +296,22 @@ func countMessageUses(facts []domain.UnitFact) (messageTypes, unresolved int) {
 		}
 	}
 	return messageTypes, unresolved
+}
+
+// mergePullRequests lays the pull requests updated since the last fetch over the ones it stored, matched by number,
+// and orders them by number, as a full fetch of the oldest first would list them.
+func mergePullRequests(stored, updated []ports.PullRequest) []ports.PullRequest {
+	byNumber := make(map[int]ports.PullRequest, len(stored)+len(updated))
+	for _, pr := range stored {
+		byNumber[pr.Number] = pr
+	}
+	for _, pr := range updated {
+		byNumber[pr.Number] = pr
+	}
+	out := make([]ports.PullRequest, 0, len(byNumber))
+	for _, pr := range byNumber {
+		out = append(out, pr)
+	}
+	slices.SortFunc(out, func(a, b ports.PullRequest) int { return a.Number - b.Number })
+	return out
 }

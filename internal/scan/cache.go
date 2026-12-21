@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/rcmendes/atlas/internal/domain"
+	"github.com/rcmendes/atlas/internal/ports"
 	"github.com/rcmendes/atlas/internal/runjournal"
 )
 
@@ -19,7 +20,8 @@ import (
 // Inputs to a RepositoryScan that the scanned SHA, settings and version do not fix, and how reuse handles each:
 //   - Map folder position inside the clone (changes the exclude list, Skipped and the SHA): keyed per entry.
 //   - Pull requests from GitHub and commits up to the branch head (past commits touching only skipped files),
-//     with ViaPR, ViaCommit, Truncated and their warning: read again on every reuse (readHistory); not stored.
+//     with ViaPR, ViaCommit, Truncated and their warning: read again on every reuse (readHistory). Commits are not
+//     stored; pull requests are, in PullRequests, so the read fetches only those GitHub updated since.
 //   - Default branch and WebBase, from the clone's refs and origin in git config: read again (reopen).
 //   - Profiles, TreeHash, zero-Unit reasons, link and ACL warnings, aliases and carried profiles: computed at merge.
 //   - Retries: reset on reuse.
@@ -29,6 +31,24 @@ type scanCache struct {
 	Version      string                               `json:"version"`
 	Basis        string                               `json:"basis"`
 	Repositories map[domain.RepositoryName]cachedScan `json:"repositories"`
+	// PullRequests is kept whatever the scanned SHA: a Repository with new commits is the one with new pull requests.
+	PullRequests map[domain.RepositoryName]PullRequestHistory `json:"pullRequests,omitempty"`
+}
+
+// PullRequestHistory is every pull request merged into Base as of Watermark, the GitHub update time of the
+// newest-updated one when they were fetched: a pull request merged or edited later has a later update time.
+type PullRequestHistory struct {
+	Base         string              `json:"base"`
+	Watermark    string              `json:"watermark,omitempty"`
+	PullRequests []ports.PullRequest `json:"pullRequests"`
+}
+
+// pullRequests returns the stored pull request histories; none for a nil cache.
+func (c *scanCache) pullRequests() map[domain.RepositoryName]PullRequestHistory {
+	if c == nil {
+		return nil
+	}
+	return c.PullRequests
 }
 
 type cachedScan struct {
@@ -103,7 +123,7 @@ func (c *scanCache) reuse(ctx context.Context, in RepositoryInput, name domain.R
 		if err := readHistory(ctx, in, name, res.View, dir, ex, &h); err != nil {
 			return RepositoryScan{}, false
 		}
-		res.Commits, res.ViaPR, res.ViaCommit, res.Truncated = h.Commits, h.ViaPR, h.ViaCommit, h.Truncated
+		res.Commits, res.ViaPR, res.ViaCommit, res.Truncated, res.PullRequests = h.Commits, h.ViaPR, h.ViaCommit, h.Truncated, h.PullRequests
 		res.Summary.Warnings = append(h.Summary.Warnings, res.Summary.Warnings...)
 		res.Summary.Retries = h.Summary.Retries
 	}
@@ -114,15 +134,21 @@ func (c *scanCache) reuse(ctx context.Context, in RepositoryInput, name domain.R
 // the Workspace drops out, and a partial read is left out so the next scan reads it again. Degraded Requirement
 // history is kept, since reuse reads the history again anyway. A result reused
 // from the Run journal is left out too: the journal does not record which Atlas version produced it. A failed write
-// only costs the next scan its reuse, so it is a warning.
+// only costs the next scan its reuse, so it is a warning. A Repository's pull requests are replaced only by a fetch
+// that succeeded; otherwise the stored ones are kept, whatever happened to its result.
 func saveCache(wsDir, basis string, in RepositoryInput, outs []outcome, log *slog.Logger) {
 	path, ok := cachePath(wsDir, in.Deps)
 	if !ok {
 		return
 	}
-	c := scanCache{Version: in.Deps.Version, Basis: basis, Repositories: map[domain.RepositoryName]cachedScan{}}
+	c := scanCache{Version: in.Deps.Version, Basis: basis, Repositories: map[domain.RepositoryName]cachedScan{}, PullRequests: map[domain.RepositoryName]PullRequestHistory{}}
 	for i, name := range in.Config.Repositories {
 		res := outs[i].res
+		if h := res.PullRequests; outs[i].done && h != nil {
+			c.PullRequests[name] = *h
+		} else if h, ok := in.PullRequests[name]; ok {
+			c.PullRequests[name] = h
+		}
 		if !outs[i].done || outs[i].fromJournal || outs[i].failure != "" || res.Repository == nil || res.Repository.Partial || res.Summary.Partial {
 			continue
 		}

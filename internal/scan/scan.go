@@ -28,8 +28,9 @@ type Deps struct {
 	ReadDescriptor   func(ports.RepositoryView) (ports.Descriptor, error)
 	ReadGlossary     func(ports.RepositoryView) []domain.GlossaryTerm
 	ReadProductAreas func(ports.RepositoryView) []domain.ProductArea
-	// PullRequests lists merged pull requests; it errors when GitHub access is unavailable.
-	PullRequests func(repo domain.RepositoryName, base string) ([]ports.PullRequest, error)
+	// PullRequests lists merged pull requests updated at or after since ("" for all), with the watermark to pass as
+	// since next time; it errors when GitHub access is unavailable.
+	PullRequests func(repo domain.RepositoryName, base, since string) (prs []ports.PullRequest, watermark string, err error)
 	// Extractors returns the Ecosystem Extractors plus the Workspace's Convention rules, sorted by stage.
 	Extractors   func(rules []domain.ConventionRule) []ports.Extractor
 	ReadPrevious func(dir string) []core.MapUnit
@@ -241,6 +242,7 @@ func RunWithOptions(ctx context.Context, root, wsDir string, log *slog.Logger, d
 		return Summary{}, err
 	}
 	cache := loadCache(wsDir, basis, deps, opts, log)
+	in.PullRequests = cache.pullRequests()
 	deps.emit(Event{Kind: Queued, Total: len(cfg.Repositories)})
 	outs := scanRepositories(ctx, in, journal, cache, jobs)
 	reused, scanned := 0, 0

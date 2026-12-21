@@ -527,7 +527,9 @@ func TestDoctorPassesUnitComponentsCheckWhenEveryUnitHasComponents(t *testing.T)
 func TestDoctorWarnsWhenHistoryShowsIDsButNoPatternIsSet(t *testing.T) {
 	home, _ := healthy(t, "")
 	old := pullRequests
-	pullRequests = func(domain.RepositoryName, string) ([]ports.PullRequest, error) { return nil, errors.New("no access") }
+	pullRequests = func(domain.RepositoryName, string, string) ([]ports.PullRequest, string, error) {
+		return nil, "", errors.New("no access")
+	}
 	defer func() { pullRequests = old }()
 	root := t.TempDir()
 	orders := initDoctorRepo(t, root, "orders", "git@github.com:acme/orders.git")

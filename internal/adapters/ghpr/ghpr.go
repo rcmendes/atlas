@@ -34,17 +34,33 @@ var run = func(args ...string) ([]byte, error) {
 
 // shortcut: files(first:100) caps the changed paths of a single pull request, as `gh pr list --json files` did.
 const prPageQuery = `query($owner:String!,$repo:String!,$base:String!,$cursor:String){` +
-	`repository(owner:$owner,name:$repo){pullRequests(states:MERGED,baseRefName:$base,first:50,after:$cursor){` +
-	`nodes{number title body mergeCommit{oid} files(first:100){nodes{path} pageInfo{hasNextPage}}}` +
+	`repository(owner:$owner,name:$repo){pullRequests(states:MERGED,baseRefName:$base,first:50,after:$cursor,` +
+	`orderBy:{field:UPDATED_AT,direction:DESC}){` +
+	`nodes{number updatedAt title body mergeCommit{oid} files(first:100){nodes{path} pageInfo{hasNextPage}}}` +
 	`pageInfo{hasNextPage endCursor}}}}`
 
-// MergedPullRequests lists every pull request merged into base, paging through the GraphQL API.
-func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]ports.PullRequest, error) {
+// watermarkOverlap is how far before the watermark a fetch reaches back: GitHub stamps updatedAt before the write
+// is visible, so a pull request stamped just before the watermark may have appeared only after it was read.
+// Pull requests fetched twice are merged by number.
+const watermarkOverlap = 5 * time.Minute
+
+// MergedPullRequests lists the pull requests merged into base that GitHub last updated at or after since, an
+// RFC 3339 time ("" lists them all), less watermarkOverlap, newest-updated first. Its watermark is the since to pass next time: the
+// update time of the newest-updated one, read from the first page so an edit made while paging is fetched next
+// time; since itself when nothing was updated.
+func (Reader) MergedPullRequests(repo domain.RepositoryName, base, since string) (prs []ports.PullRequest, watermark string, err error) {
 	owner, name, ok := strings.Cut(string(repo), "/")
 	if !ok || name == "" {
-		return nil, fmt.Errorf("repository %q is not owner/name", repo)
+		return nil, "", fmt.Errorf("repository %q is not owner/name", repo)
 	}
-	var prs []ports.PullRequest
+	var floor time.Time
+	if since != "" {
+		if floor, err = time.Parse(time.RFC3339, since); err != nil {
+			return nil, "", fmt.Errorf("watermark %q: %v", since, err)
+		}
+		floor = floor.Add(-watermarkOverlap)
+	}
+	watermark = since
 	cursor := ""
 	for {
 		args := []string{"api", "graphql", "-f", "query=" + prPageQuery,
@@ -54,15 +70,29 @@ func (Reader) MergedPullRequests(repo domain.RepositoryName, base string) ([]por
 		}
 		out, err := run(args...)
 		if err != nil {
-			return nil, classify(err)
+			return nil, "", classify(err)
 		}
 		page, err := parsePage(out)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		prs = append(prs, page.prs...)
+		for i, pr := range page.prs {
+			if since != "" {
+				updated, err := time.Parse(time.RFC3339, page.updated[i])
+				if err != nil {
+					return nil, "", fmt.Errorf("pull request #%d: updatedAt %q: %w", pr.Number, page.updated[i], err)
+				}
+				if updated.Before(floor) {
+					return prs, watermark, nil
+				}
+			}
+			if cursor == "" && i == 0 {
+				watermark = page.updated[i]
+			}
+			prs = append(prs, pr)
+		}
 		if !page.hasNext {
-			return prs, nil
+			return prs, watermark, nil
 		}
 		cursor = page.endCursor
 	}
@@ -94,7 +124,9 @@ func classify(err error) error {
 }
 
 type prPage struct {
-	prs       []ports.PullRequest
+	prs []ports.PullRequest
+	// updated holds each pull request's updatedAt, in the order of prs.
+	updated   []string
 	hasNext   bool
 	endCursor string
 }
@@ -106,6 +138,7 @@ func parsePage(raw []byte) (prPage, error) {
 				PullRequests struct {
 					Nodes []struct {
 						Number      int
+						UpdatedAt   string
 						Title       string
 						Body        string
 						MergeCommit *struct{ OID string }
@@ -138,7 +171,9 @@ func parsePage(raw []byte) (prPage, error) {
 	}
 	prs := in.Data.Repository.PullRequests
 	var out []ports.PullRequest
+	var updated []string
 	for _, n := range prs.Nodes {
+		updated = append(updated, n.UpdatedAt)
 		pr := ports.PullRequest{Number: n.Number, Title: n.Title, Body: n.Body, FilesTruncated: n.Files.PageInfo.HasNextPage}
 		if n.MergeCommit != nil {
 			pr.MergeSHA = n.MergeCommit.OID
@@ -148,5 +183,5 @@ func parsePage(raw []byte) (prPage, error) {
 		}
 		out = append(out, pr)
 	}
-	return prPage{prs: out, hasNext: prs.PageInfo.HasNextPage, endCursor: prs.PageInfo.EndCursor}, nil
+	return prPage{prs: out, updated: updated, hasNext: prs.PageInfo.HasNextPage, endCursor: prs.PageInfo.EndCursor}, nil
 }
